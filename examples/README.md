@@ -14,6 +14,8 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos Async Catalog | Load records on a worker, inspect progress, cancel, replace a request, and retry a failure. | `dev.eidos.asynccatalog` |
 | Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
 
+The [Eidos Browser](rust-browser/README.md) example uses a separate Chromium host and includes local pages with links, forms and scrolling content. It is not part of the review-app launcher.
+
 ## Build and open
 
 Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds all nine apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.

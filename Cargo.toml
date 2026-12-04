@@ -19,6 +19,7 @@ members = [
     "examples/rust-native-bench",
     "examples/rust-native-studio",
     "examples/rust-async-catalog",
+    "examples/rust-browser",
 ]
 resolver = "2"
 

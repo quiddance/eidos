@@ -30,8 +30,12 @@ static void drawing_set(NativeDrawing *d, const EidosDrawing *source) {
       g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
   for (size_t i = 0; i < d->len; i++) {
     d->commands[i] = source->commands[i];
-    d->commands[i].text.data =
-        g_memdup2(source->commands[i].text.data, source->commands[i].text.len);
+    void *copy = NULL;
+    if (source->commands[i].text.data && source->commands[i].text.len) {
+      copy = g_malloc(source->commands[i].text.len);
+      memcpy(copy, source->commands[i].text.data, source->commands[i].text.len);
+    }
+    d->commands[i].text.data = copy;
     if (d->commands[i].op == EIDOS_DRAW_TEXT) {
       EidosDrawCommand *c = &d->commands[i];
       const char *text = c->text.data ? (const char *)c->text.data : "";

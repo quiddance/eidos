@@ -73,6 +73,8 @@ Use the [interactive app guide](examples/README.md) to build the nine-app review
 
 Each app runs without an account or remote service. Data lives in memory and resets when the app closes.
 
+The optional [Chromium browser](examples/rust-browser) uses a separately built engine and a persistent browser profile. Its [macOS and Linux host setup](experiments/chromium/README.md) is separate from the review-app launcher.
+
 ## Native integration
 
 The generated project contains native host source, an ABI header, and packaging metadata. It links your compiled Rust library. Commands carry numeric IDs, fixed-size fields, and borrowed UTF-8 slices; application state stays in Rust. The native update path does not parse JSON.

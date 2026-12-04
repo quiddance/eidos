@@ -695,6 +695,15 @@ impl Ui {
         element.retain(effect);
         element
     }
+    /// Applies reactive style to the current construction container.
+    pub fn style(&self, read: impl Fn() -> Style + 'static) {
+        Element {
+            inner: Rc::downgrade(&self.inner),
+            id: self.parent,
+        }
+        .style(read);
+    }
+
     /// Mounts the branch only while the condition is true. Unmount disposes its effects.
     #[track_caller]
     pub fn show_when(
@@ -1322,6 +1331,53 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn conditional_container_style_fills_and_resizes_without_changing_defaults() {
+        unsafe extern "C" fn measure(_: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+            UiSize {
+                width: 80.,
+                height: 20.,
+            }
+        }
+        for fill in [false, true] {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            ui.show_when(
+                || true,
+                move |ui| {
+                    if fill {
+                        ui.style(|| style! {grow:1});
+                    }
+                    ui.text(|| "Native measured content".into())
+                        .style(|| style! {grow:1});
+                },
+            )
+            .style(|| style! {grow:1});
+            let id = ui.inspect().iter().find(|n| n.kind == 2).unwrap().id;
+            for height in [300., 500.] {
+                let mut frames = Frames::default();
+                assert_eq!(
+                    unsafe {
+                        eidos_ui_layout(
+                            &mut ui,
+                            400.,
+                            height,
+                            Some(measure),
+                            std::ptr::null_mut(),
+                            &mut frames,
+                        )
+                    },
+                    1
+                );
+                let frames = unsafe { std::slice::from_raw_parts(frames.data, frames.len) };
+                if let Some(frame) = frames.iter().find(|f| f.id == id) {
+                    assert_eq!(frame.height, if fill { height } else { 20. });
+                } else {
+                    assert!(!fill, "growing content needs a resized frame");
+                }
+            }
+        }
+    }
+
     #[test]
     fn app_scope_cleanup_precedes_native_node_handler_release() {
         struct Marker(Rc<RefCell<Vec<&'static str>>>);

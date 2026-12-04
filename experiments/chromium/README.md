@@ -1,27 +1,80 @@
-# Chromium integration experiments
+# Chromium browser hosts
 
-The macOS experiment embeds the full Aven Chromium engine's native page view in an Eidos native extension. Chromium owns process startup and its event loop; Eidos supplies the surrounding controls. It requires a compatible existing Aven engine bundle and bridge header, not a system WebView or CEF.
+The [Rust browser example](../../examples/rust-browser) uses native Eidos controls around a full Chromium page. Chromium owns process startup and its event loop. Eidos owns the toolbar and layout; a registered native extension attaches the page and forwards navigation state.
+
+The adapters use the Aven Chromium engine and bridge, targeting Chromium 158.0.8127.18 and bridge version 40. They require a matching engine build. They do not use a system WebView or CEF. The browser has one tab, with an address field, Back, Forward, Reload, Stop, and close/reopen controls. Downloads, permission prompts, browser extensions, and distribution packaging require additional application integration.
+
+## macOS
+
+Use a compatible engine output directory, application bundle, and `AvenBridge.h`. Component libraries may be inside the bundle or beside it; the builder checks their identities against the engine output. Build an engine component with the Eidos Keychain identity in a separate directory:
+
+```sh
+python3 experiments/chromium/macos/build_keychain.py \
+  --engine-out /path/to/chromium/out/aven-macos \
+  --app /path/to/Aven.app \
+  --out build/eidos-keychain
+python3 experiments/chromium/macos/build_keychain.py \
+  --engine-out /path/to/chromium/out/aven-macos \
+  --app /path/to/Aven.app \
+  --out build/eidos-keychain --build
+```
+
+Then build and launch the browser:
 
 ```sh
 python3 experiments/chromium/macos/run.py \
   --engine-app /path/to/Aven.app \
   --bridge-header /path/to/AvenBridge.h \
-  --out build/chromium-run
+  --engine-library build/eidos-keychain/libchrome_dll.dylib \
+  --out build/eidos-browser-macos
 ```
 
-Use a fresh output directory on APFS. The runner clones the bundle and component libraries without hard links, replaces only the copied UI library, signs that copy locally, and launches its executable directly with a separate profile and crash directory. It must run outside a restrictive process sandbox so Chromium's helper processes can start. It does not modify or launch the installed application. The example opens a local HTML page and navigates to another page through an Eidos button.
+Use a fresh output directory on APFS. The runner copies the bundle and component libraries without hard links, replaces the copied UI and engine libraries, and signs the result locally. The source engine bundle stays intact. Chromium helper processes need permission to start, so run the browser outside a restrictive development-process sandbox.
 
-The adapter targets Chromium 158.0.8127.18 and bridge version 40. Browser security, distribution, downloads, permissions, and mobile engine entitlements need separate integration. Engine-specific bridges remain application code. The current copied engine reaches its teardown watchdog after navigation and exits with code 2; orderly full-engine shutdown remains unresolved. The runner reports navigation and shutdown separately and returns failure when shutdown fails.
+Add `--build-only` to prepare the bundle without launching it. Open `build/eidos-browser-macos/Aven.app` from Finder afterward. To rebuild an existing copy, quit that browser and pass `--reuse`. To launch the copy without recompiling, pass both `--reuse` and `--launch-only`.
 
-## Linux GTK 4 and Wayland
+The launcher stores its profile and private home under `~/Library/Application Support/Eidos Browser/`. Its Keychain identity is separate from Aven. The bundle contains the local pages used as the initial browser content. Closing the window requests normal engine shutdown. The host detaches its pages during shutdown.
+
+The Mac adapter waits for the engine to confirm its direct-network routes before loading a page. A rejected configuration appears as an error in the browser. Closing a tab disposes it immediately, without asking about unsaved changes; quitting the app uses the engine's close-confirmation flow.
+
+## Linux with GTK 4 and X11
+
+The Linux adapter creates Chromium's X11 child directly under the GTK window. It updates the child position and scale after GTK allocation and forwards focus and visibility. A Wayland desktop can run this host through Xwayland; direct Wayland surface attachment is not provided.
+
+The build uses a prepared Aven Chromium tree with an existing `out/aven-linux-arm64` component build. The commands below run on macOS with that tree's host Clang, LLD, and ARM64 Linux sysroot. Install the Rust `aarch64-unknown-linux-gnu` target and host `pkg-config` first.
 
 ```sh
-python3 experiments/chromium/linux/run_probe.py
-python3 experiments/chromium/linux/inspect_contract.py /path/to/chromium/src
+python3 experiments/chromium/linux/prepare_engine.py \
+  /path/to/chromium/src build/eidos-browser-engine
+python3 experiments/chromium/linux/build_engine.py \
+  build/eidos-browser-engine/plan.json
+python3 experiments/chromium/linux/build_ui.py \
+  --clang /path/to/chromium/src/third_party/llvm-build/Release+Asserts/bin/clang \
+  --sysroot /path/to/chromium/src/build/linux/debian_bullseye_arm64-sysroot \
+  --out build/eidos-browser-ui
+python3 experiments/chromium/linux/stage_runtime.py \
+  /path/to/chromium/src/out/aven-linux-arm64 \
+  build/eidos-browser-engine \
+  build/eidos-browser-ui/libEidosChromiumUI.so \
+  build/eidos-browser-runtime
 ```
 
-The GTK probe runs native actions and GLib timers and obtains the current Wayland display and surface. It does not embed Chromium. The source inspector records the matching Chromium header contracts and hashes.
+The engine overlay and staged runtime must be outside the source Chromium tree. Staging uses a fresh destination and copies the matching component libraries and resources. It does not rebuild the source engine in place.
 
-Chromium `WebContents::GetNativeView` exposes its own native view type. Ozone's Wayland parent API takes another `WaylandWindow`, while GTK exposes a borrowed `wl_surface`. Those objects cannot be substituted for one another. Chromium has a GLib message pump, so event-loop integration is available, but it does not provide the missing surface attachment.
+On an ARM64 Linux desktop with GTK 4 and X11 or Xwayland, install the staged runtime into a dedicated application directory and launch it:
 
-`linux/attachment_contract.cc` expresses these type boundaries against Chromium headers. It requires Chromium build flags and generated headers and has not been compiled here. A compositor/surface transport with input and lifetime forwarding is a possible next implementation, and is not implemented here.
+```sh
+python3 experiments/chromium/linux/run_guest.py \
+  /path/to/eidos-browser-runtime --destination "$HOME/eidos-browser"
+python3 experiments/chromium/linux/install_launcher.py --desktop
+```
+
+The launcher is `~/eidos-browser/launch`; `--desktop` also adds an application-menu entry. The normal browser uses `~/eidos-browser/profile` and does not enable remote debugging. It opens the bundled local page from `~/eidos-browser/runtime/pages/`. Set `EIDOS_BROWSER_HOME` to choose another initial URL.
+
+Chromium's Linux sandbox must be usable at the installed executable path. On Ubuntu systems that restrict unprivileged user namespaces, an administrator must authorize that exact executable through AppArmor. The supplied `linux/eidos-browser.apparmor` profile names `/home/parallels/eidos-browser/runtime/chrome`. Review and adjust that path for another installation before installing the profile. The accompanying `install_sandbox.py` requires root and refuses to overwrite an existing profile. Keep Chromium's sandbox enabled.
+
+## Application integration
+
+The Rust crate declares an external host on every target. Generic Eidos builds produce an embeddable host library instead of a runnable browser. The surrounding application must register version 2 of `dev.eidos.experimental.chromium.page` and own the engine's lifetime. See the [example's binary contract](../../examples/rust-browser/README.md#native-contract).
+
+The supplied engine adapters cover macOS and Linux X11. Windows, iOS, iPadOS, and Android need their own Chromium engine and surface adapters before they can run this browser. Apple mobile engine entitlements and store distribution are separate platform requirements.

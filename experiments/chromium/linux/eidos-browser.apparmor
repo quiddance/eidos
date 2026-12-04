@@ -1,0 +1,6 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile eidos-chromium /home/parallels/eidos-browser/runtime/chrome flags=(unconfined) {
+  userns,
+}

@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Eidos Chromium Two</title>
+<style>body{font:18px system-ui;max-width:800px;margin:40px auto}</style>
+<h1>Second local page</h1>
+<p><a href="first.html">Return to the first page</a></p>
+<p id="query"></p>
+<button onclick="document.title='Eidos title updated'">Change title</button>
+<script>document.getElementById('query').textContent='Form values: '+location.search;</script>

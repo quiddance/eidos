@@ -115,3 +115,5 @@ info_plist = { NSCameraUsageDescription = "Capture images for this document." }
 ```
 
 Replace the identity and profile with values issued for the application's identifier. Native Studio's Windows trackbar and Android SeekBar use integral steps; Apple and GTK slider events retain fractional values.
+
+Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space; conditional containers otherwise keep their content-based size.

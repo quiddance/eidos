@@ -1,0 +1,29 @@
+[package]
+name = "eidos-browser"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+
+[package.metadata.eidos]
+title = "Eidos Browser"
+identifier = "dev.eidos.browser"
+width = 1100
+height = 800
+
+[package.metadata.eidos.native.apple]
+entry = "external"
+
+[package.metadata.eidos.native.linux]
+entry = "external"
+
+[package.metadata.eidos.native.windows]
+entry = "external"
+
+[package.metadata.eidos.native.android]
+entry = "external"

@@ -32,6 +32,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-browser"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-cli"
 version = "0.1.0"
 dependencies = [

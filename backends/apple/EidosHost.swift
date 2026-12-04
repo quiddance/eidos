@@ -706,7 +706,7 @@ public final class EidosHost: NSObject {
       invalidate()
     }
   #endif
-  func invalidate() {
+  public func invalidate() {
     guard !closed else { return }
     #if !os(macOS)
       measurements.clear()
