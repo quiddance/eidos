@@ -1,0 +1,10 @@
+[package]
+name = "eidos-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[[bin]]
+name = "eidos"
+path = "src/main.rs"
+[dependencies]
+eidos-compiler = { path = "../eidos-compiler" }

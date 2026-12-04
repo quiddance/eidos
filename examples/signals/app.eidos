@@ -1,0 +1,44 @@
+{
+  "name": "signals",
+  "title": "Counter",
+  "width": 720,
+  "height": 480,
+  "state": {
+    "count": 0
+  },
+  "computed": {},
+  "root": {
+    "id": "root",
+    "kind": "column",
+    "style": {
+      "padding": 24,
+      "gap": 12
+    },
+    "children": [
+      {
+        "id": "countLabel",
+        "kind": "text",
+        "text": "Count: {count}"
+      },
+      {
+        "id": "increment",
+        "kind": "button",
+        "text": "Add one",
+        "on_press": {
+          "kind": "increment",
+          "state": "count"
+        }
+      },
+      {
+        "id": "reset",
+        "kind": "button",
+        "text": "Reset",
+        "on_press": {
+          "kind": "set",
+          "state": "count",
+          "value": 0
+        }
+      }
+    ]
+  }
+}

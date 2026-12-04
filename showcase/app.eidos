@@ -1,0 +1,83 @@
+{
+  "name": "showcase",
+  "title": "Eidos Showcase",
+  "width": 720,
+  "height": 480,
+  "state": {
+    "name": "World",
+    "count": 0,
+    "enabled": true
+  },
+  "computed": {
+    "greeting": "Hello, {name}!"
+  },
+  "root": {
+    "id": "root",
+    "kind": "column",
+    "style": {
+      "padding": 24,
+      "gap": 12
+    },
+    "children": [
+      {
+        "id": "heading",
+        "kind": "text",
+        "text": "Eidos native controls"
+      },
+      {
+        "id": "name",
+        "kind": "input",
+        "binding": "name"
+      },
+      {
+        "id": "greeting",
+        "kind": "text",
+        "text": "{greeting}"
+      },
+      {
+        "id": "controls",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "add",
+            "kind": "button",
+            "text": "Increment",
+            "on_press": {
+              "kind": "increment",
+              "state": "count"
+            }
+          },
+          {
+            "id": "reset",
+            "kind": "button",
+            "text": "Reset",
+            "on_press": {
+              "kind": "set",
+              "state": "count",
+              "value": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "count",
+        "kind": "text",
+        "text": "Count: {count}"
+      },
+      {
+        "id": "toggle",
+        "kind": "toggle",
+        "text": "Enabled",
+        "binding": "enabled"
+      },
+      {
+        "id": "status",
+        "kind": "text",
+        "text": "Enabled: {enabled}"
+      }
+    ]
+  }
+}

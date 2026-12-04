@@ -1,0 +1,11 @@
+[package]
+name = "eidos-runtime"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+[dependencies]
+taffy = "0.9"
+[dev-dependencies]
+serde_json.workspace = true

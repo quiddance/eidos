@@ -1,0 +1,7 @@
+[workspace]
+members = ["crates/eidos-runtime", "crates/eidos-compiler", "crates/eidos-cli"]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

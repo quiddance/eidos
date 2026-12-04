@@ -1,0 +1,23 @@
+{
+  "name": "hello",
+  "title": "Hello, Eidos",
+  "width": 720,
+  "height": 480,
+  "state": {},
+  "computed": {},
+  "root": {
+    "id": "root",
+    "kind": "column",
+    "style": {
+      "padding": 24,
+      "gap": 12
+    },
+    "children": [
+      {
+        "id": "hello",
+        "kind": "text",
+        "text": "Hello, native world!"
+      }
+    ]
+  }
+}

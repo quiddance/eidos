@@ -1,0 +1,371 @@
+{
+  "name": "performance_lab",
+  "title": "Eidos shared signal workload",
+  "width": 900,
+  "height": 600,
+  "state": {
+    "count": 0
+  },
+  "root": {
+    "id": "root",
+    "kind": "column",
+    "style": {
+      "padding": 20,
+      "gap": 12
+    },
+    "children": [
+      {
+        "id": "title",
+        "kind": "text",
+        "text": "Shared signal workload: 32 native labels"
+      },
+      {
+        "id": "increment",
+        "kind": "button",
+        "text": "Update all labels",
+        "on_press": {
+          "kind": "increment",
+          "state": "count"
+        }
+      },
+      {
+        "id": "reset",
+        "kind": "button",
+        "text": "Reset",
+        "on_press": {
+          "kind": "set",
+          "state": "count",
+          "value": 0
+        }
+      },
+      {
+        "id": "row0",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label0_0",
+            "kind": "text",
+            "text": "Cell 1: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label0_1",
+            "kind": "text",
+            "text": "Cell 2: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label0_2",
+            "kind": "text",
+            "text": "Cell 3: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label0_3",
+            "kind": "text",
+            "text": "Cell 4: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row1",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label1_0",
+            "kind": "text",
+            "text": "Cell 5: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label1_1",
+            "kind": "text",
+            "text": "Cell 6: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label1_2",
+            "kind": "text",
+            "text": "Cell 7: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label1_3",
+            "kind": "text",
+            "text": "Cell 8: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row2",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label2_0",
+            "kind": "text",
+            "text": "Cell 9: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label2_1",
+            "kind": "text",
+            "text": "Cell 10: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label2_2",
+            "kind": "text",
+            "text": "Cell 11: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label2_3",
+            "kind": "text",
+            "text": "Cell 12: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row3",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label3_0",
+            "kind": "text",
+            "text": "Cell 13: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label3_1",
+            "kind": "text",
+            "text": "Cell 14: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label3_2",
+            "kind": "text",
+            "text": "Cell 15: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label3_3",
+            "kind": "text",
+            "text": "Cell 16: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row4",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label4_0",
+            "kind": "text",
+            "text": "Cell 17: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label4_1",
+            "kind": "text",
+            "text": "Cell 18: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label4_2",
+            "kind": "text",
+            "text": "Cell 19: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label4_3",
+            "kind": "text",
+            "text": "Cell 20: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row5",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label5_0",
+            "kind": "text",
+            "text": "Cell 21: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label5_1",
+            "kind": "text",
+            "text": "Cell 22: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label5_2",
+            "kind": "text",
+            "text": "Cell 23: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label5_3",
+            "kind": "text",
+            "text": "Cell 24: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row6",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label6_0",
+            "kind": "text",
+            "text": "Cell 25: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label6_1",
+            "kind": "text",
+            "text": "Cell 26: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label6_2",
+            "kind": "text",
+            "text": "Cell 27: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label6_3",
+            "kind": "text",
+            "text": "Cell 28: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "row7",
+        "kind": "row",
+        "style": {
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "label7_0",
+            "kind": "text",
+            "text": "Cell 29: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label7_1",
+            "kind": "text",
+            "text": "Cell 30: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label7_2",
+            "kind": "text",
+            "text": "Cell 31: {count}",
+            "style": {
+              "grow": 1
+            }
+          },
+          {
+            "id": "label7_3",
+            "kind": "text",
+            "text": "Cell 32: {count}",
+            "style": {
+              "grow": 1
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
