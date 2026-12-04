@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-APPS = ('virtual-records', 'drawing-studio', 'state-lab', 'task-manager', 'form', 'dashboard', 'appearance')
+APPS = ('virtual-records', 'drawing-studio', 'state-lab', 'task-manager', 'form', 'dashboard', 'appearance', 'native-studio', 'async-catalog')
 TARGETS = ('macos', 'ios-simulator', 'ipados-simulator', 'android', 'linux', 'windows')
 
 
@@ -27,7 +27,8 @@ def main():
         parser.error('--device requires an Apple simulator or Android target')
     destination = ROOT / 'build' / 'review-apps' / args.target
     destination.mkdir(parents=True, exist_ok=True)
-    catalog = []
+    catalog_path = destination / 'catalog.json'
+    catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else []
     for app in args.app or APPS:
         # A fresh generation directory prevents old native templates entering a build.
         with tempfile.TemporaryDirectory(prefix=f'{app}-', dir=destination) as temporary:
@@ -59,6 +60,7 @@ def main():
                     if args.device:
                         run('adb', '-s', args.device, 'install', '-r', artifact)
                         launch = ['adb', '-s', args.device, 'shell', 'am', 'start', '-n', f'{identifier}/dev.eidos.EidosHost']
+            catalog = [entry for entry in catalog if entry['app'] != app]
             catalog.append(dict(app=app, title=title, identifier=identifier, artifact=str(artifact), launch=launch))
             print(f'Ready: {artifact}', flush=True)
     (destination / 'catalog.json').write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8')

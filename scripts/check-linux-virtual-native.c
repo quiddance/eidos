@@ -142,10 +142,7 @@ static void intrinsic_measurements(EidosHost *h) {
 }
 int main(void) {
   gtk_init();
-  EidosHost *h = g_new0(EidosHost, 1);
-  h->app = eidos_app_create();
-  h->nodes =
-      g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
+  EidosHost *h = eidos_host_create(eidos_app_create(), eidos_native_registry_create());
   GtkApplication *app =
       gtk_application_new("dev.eidos.virtualcheck", G_APPLICATION_NON_UNIQUE);
   g_assert(g_application_register(G_APPLICATION(app), NULL, NULL));

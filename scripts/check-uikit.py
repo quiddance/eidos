@@ -15,7 +15,9 @@ if not original.is_dir(): raise SystemExit('Build the normal app before running 
 with tempfile.TemporaryDirectory(prefix='eidos-uikit-check-') as directory:
     output=Path(directory)/'app'
     shutil.copytree(source,output,ignore=shutil.ignore_patterns('build'))
-    text=(ROOT/'backends/apple/main.swift').read_text(encoding='utf-8')
+    for backend in (ROOT/'backends/apple').glob('*.swift'):
+        if backend.name != 'ApplicationNative.swift': shutil.copy2(backend, output/backend.name)
+    text=(output/'main.swift').read_text(encoding='utf-8')
     marker='  final class ViewController: UIViewController {'
     if marker not in text: raise SystemExit('UIKit view controller not found')
     check=(ROOT/'scripts/UIKitCheck.swift').read_text(encoding='utf-8')

@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-uikit-pan-") as temp:
     target = Path(temp) / "app"
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("build"))
     for file in (ROOT / "backends/apple").glob("*.swift"):
+        if file.name == "ApplicationNative.swift": continue
         shutil.copy2(file, target / file.name)
     shutil.copy2(
         ROOT / "scripts/UIKitGestureCheck.swift", target / "GestureCheck.swift"

@@ -63,11 +63,7 @@ static size_t anchor(EidosHost *h, Node *v) {
 }
 static EidosHost *make(GtkApplication *app, unsigned kindValue, size_t count) {
   g_assert(eidos_bench_config(kindValue, count));
-  EidosHost *h = g_new0(EidosHost, 1);
-  h->app = eidos_app_create();
-  g_assert_nonnull(h->app);
-  h->nodes =
-      g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
+  EidosHost *h = eidos_host_create(eidos_app_create(), eidos_native_registry_create());
   activate(app, h);
   gtk_window_set_decorated(gtk_application_get_windows(app)->data, FALSE);
   gint64 end = g_get_monotonic_time() + 100000;

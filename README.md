@@ -52,7 +52,7 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 
 ## Explore the apps
 
-Use the [interactive app guide](examples/README.md) to build the seven-app review set, install it on simulators, and open the apps on each platform.
+Use the [interactive app guide](examples/README.md) to build the nine-app review set, install it on simulators, and open the apps on each platform.
 
 | App | What to try |
 | --- | --- |
@@ -63,6 +63,8 @@ Use the [interactive app guide](examples/README.md) to build the seven-app revie
 | [Profile form](examples/rust-form) | Validate input, reveal optional fields, submit a typed value, and reset a batch of fields |
 | [State lab](examples/rust-state-lab) | Compose state, switch dependencies, mount local state, and change geometry |
 | [Dashboard](examples/rust-dashboard) | Search and sort records, switch destinations, select details, and refresh records |
+| [Native Studio](examples/rust-native-studio) | Register platform sliders with typed binary properties and events |
+| [Async Catalog](examples/rust-async-catalog) | Deliver worker progress, cancel requests, and discard stale results |
 | [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
 | [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
@@ -81,6 +83,6 @@ Use `virtual_list` for large collections. It mounts the visible rows plus an ove
 
 Use `canvas` for custom drawing alongside native controls. A reactive closure builds a retained `Drawing` with shapes, paths, text, transforms, and clipping. Native paint callbacks replay it without calling Rust. Pointer events use the drawing's logical coordinates. Supply an accessible label and native controls or text for interactions and information within the drawing.
 
-Eidos also provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. `for_each_keyed` instantiates every row; choose it for bounded collections that need to stay mounted. Navigation, asynchronous dispatch, persistence, rich text, and additional controls need application code or further framework APIs.
+Eidos also provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. `for_each_keyed` instantiates every row; choose it for bounded collections that need to stay mounted. Use scoped channels for background results and registered native extensions for platform views. Navigation, persistence, and rich text still need application code. See the [native integration guide](docs/native-integration.md) for source packaging, external hosts, lifecycle events, and Apple signing.
 
 The [performance guide](benchmarks/README.md) explains how to measure framework work. Display presentation also depends on the native toolkit and compositor; a fast layout calculation alone cannot establish a frame-rate guarantee.

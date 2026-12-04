@@ -25,6 +25,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-async-catalog"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-cli"
 version = "0.1.0"
 dependencies = [
@@ -69,6 +76,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-native-bench"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-native-studio"
 version = "0.1.0"
 dependencies = [
  "eidos",

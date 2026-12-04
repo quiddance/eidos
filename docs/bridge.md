@@ -51,3 +51,9 @@ Call `Ui::inspect()` when you need a view snapshot. It returns view IDs, parent 
 Treat view IDs as inspection and bridge identifiers. Application state composition uses Rust values and signal handles, so app code does not need to manage those IDs.
 
 The ABI is currently source-coupled: build the Rust library, generated header, and native host from the same Eidos revision. It is not a stable protocol for independently upgraded libraries or remote processes.
+
+## Native extensions and worker delivery
+
+Kind `EIDOS_UI_NATIVE` identifies a registered native extension. Construction carries its name, version, and borrowed binary properties; property commands replace the complete payload. Copy bytes before mutating calls. Send validated native events with `eidos_ui_extension_event`, and notify intrinsic-size changes with `eidos_ui_invalidate_node`. Dispose native callbacks when removing the component.
+
+Install a thread-safe wake callback with `eidos_ui_set_waker`. It schedules work on the owning UI loop; it must not call Rust inline from a worker. Call `eidos_ui_dispatch` on the UI thread, then drain resulting native commands and layout. Remove the waker before disposing the host. Forward application state through `eidos_ui_lifecycle`. The [integration guide](native-integration.md) covers scoped channels and host ownership.

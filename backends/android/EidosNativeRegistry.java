@@ -1,0 +1,37 @@
+package dev.eidos;
+import android.content.Context;
+import android.view.View;
+import java.util.HashMap;
+
+public final class EidosNativeRegistry {
+  public interface Emit {
+    void send(byte[] payload);
+  }
+  public interface Component {
+    View view();
+    void update(byte[] properties);
+    float[] measure(float width, float height);
+    void dispose();
+  }
+  public interface Factory {
+    Component create(Context context, String label, byte[] properties,
+                     Emit emit, Runnable invalidate);
+  }
+  private final HashMap<String, HashMap<Integer, Factory>> factories =
+      new HashMap<>();
+  public void register(String name, int version, Factory factory) {
+    HashMap<Integer, Factory> versions =
+        factories.computeIfAbsent(name, key -> new HashMap<>());
+    if (versions.putIfAbsent(version, factory) != null)
+      throw new IllegalArgumentException("Duplicate native extension " + name);
+  }
+  Component create(String name, int version, Context context, String label,
+                   byte[] properties, Emit emit, Runnable invalidate) {
+    Factory factory =
+        factories.getOrDefault(name, new HashMap<>()).get(version);
+    if (factory == null)
+      throw new IllegalStateException("Unsupported native extension " + name +
+                                      " version " + version);
+    return factory.create(context, label, properties, emit, invalidate);
+  }
+}

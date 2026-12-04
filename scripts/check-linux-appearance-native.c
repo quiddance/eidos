@@ -42,8 +42,7 @@ static void inspect_render(GskRenderNode *node) {
 }
 static void released(gpointer data,GObject *object){(void)object;(*(int*)data)++;}
 int main(void) {
-  gtk_init();EidosHost *host=g_new0(EidosHost,1);host->app=eidos_app_create();g_assert_nonnull(host->app);
-  host->nodes=g_hash_table_new_full(g_direct_hash,g_direct_equal,NULL,node_free);
+  gtk_init();EidosHost *host = eidos_host_create(eidos_app_create(), eidos_native_registry_create());
   char *identifier=text(eidos_ui_identifier(host->app));GtkApplication *app=gtk_application_new(identifier,G_APPLICATION_NON_UNIQUE);g_free(identifier);
   g_assert(g_application_register(G_APPLICATION(app),NULL,NULL));activate(app,host);GtkWindow *window=gtk_application_get_windows(app)->data;settle();
   Node *label=find(host,EIDOS_UI_TEXT,"Tasks"),*button=find(host,EIDOS_UI_BUTTON,"Add task"),*draft=find(host,EIDOS_UI_INPUT,"");

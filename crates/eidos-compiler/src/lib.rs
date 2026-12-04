@@ -1,3 +1,4 @@
+mod assets;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -131,6 +132,10 @@ struct RustConfig {
     identifier: Option<String>,
     width: Option<f32>,
     height: Option<f32>,
+    #[serde(default)]
+    native: std::collections::BTreeMap<String, assets::Native>,
+    #[serde(default)]
+    apple: assets::Apple,
 }
 /// Prepares native host source for an ordinary Rust application crate.
 pub fn build_rust(
@@ -189,6 +194,12 @@ pub fn build_rust(
     } else {
         serde_json::from_value(package["metadata"]["eidos"].clone()).map_err(|e| e.to_string())?
     };
+    let assets = assets::prepare(
+        manifest.parent().unwrap(),
+        target.name(),
+        &config.native,
+        &config.apple,
+    )?;
     let app = ProjectConfig {
         name: name.into(),
         identifier: config.identifier,
@@ -211,6 +222,15 @@ pub fn build_rust(
         target.name()
     };
     copy_tree(&repository.join("backends").join(backend), out)?;
+    for (source, destination) in &assets.copies {
+        let destination = out.join(destination);
+        if source.is_dir() {
+            copy_tree(source, &destination)?;
+        } else {
+            std::fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::copy(source, destination).map_err(|e| e.to_string())?;
+        }
+    }
     std::fs::copy(
         repository.join("include/eidos_ui.h"),
         out.join("eidos_ui.h"),
@@ -246,7 +266,7 @@ pub fn build_rust(
         .unwrap_or(&manifest)
         .to_string_lossy()
         .replace('\\', "/");
-    let build = serde_json::json!({"format":2,"frontend":"rust","target":target.name(),"name":name,"title":app.title,"identifier":app.identifier(),"width":app.width,"height":app.height,"cargo_manifest":relative,"cargo_package":name,"cargo_library":library["name"]});
+    let build = serde_json::json!({"format":2,"frontend":"rust","target":target.name(),"name":name,"title":app.title,"identifier":app.identifier(),"width":app.width,"height":app.height,"cargo_manifest":relative,"cargo_package":name,"cargo_library":library["name"],"native":assets.native,"apple":assets.apple});
     std::fs::write(
         out.join("eidos-build.json"),
         serde_json::to_string_pretty(&build).unwrap() + "\n",

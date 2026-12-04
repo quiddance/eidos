@@ -37,26 +37,24 @@ static jbyteArray bytes(JNIEnv *env, EidosBytes value) {
                                (const jbyte *)value.data);
   return result;
 }
-JNIEXPORT jlong JNICALL Java_dev_eidos_EidosHost_create(JNIEnv *env,
-                                                        jobject self) {
+JNIEXPORT jlong JNICALL Java_dev_eidos_EidosViewHost_create(JNIEnv *env,
+                                                            jobject self) {
   (void)self;
   EidosUi *value = eidos_app_create();
   if (!value)
     fail(env, "Could not create Eidos application");
   return (jlong)(intptr_t)value;
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_destroy(JNIEnv *env,
-                                                        jobject self,
-                                                        jlong value) {
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_destroy(JNIEnv *env,
+                                                            jobject self,
+                                                            jlong value) {
   (void)env;
   (void)self;
   eidos_ui_destroy(app(value));
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_event(JNIEnv *env, jobject self,
-                                                      jlong value, jint id,
-                                                      jint kind,
-                                                      jbyteArray text,
-                                                      jboolean checked) {
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_event(
+    JNIEnv *env, jobject self, jlong value, jint id, jint kind, jbyteArray text,
+    jboolean checked) {
   (void)self;
   if (!text) {
     fail(env, "Missing event text");
@@ -72,9 +70,9 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_event(JNIEnv *env, jobject self,
                        checked));
   (*env)->ReleaseByteArrayElements(env, text, data, JNI_ABORT);
 }
-JNIEXPORT jint JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
-                                                        jobject self,
-                                                        jlong value) {
+JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
+                                                            jobject self,
+                                                            jlong value) {
   jclass cls = (*env)->GetObjectClass(env, self);
   if (!cls)
     return 0;
@@ -91,12 +89,32 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
       (*env)->GetMethodID(env, cls, "drawing", "(IFF[I[I[F[[B)V");
   if (!virtual_metrics || !drawing)
     return 0;
+  jmethodID extension =
+      (*env)->GetMethodID(env, cls, "extension", "(III[B[BI[B)V");
+  if (!extension)
+    return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == EIDOS_SET_EXTENSION ||
+        (c->op == EIDOS_CREATE && c->kind == EIDOS_UI_EXTENSION)) {
+      if ((*env)->PushLocalFrame(env, 4) < 0)
+        return 0;
+      jbyteArray name = bytes(env, c->native_extension.name);
+      jbyteArray properties = bytes(env, c->native_extension.properties);
+      jbyteArray label = bytes(env, c->label);
+      if (!(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, self, extension, (jint)c->op, (jint)c->id,
+                               (jint)c->parent, label, name,
+                               (jint)c->native_extension.version, properties);
+      (*env)->PopLocalFrame(env, NULL);
+      if ((*env)->ExceptionCheck(env))
+        return 0;
+      continue;
+    }
     if (c->op == EIDOS_SET_VIRTUAL) {
       (*env)->CallVoidMethod(env, self, virtual_metrics, (jint)c->id,
                              c->virtual_info.extent, c->virtual_info.offset);
@@ -229,7 +247,7 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
     return (EidosUiSize){0, 0};
   return (EidosUiSize){values[0], values[1]};
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_layout(
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_layout(
     JNIEnv *env, jobject self, jlong value, jfloat width, jfloat height) {
   jclass cls = (*env)->GetObjectClass(env, self);
   if (!cls)
@@ -277,14 +295,14 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_layout(
   (*env)->CallVoidMethod(env, self, apply, ids, frames);
 }
 
-JNIEXPORT void JNICALL
-Java_dev_eidos_EidosHost_scroll(JNIEnv *env, jobject self, jlong value, jint id,
-                                jdouble offset, jfloat width, jfloat height) {
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_scroll(
+    JNIEnv *env, jobject self, jlong value, jint id, jdouble offset,
+    jfloat width, jfloat height) {
   (void)self;
   check(env, app(value),
         eidos_ui_scroll(app(value), (uint32_t)id, offset, width, height));
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_pointer(
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_pointer(
     JNIEnv *env, jobject self, jlong value, jint id, jint phase, jlong pointer,
     jfloat x, jfloat y, jint buttons, jint modifiers) {
   (void)self;
@@ -292,4 +310,107 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_pointer(
         eidos_ui_pointer(app(value), (uint32_t)id, (uint32_t)phase,
                          (uint64_t)pointer, x, y, (uint32_t)buttons,
                          (uint32_t)modifiers));
+}
+
+typedef struct {
+  JavaVM *vm;
+  jweak host;
+  jmethodID schedule;
+} WakeContext;
+static void wake_ui(void *context) {
+  WakeContext *wake = context;
+  JNIEnv *env = NULL;
+  int attached = (*wake->vm)->GetEnv(wake->vm, (void **)&env,
+                                     JNI_VERSION_1_6) == JNI_EDETACHED;
+  if (attached &&
+      (*wake->vm)->AttachCurrentThread(wake->vm, &env, NULL) != JNI_OK)
+    return;
+  if (!env)
+    return;
+  jobject host = (*env)->NewLocalRef(env, wake->host);
+  if (host) {
+    (*env)->CallVoidMethod(env, host, wake->schedule);
+    (*env)->DeleteLocalRef(env, host);
+  }
+  if (attached)
+    (*wake->vm)->DetachCurrentThread(wake->vm);
+}
+JNIEXPORT jlong JNICALL Java_dev_eidos_EidosViewHost_setWake(JNIEnv *env,
+                                                             jobject self,
+                                                             jlong value) {
+  WakeContext *wake = calloc(1, sizeof(*wake));
+  if (!wake) {
+    fail(env, "Could not allocate native wake context");
+    return 0;
+  }
+  (*env)->GetJavaVM(env, &wake->vm);
+  wake->host = (*env)->NewWeakGlobalRef(env, self);
+  jclass cls = (*env)->GetObjectClass(env, self);
+  wake->schedule =
+      cls ? (*env)->GetMethodID(env, cls, "scheduleDispatch", "()V") : NULL;
+  if (cls)
+    (*env)->DeleteLocalRef(env, cls);
+  if (!wake->host || !wake->schedule) {
+    if (wake->host)
+      (*env)->DeleteWeakGlobalRef(env, wake->host);
+    free(wake);
+    return 0;
+  }
+  int ok = eidos_ui_set_waker(app(value), wake_ui, wake);
+  check(env, app(value), ok);
+  if (!ok) {
+    (*env)->DeleteWeakGlobalRef(env, wake->host);
+    free(wake);
+    return 0;
+  }
+  return (jlong)(intptr_t)wake;
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_clearWake(JNIEnv *env,
+                                                              jobject self,
+                                                              jlong value,
+                                                              jlong handle) {
+  (void)self;
+  check(env, app(value), eidos_ui_clear_waker(app(value)));
+  WakeContext *wake = (WakeContext *)(intptr_t)handle;
+  if (wake) {
+    (*env)->DeleteWeakGlobalRef(env, wake->host);
+    free(wake);
+  }
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_dispatch(JNIEnv *env,
+                                                             jobject self,
+                                                             jlong value) {
+  (void)self;
+  check(env, app(value), eidos_ui_dispatch(app(value)));
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_lifecycle(JNIEnv *env,
+                                                              jobject self,
+                                                              jlong value,
+                                                              jint event) {
+  (void)self;
+  check(env, app(value), eidos_ui_lifecycle(app(value), event));
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_invalidateNode(JNIEnv *env,
+                                                                   jobject self,
+                                                                   jlong value,
+                                                                   jint id) {
+  (void)self;
+  check(env, app(value), eidos_ui_invalidate_node(app(value), id));
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_extensionEvent(
+    JNIEnv *env, jobject self, jlong value, jint id, jbyteArray payload) {
+  (void)self;
+  if (!payload) {
+    fail(env, "Missing extension event payload");
+    return;
+  }
+  jsize len = (*env)->GetArrayLength(env, payload);
+  jbyte *data = len ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+  if (len && !data)
+    return;
+  check(env, app(value),
+        eidos_ui_extension_event(app(value), id,
+                                 (EidosBytes){(uint8_t *)data, (size_t)len}));
+  if (data)
+    (*env)->ReleaseByteArrayElements(env, payload, data, JNI_ABORT);
 }

@@ -31,23 +31,24 @@ with tempfile.TemporaryDirectory(prefix="eidos-android-bench-") as directory:
     target = Path(directory) / "app"
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("build"))
     for path in (ROOT / "backends/android").glob("*.java"):
+        if path.name == "ApplicationNative.java": continue
         shutil.copy2(path, target / path.name)
     shutil.copy2(ROOT / "backends/android/bridge.c", target / "bridge.c")
     for name in ["NativeBaseline.java", "Comparison.java"]:
         shutil.copy2(Path(__file__).with_name(name), target / name)
-    main = target / "EidosHost.java"
+    main = target / "EidosViewHost.java"
     text = main.read_text()
     methods = """
   View benchRoot() { return root; }
   View benchKind(int kind) { for(Node n:nodes.values())if(n.kind==kind)return n.view;throw new IllegalStateException("Missing kind"); }
   void benchFlush() { flush(); }
   void benchScroll(NativeVirtualList view,double offset) { for(java.util.Map.Entry<Integer,Node> e:nodes.entrySet())if(e.getValue().view==view){scroll(app,e.getKey(),offset,e.getValue().width,e.getValue().height);return;} }
-  void benchReset() { applying=true;for(Node n:nodes.values())disconnect(n);nodes.clear();pendingScroll.clear();root.removeAllViews();destroy(app);app=create();applying=false;flush(); }
+  void benchReset() { applying=true;for(Node n:nodes.values())disconnect(n);nodes.clear();pendingScroll.clear();root.removeAllViews();clearWake(app,wakeHandle);destroy(app);app=create();wakeHandle=setWake(app);applying=false;flush(); }
 """
     text = text.replace("  private long app;", methods + "\n  private long app;")
     text = text.replace(
-        "    setContentView(root);",
-        "    setContentView(root);\n    root.post(() -> Comparison.run(this));",
+        "    root = new NativeContainer(this);",
+        "    root = new NativeContainer(this);\n    root.post(() -> Comparison.run(this));",
     )
     main.write_text(text)
     with (target / "bridge.c").open("a") as output:

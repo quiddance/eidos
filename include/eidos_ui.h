@@ -61,6 +61,11 @@ typedef struct {
 } EidosDrawing;
 enum { EIDOS_POINTER_DOWN=0, EIDOS_POINTER_MOVE=1, EIDOS_POINTER_UP=2,
        EIDOS_POINTER_CANCEL=3, EIDOS_POINTER_HOVER=4, EIDOS_POINTER_LEAVE=5 };
+/* Extension names and versions identify a host-registered native factory.
+ * Properties are opaque binary full snapshots, never JSON or borrowed past a call.
+ * Missing factories/versions are host errors, never silently substituted views. */
+enum { EIDOS_UI_EXTENSION=9, EIDOS_SET_EXTENSION=8 };
+typedef struct { EidosBytes name; uint32_t version; EidosBytes properties; } EidosExtension;
 typedef struct {
   uint32_t op, id;
   int32_t parent;
@@ -72,6 +77,7 @@ typedef struct {
   EidosAppearance appearance;
   EidosVirtual virtual_info;
   EidosDrawing drawing;
+  EidosExtension native_extension;
 } EidosCommand;
 typedef struct { const EidosCommand *data; size_t len; } EidosCommands;
 typedef struct { const EidosFrame *data; size_t len; } EidosFrames;
@@ -106,6 +112,25 @@ int32_t eidos_ui_invalidate_measurements(EidosUi *app);
 int32_t eidos_ui_scroll(EidosUi *app, uint32_t id, double offset, float width, float height);
 int32_t eidos_ui_pointer(EidosUi *app, uint32_t id, uint32_t phase, uint64_t pointer_id,
                         float x, float y, uint32_t buttons, uint32_t modifiers);
+/* Extension CREATE carries initial properties. SET_EXTENSION replaces them.
+ * Native factories own view resources until REMOVE or host teardown. The ordinary
+ * measure callback measures extensions; invalidate_node requests new intrinsic size. */
+int32_t eidos_ui_extension_event(EidosUi *app, uint32_t id, EidosBytes payload);
+int32_t eidos_ui_invalidate_node(EidosUi *app, uint32_t id);
+enum { EIDOS_LAUNCH=0, EIDOS_FOREGROUND=1, EIDOS_BACKGROUND=2,
+       EIDOS_ACTIVATE=3, EIDOS_DEACTIVATE=4, EIDOS_CLOSING=5 };
+int32_t eidos_ui_lifecycle(EidosUi *app, uint32_t event);
+/* Wakes may run on producer threads. Callback MUST only enqueue a later UI-thread
+ * dispatch; never call the bridge synchronously or wait for the UI thread.
+ * clear_waker waits for in-flight callbacks. Call it before freeing context, then
+ * cancel native queued deliveries before destroying the app/host. Destroy also
+ * clears the callback. set/clear/dispatch themselves run on the owning UI thread.
+ * dispatch processes at most 256 queued messages and rearms remaining work.
+ * Apply ordinary updates/layout after dispatch. No polling is needed. */
+typedef void (*EidosUiWake)(void *context);
+int32_t eidos_ui_set_waker(EidosUi *app, EidosUiWake callback, void *context);
+int32_t eidos_ui_clear_waker(EidosUi *app);
+int32_t eidos_ui_dispatch(EidosUi *app);
 #ifdef __cplusplus
 }
 #endif

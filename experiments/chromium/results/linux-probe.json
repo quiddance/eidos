@@ -1,0 +1,14 @@
+{
+  "gtk_major": 4,
+  "gtk_minor": 22,
+  "wayland": true,
+  "native_surface": true,
+  "native_display": true,
+  "glib_timer_dispatches": 5,
+  "native_actions": 1,
+  "chromium_embedded": false,
+  "source_sha256": {
+    "experiments/chromium/linux/gtk_wayland_probe.c": "39633c8e4497c8f3bc09a68c3caff8cc3778c28cfc87c46f54e67fc4332287bd",
+    "experiments/chromium/linux/run_probe.py": "4899f1a9931333359bcf29d8dde1e4c3e5e3960fa5c9d7132d164afc76744be7"
+  }
+}

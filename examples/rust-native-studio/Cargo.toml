@@ -1,0 +1,26 @@
+[package]
+name="eidos-native-studio"
+version="0.1.0"
+edition="2021"
+publish=false
+[lib]
+crate-type=["staticlib","rlib"]
+[dependencies]
+eidos={path="../../crates/eidos"}
+[package.metadata.eidos]
+title="Eidos Native Studio"
+identifier="dev.eidos.nativestudio"
+width=520
+height=560
+[package.metadata.eidos.native.apple]
+sources=["native/apple"]
+init="registerRangeControl"
+[package.metadata.eidos.native.linux]
+sources=["native/linux"]
+init="register_range_control"
+[package.metadata.eidos.native.windows]
+sources=["native/windows"]
+init="register_range_control"
+[package.metadata.eidos.native.android]
+sources=["native/android"]
+init="dev.eidos.RangeControl.register"

@@ -1,0 +1,33 @@
+{
+  "chromium_embedded": false,
+  "direct_gtk_parent_supported": false,
+  "shared_glib_context_available": true,
+  "source_contracts": {
+    "content/public/browser/web_contents.h": {
+      "sha256": "77535cbb1b81ed4b6f387df60274b18a294bd4f45146963def6691f2bf2f7193",
+      "matches": {
+        "virtual gfx::NativeView GetNativeView()": 1244
+      }
+    },
+    "ui/ozone/platform/wayland/host/wayland_window.h": {
+      "sha256": "ddec75fc8733861062ebeac6f615ec5eb05038434d17061e871c5cccfc174e81",
+      "matches": {
+        "void set_parent_window(WaylandWindow* parent_window)": 117,
+        "WaylandWindow* parent_window()": 120
+      }
+    },
+    "ui/ozone/platform/wayland/host/wayland_window.cc": {
+      "sha256": "076028316d714945166848a3340c3474bd1cbe1af6210d0340c2017eb9d8b807",
+      "matches": {
+        "root_surface_": 120
+      }
+    },
+    "base/message_loop/message_pump_glib.h": {
+      "sha256": "7ed73c836688e61660d131c87966eb75d34805bb560eb8dac5c3cfc45047105e",
+      "matches": {
+        "GMainContext": 56,
+        "context_": 125
+      }
+    }
+  }
+}

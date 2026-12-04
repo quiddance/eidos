@@ -1,0 +1,11 @@
+[package]
+name = "eidos-chromium-experiment"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["staticlib"]
+[dependencies]
+eidos = { path = "../../../../crates/eidos" }
+[workspace]
+[package.metadata.eidos.native.apple]
+entry = "external"

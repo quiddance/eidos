@@ -10,14 +10,14 @@ final class NativeVirtualList extends ScrollView {
   interface Changed {
     void send(double offset, float width, float height);
   }
-  final EidosHost.NativeContainer rows;
+  final EidosViewHost.NativeContainer rows;
   Changed changed;
   double extent, offset;
   boolean applying;
   private boolean mouseDispatch, touchDispatch;
   NativeVirtualList(Context context) {
     super(context);
-    rows = new EidosHost.NativeContainer(context, true);
+    rows = new EidosViewHost.NativeContainer(context, true);
     addView(rows, new ScrollView.LayoutParams(0, 0));
     setFillViewport(false);
   }

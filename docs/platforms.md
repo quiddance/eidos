@@ -15,7 +15,7 @@ python3 scripts/build.py macos build/macos
 open build/macos/build/Eidos.app
 ```
 
-The build uses the host Mac's architecture and requires macOS 13 or later. Local bundles receive an ad hoc signature. Distribution requires your own Developer ID signing and notarization process.
+The build uses the host Mac's architecture and requires macOS 13 or later. Local bundles receive an ad hoc signature by default. Configure a signing identity and entitlements through [Apple packaging metadata](native-integration.md#apple-signing-and-extensions). Notarization remains part of your distribution process.
 
 ## iPhone and iPad
 
@@ -44,7 +44,7 @@ rustup target add aarch64-apple-ios
 python3 scripts/build.py ios build/ios
 ```
 
-The device bundle is unsigned. Set up an Apple development team, an app identifier, and a provisioning profile before signing and installing it. Simulator signatures cannot be used on physical devices. A device build writes to the same bundle path, so keep separate generated directories when retaining both builds.
+Device bundles are unsigned by default. Supply an issued provisioning profile and signing identity through [Apple packaging metadata](native-integration.md#apple-signing-and-extensions) to sign during the build. Simulator signatures cannot be used on physical devices. A device build writes to the same bundle path, so keep separate generated directories when retaining both builds.
 
 ## Windows
 

@@ -61,12 +61,15 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
         return (ScrollView)v;
     throw new AssertionError("Missing list");
   }
+  Object host(Activity app) throws ReflectiveOperationException {
+    return app.getClass().getMethod("getViewHost").invoke(app);
+  }
   float[] logicalFrame(Activity app, View view) {
     try {
       java.lang.reflect.Field nodesField =
-          app.getClass().getDeclaredField("nodes");
+          host(app).getClass().getDeclaredField("nodes");
       nodesField.setAccessible(true);
-      java.util.Map<?,?> nodes=(java.util.Map<?,?>)nodesField.get(app);
+      java.util.Map<?,?> nodes=(java.util.Map<?,?>)nodesField.get(host(app));
       for (Object node : nodes.values()) {
         java.lang.reflect.Field nativeView =
             node.getClass().getDeclaredField("view");
@@ -233,9 +236,9 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
         ViewGroup row = (ViewGroup)document.getChildAt(0);
         View first = row.getChildAt(0), second = row.getChildAt(1);
         java.lang.reflect.Field field =
-            app.getClass().getDeclaredField("nodes");
+            host(app).getClass().getDeclaredField("nodes");
         field.setAccessible(true);
-        java.util.Map<?, ?> nodes = (java.util.Map<?, ?>)field.get(app);
+        java.util.Map<?, ?> nodes = (java.util.Map<?, ?>)field.get(host(app));
         int[] ids = new int[2];
         float[] original = new float[8];
         for (java.util.Map.Entry<?, ?> entry : nodes.entrySet()) {
@@ -262,8 +265,8 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
         changed[7] -= 1;
         int rowHeight = row.getHeight();
         java.lang.reflect.Method frames =
-            app.getClass().getMethod("frames", int[].class, float[].class);
-        frames.invoke(app, ids, changed);
+            host(app).getClass().getMethod("frames", int[].class, float[].class);
+        frames.invoke(host(app), ids, changed);
         float density = app.getResources().getDisplayMetrics().density;
         require(first.getHeight() == Math.round(changed[3] * density) &&
                     second.getHeight() == Math.round(changed[7] * density),
@@ -271,7 +274,7 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
                 "children synchronously");
         require(row.getHeight() == rowHeight,
                 "Descendant allocation changed fixed row bounds");
-        frames.invoke(app, ids, original);
+        frames.invoke(host(app), ids, original);
       } catch (Exception error) {
         throw new AssertionError(error);
       }

@@ -1,4 +1,7 @@
+#define EIDOS_HOST_EXPORTS
 #include "host.h"
+#include "ApplicationNative.h"
+#include <stdexcept>
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -40,13 +43,15 @@ static std::string narrow(const std::wstring &text) {
                       n, nullptr, nullptr);
   return result;
 }
+static thread_local std::string embeddingError;
 static void check(EidosUi *app, int ok) {
   if (!ok) {
-    MessageBoxW(nullptr, wide(eidos_ui_last_error(app)).c_str(), L"Eidos error",
-                MB_ICONERROR);
-    std::abort();
+    auto error = eidos_ui_last_error(app);
+    throw std::runtime_error(
+        std::string(reinterpret_cast<const char *>(error.data), error.len));
   }
 }
+static void recordError(const char *error) { embeddingError = error; }
 
 static COLORREF blend(uint32_t rgba, COLORREF base) {
   unsigned alpha = rgba & 255;
@@ -285,9 +290,11 @@ static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam,
   }
   return result;
 }
-static LRESULT CALLBACK containerProc(HWND window, UINT message, WPARAM wparam,
-                                      LPARAM lparam) {
+static LRESULT CALLBACK containerProcImpl(HWND window, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
   auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host && host->stopped)
+    return DefWindowProcW(window, message, wparam, lparam);
   if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT ||
                message == WM_CTLCOLORBTN)) {
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
@@ -397,22 +404,113 @@ static LRESULT CALLBACK containerProc(HWND window, UINT message, WPARAM wparam,
   }
   return DefWindowProcW(window, message, wparam, lparam);
 }
-EidosHost::EidosHost(HWND window, EidosUi *application)
-    : app(application), root(window) {
-  Gdiplus::GdiplusStartupInput input;
-  if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) != Gdiplus::Ok)
-    std::abort();
-  refreshMetrics();
-  flush();
+static LRESULT CALLBACK containerProc(HWND window, UINT message, WPARAM wparam,
+                                      LPARAM lparam) {
+  try {
+    return containerProcImpl(window, message, wparam, lparam);
+  } catch (const std::exception &error) {
+    recordError(error.what());
+  } catch (...) {
+    recordError("native container callback failed");
+  }
+  auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host)
+    host->shutdown();
+  return 0;
+}
+static std::atomic<UINT_PTR> nextWakeGeneration{1};
+static void wakeHost(void *context) {
+  auto *token = static_cast<EidosHost::WakeToken *>(context);
+  PostMessageW(token->window, WM_APP + 2, token->generation, 0);
+}
+EidosHost::EidosHost(HWND window, EidosUi *application,
+                     const EidosNativeRegistry *extensions, bool isEmbedded)
+    : app(application), root(window), embedded(isEmbedded) {
+  wakeToken = {window, nextWakeGeneration.fetch_add(1)};
+  try {
+    if (extensions)
+      registry = *extensions;
+    else
+      eidos_register_application_extensions(&registry);
+    Gdiplus::GdiplusStartupInput input;
+    if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) != Gdiplus::Ok)
+      throw std::runtime_error("GDI+ startup failed");
+    refreshMetrics();
+    flush();
+    check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
+
+  } catch (...) {
+    shutdown();
+    for (auto &entry : nodes) {
+      if (IsWindow(entry.second.view))
+        DestroyWindow(entry.second.view);
+      release(entry.second);
+    }
+    if (font)
+      DeleteObject(font);
+    nodes.clear();
+    if (graphicsToken)
+      Gdiplus::GdiplusShutdown(graphicsToken);
+    throw;
+  }
+}
+void EidosHost::disposeExtension(Node &node) {
+  if (node.extensionToken)
+    node.extensionToken->live = false;
+  if (node.native.dispose) {
+    auto dispose = node.native.dispose;
+    node.native.dispose = nullptr;
+    dispose(node.native.state);
+  }
+}
+void EidosHost::shutdown() noexcept {
+  if (stopped)
+    return;
+  stopped = true;
+  if (!eidos_ui_lifecycle(app, EIDOS_CLOSING)) {
+    auto error = eidos_ui_last_error(app);
+    embeddingError.assign(reinterpret_cast<const char *>(error.data),
+                          error.len);
+  }
+  eidos_ui_clear_waker(app);
+  extensionEvents.clear();
+  for (auto &entry : nodes) {
+    try {
+      disposeExtension(entry.second);
+    } catch (...) {
+      recordError("native extension disposal threw");
+    }
+  }
+  eidos_ui_destroy(app);
+  app = nullptr;
 }
 EidosHost::~EidosHost() {
-  eidos_ui_destroy(app);
+  shutdown();
   for (auto &entry : nodes)
     release(entry.second);
   if (font)
     DeleteObject(font);
   nodes.clear();
   Gdiplus::GdiplusShutdown(graphicsToken);
+}
+void EidosHost::emitExtension(void *context, EidosBytes bytes) {
+  auto *token = static_cast<ExtensionToken *>(context);
+  if (!token->live || token->host->stopped)
+    return;
+  if (bytes.len && !bytes.data)
+    throw std::runtime_error("null extension event");
+  ExtensionEvent event{token->id, false, {}};
+  if (bytes.len)
+    event.bytes.assign(bytes.data, bytes.data + bytes.len);
+  token->host->extensionEvents.push_back(std::move(event));
+  token->host->schedule();
+}
+void EidosHost::invalidateExtension(void *context) {
+  auto *token = static_cast<ExtensionToken *>(context);
+  if (!token->live || token->host->stopped)
+    return;
+  token->host->extensionEvents.push_back({token->id, true, {}});
+  token->host->schedule();
 }
 EidosHost::Node &EidosHost::lookup(uint32_t id) {
   auto found = nodes.find(id);
@@ -442,19 +540,47 @@ void EidosHost::create(const EidosCommand &c) {
   if ((c.kind == EIDOS_UI_SCROLL || c.kind == EIDOS_UI_VIRTUAL_LIST))
     style |= WS_VSCROLL | WS_CLIPCHILDREN;
   HWND parent = c.parent < 0 ? root : lookup(c.parent).view;
-  HWND view = CreateWindowExW(c.kind < 2 || (c.kind == EIDOS_UI_SCROLL ||
-                                             c.kind == EIDOS_UI_VIRTUAL_LIST)
-                                  ? WS_EX_CONTROLPARENT
-                                  : 0,
-                              type, wide(c.text).c_str(), style, 0, 0, 0, 0,
-                              parent, (HMENU)(UINT_PTR)(c.id + 100),
-                              GetModuleHandleW(nullptr), nullptr);
+  HWND view = nullptr;
+  EidosNativeView native{};
+  std::unique_ptr<ExtensionToken> token;
+  if (c.kind == EIDOS_UI_EXTENSION) {
+    const auto &extension = c.native_extension;
+    std::string name(reinterpret_cast<const char *>(extension.name.data),
+                     extension.name.len);
+    auto factory = registry.factories.find({name, extension.version});
+    if (factory == registry.factories.end())
+      throw std::runtime_error("unsupported native extension: " + name +
+                               " version " + std::to_string(extension.version));
+    token = std::make_unique<ExtensionToken>(ExtensionToken{this, c.id});
+    if (!factory->second.create(
+            factory->second.context, parent, c.label, extension.properties,
+            {token.get(), emitExtension, invalidateExtension}, &native) ||
+        !native.view || !native.update || !native.measure || !native.dispose) {
+      token->live = false;
+      if (native.dispose)
+        native.dispose(native.state);
+      if (native.view)
+        DestroyWindow(native.view);
+      throw std::runtime_error("native extension factory failed: " + name);
+    }
+    view = native.view;
+    SetWindowLongPtrW(view, GWLP_ID, (LONG_PTR)(c.id + 100));
+  } else {
+    view = CreateWindowExW(c.kind < 2 || (c.kind == EIDOS_UI_SCROLL ||
+                                          c.kind == EIDOS_UI_VIRTUAL_LIST)
+                               ? WS_EX_CONTROLPARENT
+                               : 0,
+                           type, wide(c.text).c_str(), style, 0, 0, 0, 0,
+                           parent, (HMENU)(UINT_PTR)(c.id + 100),
+                           GetModuleHandleW(nullptr), nullptr);
+  }
   if (!view)
     std::abort();
   SetPropW(view, L"EidosNode", (HANDLE)(UINT_PTR)(c.id + 1));
-  if (c.kind < 2 || c.kind >= EIDOS_UI_SCROLL)
+  if (c.kind < 2 || (c.kind >= EIDOS_UI_SCROLL && c.kind <= EIDOS_UI_CANVAS))
     SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)this);
-  if (c.kind == EIDOS_UI_INPUT || c.kind == EIDOS_UI_CANVAS) {
+  if (c.kind == EIDOS_UI_INPUT || c.kind == EIDOS_UI_CANVAS ||
+      c.kind == EIDOS_UI_EXTENSION) {
     IAccPropServices *properties = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr,
                                 CLSCTX_INPROC_SERVER,
@@ -472,6 +598,8 @@ void EidosHost::create(const EidosCommand &c) {
     SendMessageW(view, BM_SETCHECK, c.checked ? BST_CHECKED : BST_UNCHECKED, 0);
   if (!nodes.emplace(c.id, Node{c.id, c.kind, c.parent, view}).second)
     std::abort();
+  lookup(c.id).native = native;
+  lookup(c.id).extensionToken = std::move(token);
   if (c.kind >= EIDOS_UI_TEXT && c.kind <= EIDOS_UI_TOGGLE) {
     SetPropW(view, L"EidosHost", this);
     // Nodes remain alive through synchronous HWND destruction.
@@ -486,6 +614,8 @@ void EidosHost::remove(const EidosCommand *commands, size_t count) {
   std::unordered_set<uint32_t> removed;
   for (size_t i = 0; i < count; i++)
     removed.insert(commands[i].id);
+  for (size_t i = 0; i < count; i++)
+    disposeExtension(lookup(commands[i].id));
   for (size_t i = 0; i < count; i++) {
     auto &n = lookup(commands[i].id);
     if (n.parent >= 0 && removed.count((uint32_t)n.parent))
@@ -502,11 +632,13 @@ void EidosHost::remove(const EidosCommand *commands, size_t count) {
     nodes.erase(commands[i].id);
   }
 }
-static EidosUiSize measure(void *context, uint32_t id, float width,
-                           float height) {
+static EidosUiSize measureImpl(void *context, uint32_t id, float width,
+                               float height) {
   (void)height;
   auto *host = (EidosHost *)context;
   auto &n = host->lookup(id);
+  if (n.kind == EIDOS_UI_EXTENSION)
+    return n.native.measure(n.native.state, width, height);
   float scale = GetDpiForWindow(host->root) / 96.f;
   // Native text wrapping depends on width, not Taffy's height probes.
   LONG constraint =
@@ -588,6 +720,18 @@ void EidosHost::refreshMetrics() {
   if (previous)
     DeleteObject(previous);
   check(app, eidos_ui_invalidate_measurements(app));
+}
+static EidosUiSize measure(void *context, uint32_t id, float width,
+                           float height) noexcept {
+  try {
+    return measureImpl(context, id, width, height);
+  } catch (const std::exception &error) {
+    recordError(error.what());
+  } catch (...) {
+    recordError("native measurement failed");
+  }
+  return {NAN,
+          NAN}; // Rust reports invalid measurement after the callback returns.
 }
 void EidosHost::place(Node &n) {
   float scale = GetDpiForWindow(root) / 96.f;
@@ -793,6 +937,12 @@ void EidosHost::flush() {
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         continue;
       }
+      if (c.op == EIDOS_SET_EXTENSION) {
+        if (!n.native.update ||
+            !n.native.update(n.native.state, c.native_extension.properties))
+          throw std::runtime_error("native extension rejected properties");
+        continue;
+      }
       if (c.op == EIDOS_SET_VIRTUAL) {
         n.virtualInfo = c.virtual_info;
         updateScroll(n);
@@ -831,6 +981,24 @@ void EidosHost::schedule() {
 }
 void EidosHost::pump() {
   pending = false;
+  if (stopped || applying || settling)
+    return;
+  check(app, eidos_ui_dispatch(app));
+  flush();
+  auto events = std::move(extensionEvents);
+  extensionEvents.clear();
+  for (auto &event : events) {
+    auto found = nodes.find(event.id);
+    if (found == nodes.end() || !found->second.extensionToken ||
+        !found->second.extensionToken->live)
+      continue;
+    if (event.invalidate)
+      check(app, eidos_ui_invalidate_node(app, event.id));
+    else
+      check(app, eidos_ui_extension_event(
+                     app, event.id, {event.bytes.data(), event.bytes.size()}));
+    flush();
+  }
   std::vector<uint32_t> ids;
   for (auto &entry : nodes)
     if (entry.second.viewportPending)
@@ -932,14 +1100,32 @@ void EidosHost::changed(HWND view, int notification) {
                        {(const uint8_t *)text.data(), text.size()}, checked));
   flush();
 }
-static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
-                                   LPARAM lparam) {
+static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
+                                       LPARAM lparam) {
   auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host && host->stopped && message != WM_DESTROY && message != WM_NCDESTROY)
+    return DefWindowProcW(window, message, wparam, lparam);
   if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT ||
                message == WM_CTLCOLORBTN)) {
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
+  }
+  if (message == WM_APP + 2 && host) {
+    if (wparam == host->wakeToken.generation)
+      host->pump();
+    return 0;
+  }
+  if (message == WM_ACTIVATE && host && !host->stopped) {
+    check(host->app, eidos_ui_lifecycle(host->app, LOWORD(wparam) == WA_INACTIVE
+                                                       ? EIDOS_DEACTIVATE
+                                                       : EIDOS_ACTIVATE));
+    host->flush();
+  }
+  if (message == WM_SHOWWINDOW && host && !host->stopped) {
+    check(host->app, eidos_ui_lifecycle(host->app, wparam ? EIDOS_FOREGROUND
+                                                          : EIDOS_BACKGROUND));
+    host->flush();
   }
   if (message == WM_APP + 1 && host) {
     host->pump();
@@ -966,7 +1152,10 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
     return 0;
   }
   if (message == WM_DESTROY) {
-    PostQuitMessage(0);
+    if (host)
+      host->shutdown();
+    if (!host || !host->embedded)
+      PostQuitMessage(0);
     return 0;
   }
   if (message == WM_NCDESTROY) {
@@ -976,6 +1165,21 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
   }
   return DefWindowProcW(window, message, wparam, lparam);
 }
+static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
+                                   LPARAM lparam) {
+  try {
+    return windowProcImpl(window, message, wparam, lparam);
+  } catch (const std::exception &error) {
+    recordError(error.what());
+  } catch (...) {
+    recordError("native window callback failed");
+  }
+  auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host)
+    host->shutdown();
+  return 0;
+}
+#ifndef EIDOS_EXTERNAL_HOST
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
     return 1;
@@ -1008,8 +1212,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                               nullptr, nullptr, instance, nullptr);
   if (!window)
     return 1;
-  auto *host = new EidosHost(window, app);
+  EidosHost *host = nullptr;
+  try {
+    host = new EidosHost(window, app);
+  } catch (const std::exception &error) {
+    MessageBoxA(window, error.what(), "Eidos startup error", MB_ICONERROR);
+    DestroyWindow(window);
+    CoUninitialize();
+    return 1;
+  }
   SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)host);
+  eidos_windows_host_lifecycle(host, EIDOS_LAUNCH);
   ShowWindow(window, show);
   MSG message;
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -1020,4 +1233,102 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   }
   CoUninitialize();
   return (int)message.wParam;
+}
+
+#endif
+
+static void registerHostClasses() {
+  WNDCLASSW cls{};
+  cls.hInstance = GetModuleHandleW(nullptr);
+  cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  cls.lpfnWndProc = windowProc;
+  cls.lpszClassName = L"EidosEmbedded";
+  cls.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+  RegisterClassW(&cls);
+  cls.lpfnWndProc = containerProc;
+  cls.lpszClassName = L"EidosContainer";
+  cls.hbrBackground = nullptr;
+  RegisterClassW(&cls);
+}
+extern "C" EidosHost *
+eidos_windows_host_create(HWND parent, EidosUi *app,
+                          const EidosNativeRegistry *registry) {
+  embeddingError.clear();
+  if (!app)
+    app = eidos_app_create();
+  if (!app || !IsWindow(parent)) {
+    embeddingError = "a live parent HWND and EidosUi are required";
+    if (app)
+      eidos_ui_destroy(app);
+    return nullptr;
+  }
+  registerHostClasses();
+  RECT bounds{};
+  GetClientRect(parent, &bounds);
+  HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, L"EidosEmbedded", L"",
+                                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0,
+                                bounds.right, bounds.bottom, parent, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+  if (!window) {
+    embeddingError = "failed to create embedded root";
+    eidos_ui_destroy(app);
+    return nullptr;
+  }
+  try {
+    auto *host = new EidosHost(window, app, registry, true);
+    SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)host);
+    return host;
+  } catch (const std::exception &error) {
+    embeddingError = error.what();
+    // No host was installed; prevent an embedding failure from posting WM_QUIT.
+    SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)DefWindowProcW);
+    DestroyWindow(window);
+    return nullptr;
+  } catch (...) {
+    recordError("native host construction failed");
+    SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)DefWindowProcW);
+    DestroyWindow(window);
+    return nullptr;
+  }
+}
+extern "C" HWND eidos_windows_host_root(EidosHost *host) {
+  return host ? host->root : nullptr;
+}
+template <class F> static int embeddedCall(EidosHost *host, F call) noexcept {
+  if (!host || host->stopped)
+    return 0;
+  try {
+    call();
+    return host->stopped ? 0 : 1;
+  } catch (const std::exception &error) {
+    recordError(error.what());
+  } catch (...) {
+    recordError("native host operation failed");
+  }
+  host->shutdown();
+  return 0;
+}
+extern "C" int eidos_windows_host_resize(EidosHost *host, int width,
+                                         int height) {
+  return embeddedCall(host, [&] {
+    SetWindowPos(host->root, nullptr, 0, 0, std::max(0, width),
+                 std::max(0, height),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  });
+}
+extern "C" int eidos_windows_host_drain(EidosHost *host) {
+  return embeddedCall(host, [&] { host->pump(); });
+}
+extern "C" int eidos_windows_host_lifecycle(EidosHost *host, uint32_t event) {
+  return embeddedCall(host, [&] {
+    check(host->app, eidos_ui_lifecycle(host->app, event));
+    host->flush();
+  });
+}
+extern "C" void eidos_windows_host_dispose(EidosHost *host) {
+  if (host)
+    DestroyWindow(host->root);
+}
+extern "C" const char *eidos_windows_host_error() {
+  return embeddingError.c_str();
 }

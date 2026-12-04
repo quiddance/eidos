@@ -41,6 +41,8 @@ metadata.update(composition_capture_requested=args.capture_composition, attachme
 subprocess.run(['cargo', 'run', '--quiet', '-p', 'eidos-cli', '--', 'build',
                 str(ROOT / 'examples/rust-native-bench/Cargo.toml'), '--target', 'macos', '--out', str(source)], cwd=ROOT, check=True)
 for path in (ROOT / 'backends/apple').glob('*.swift'):
+    if path.name == 'ApplicationNative.swift':
+        continue
     shutil.copy2(path, source / path.name)
 for name in ('Baseline.swift', 'Comparison.swift', 'VisiblePacing.swift', 'WindowComposition.swift'):
     shutil.copy2(Path(__file__).with_name(name), source / name)

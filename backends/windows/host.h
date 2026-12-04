@@ -4,6 +4,9 @@
 #endif
 #include "canvas.h"
 #include "eidos_ui.h"
+#include "native_extensions.h"
+#include <deque>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <map>
@@ -13,6 +16,20 @@
 #include <unordered_map>
 #include <windows.h>
 struct EidosHost {
+  struct ExtensionToken {
+    EidosHost *host;
+    uint32_t id;
+    bool live = true;
+  };
+  struct ExtensionEvent {
+    uint32_t id;
+    bool invalidate;
+    std::vector<uint8_t> bytes;
+  };
+  struct WakeToken {
+    HWND window;
+    UINT_PTR generation;
+  };
   struct Node {
     uint32_t id, kind;
     int32_t parent;
@@ -35,6 +52,8 @@ struct EidosHost {
     bool measurementValid = false;
     LONG measuredWidth = 0;
     EidosUiSize measuredSize{};
+    EidosNativeView native{};
+    std::unique_ptr<ExtensionToken> extensionToken;
   };
   EidosUi *app;
   HWND root;
@@ -47,12 +66,22 @@ struct EidosHost {
                  std::array<unsigned char, sizeof(LOGFONTW)>>;
   std::map<TextMeasureKey, EidosUiSize> textMeasures;
   size_t textMeasureBytes = 0;
+  EidosNativeRegistry registry;
+  std::deque<ExtensionEvent> extensionEvents;
+  WakeToken wakeToken{};
+  bool embedded = false;
+  bool stopped = false;
   bool applying = false;
   bool settling = false;
   bool pending = false;
   ULONG_PTR graphicsToken = 0;
   std::unordered_map<uint32_t, Node> nodes;
-  EidosHost(HWND, EidosUi *);
+  EidosHost(HWND, EidosUi *, const EidosNativeRegistry * = nullptr,
+            bool embedded = false);
+  void shutdown() noexcept;
+  void disposeExtension(Node &);
+  static void emitExtension(void *, EidosBytes);
+  static void invalidateExtension(void *);
   ~EidosHost();
   Node &lookup(uint32_t);
   void create(const EidosCommand &);

@@ -17,6 +17,8 @@ members = [
     "examples/rust-virtual-records",
     "examples/rust-drawing-studio",
     "examples/rust-native-bench",
+    "examples/rust-native-studio",
+    "examples/rust-async-catalog",
 ]
 resolver = "2"
 

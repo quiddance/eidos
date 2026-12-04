@@ -1,0 +1,108 @@
+import Foundation
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+func data(_ bytes: EidosBytes) -> Data {
+  guard let pointer = bytes.data, bytes.len > 0 else { return Data() }
+  return Data(bytes: pointer, count: bytes.len)
+}
+
+public final class EidosNativeComponent {
+  public let view: NativeView
+  let update: (Data) -> Void
+  let measure: (CGSize) -> CGSize
+  let dispose: () -> Void
+  public init(
+    view: NativeView, update: @escaping (Data) -> Void,
+    measure: @escaping (CGSize) -> CGSize, dispose: @escaping () -> Void
+  ) {
+    self.view = view
+    self.update = update
+    self.measure = measure
+    self.dispose = dispose
+  }
+}
+
+public final class EidosNativeRegistry {
+  public typealias Factory = (String, Data, @escaping (Data) -> Void, @escaping () -> Void) ->
+    EidosNativeComponent
+  private var factories: [String: [UInt32: Factory]] = [:]
+  public init() {}
+  public func register(_ name: String, version: UInt32, factory: @escaping Factory) {
+    precondition(Thread.isMainThread)
+    precondition(factories[name]?[version] == nil, "Duplicate native extension registration")
+    factories[name, default: [:]][version] = factory
+  }
+  func factory(_ name: String, _ version: UInt32) -> Factory {
+    guard let factory = factories[name]?[version] else {
+      preconditionFailure("Unsupported native extension \(name) version \(version)")
+    }
+    return factory
+  }
+}
+
+final class EidosWakeToken {
+  private let lock = NSLock()
+  private var active = true
+  private var scheduled = false
+  private weak var host: EidosHost?
+  init(host: EidosHost) { self.host = host }
+  func schedule() {
+    lock.lock()
+    guard active, !scheduled else {
+      lock.unlock()
+      return
+    }
+    scheduled = true
+    lock.unlock()
+    DispatchQueue.main.async { [self] in
+      lock.lock()
+      let deliver = active
+      scheduled = false
+      lock.unlock()
+      if deliver { host?.drain() }
+    }
+  }
+  func cancel() {
+    lock.lock()
+    active = false
+    lock.unlock()
+  }
+}
+
+extension EidosHost {
+  func makeExtension(_ command: EidosCommand) -> NativeView {
+    let id = command.id
+    let spec = command.native_extension
+    let factory = registry.factory(string(spec.name), spec.version)
+    let component = factory(
+      string(command.label), data(spec.properties),
+      { [weak self] payload in
+        // Always defer: factories, updates and native measurement can emit while Rust arrays are borrowed.
+        let owned = Data(payload)
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.closed, self.components[id] != nil else { return }
+          owned.withUnsafeBytes { buffer in
+            self.check(
+              eidos_ui_extension_event(
+                self.app, id,
+                EidosBytes(data: buffer.bindMemory(to: UInt8.self).baseAddress, len: buffer.count)))
+          }
+          self.flush()
+        }
+      },
+      { [weak self] in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.closed, self.components[id] != nil else { return }
+          self.check(eidos_ui_invalidate_node(self.app, id))
+          self.flush()
+        }
+      })
+    components[id] = component
+    return component.view
+  }
+}

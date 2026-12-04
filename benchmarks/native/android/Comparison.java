@@ -39,7 +39,7 @@ final class Comparison {
     String text = label(first).getText().toString();
     return Integer.parseInt(text.substring(4, text.indexOf(':')));
   }
-  static void settle(EidosHost host, int width, int height) {
+  static void settle(EidosViewHost host, int width, int height) {
     float density = host.getResources().getDisplayMetrics().density;
     View root = host.benchRoot();
     root.measure(View.MeasureSpec.makeMeasureSpec(Math.round(width * density),
@@ -56,7 +56,7 @@ final class Comparison {
     root.layout(0, 0, Math.round(width * density),
                 Math.round(height * density));
   }
-  static JSONObject runEidos(EidosHost host) throws Exception {
+  static JSONObject runEidos(EidosViewHost host) throws Exception {
     JSONArray lists = new JSONArray(), drawings = new JSONArray();
     for (int count : new int[] {1000, 100000, 1000000})
       for (int operation = 0; operation < 4; operation++) {
@@ -163,7 +163,7 @@ final class Comparison {
         .put("list", lists)
         .put("drawing", drawings);
   }
-  static void run(EidosHost host) {
+  static void run(EidosViewHost host) {
     try {
       View root = host.benchRoot();
       if (root.getParent() instanceof ViewGroup)
@@ -181,6 +181,6 @@ final class Comparison {
     } catch (Throwable error) {
       android.util.Log.e("EidosBench", "FAIL native comparison", error);
     }
-    host.finish();
+    ((android.app.Activity)host.getBaseContext()).finish();
   }
 }

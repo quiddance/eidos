@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-apple-comparison-") as temp:
     target = Path(temp) / "app"
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("build"))
     for file in (ROOT / "backends/apple").glob("*.swift"):
+        if file.name == "ApplicationNative.swift": continue
         shutil.copy2(file, target / file.name)
     for name in ["Baseline.swift", "Comparison.swift"]:
         shutil.copy2(Path(__file__).with_name(name), target / name)

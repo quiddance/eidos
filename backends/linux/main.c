@@ -1,8 +1,36 @@
+#include "ApplicationNative.h"
 #include "canvas.h"
 #include "host.h"
 #include "layout.h"
 #include <stdlib.h>
-typedef struct EidosHost EidosHost;
+typedef struct WakeToken WakeToken;
+typedef struct {
+  WakeToken *wake;
+  uint32_t id;
+} ExtensionContext;
+struct EidosNativeRegistry {
+  GHashTable *factories;
+};
+EidosNativeRegistry *eidos_native_registry_create(void) {
+  EidosNativeRegistry *registry = g_new0(EidosNativeRegistry, 1);
+  registry->factories =
+      g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  return registry;
+}
+void eidos_native_registry_destroy(EidosNativeRegistry *registry) {
+  if (registry) {
+    g_hash_table_destroy(registry->factories);
+    g_free(registry);
+  }
+}
+void eidos_native_registry_register(EidosNativeRegistry *registry,
+                                    const char *name, uint32_t version,
+                                    EidosNativeFactory factory) {
+  char *key = g_strdup_printf("%s:%u", name, version);
+  if (g_hash_table_contains(registry->factories, key))
+    g_error("Duplicate native extension %s", key);
+  g_hash_table_insert(registry->factories, key, factory);
+}
 typedef struct {
   GtkWidget *widget;
   uint32_t id, kind;
@@ -14,6 +42,8 @@ typedef struct {
   GtkWidget *document;
   EidosVirtual virtual_info;
   NativeDrawing drawing;
+  EidosNativeComponent extension;
+  ExtensionContext *extension_context;
   double requested_offset;
   float sent_width, sent_height;
   gboolean viewport_pending, pointer_down;
@@ -27,7 +57,58 @@ struct EidosHost {
   int applying;
   guint pending;
   gboolean settling;
+  gboolean closed;
+  EidosNativeRegistry *registry;
+  WakeToken *wake;
+  GThread *owner;
 };
+struct WakeToken {
+  GMutex lock;
+  gint references;
+  EidosHost *host;
+  GMainContext *context;
+  gboolean scheduled;
+  guint source_id;
+  GPtrArray *deliveries;
+};
+static WakeToken *wake_ref(WakeToken *wake) {
+  g_atomic_int_inc(&wake->references);
+  return wake;
+}
+static void wake_unref(gpointer pointer) {
+  WakeToken *wake = pointer;
+  if (g_atomic_int_dec_and_test(&wake->references)) {
+    g_ptr_array_unref(wake->deliveries);
+    g_main_context_unref(wake->context);
+    g_mutex_clear(&wake->lock);
+    g_free(wake);
+  }
+}
+static gboolean wake_deliver(gpointer pointer) {
+  WakeToken *wake = pointer;
+  g_mutex_lock(&wake->lock);
+  EidosHost *host = wake->host;
+  wake->scheduled = FALSE;
+  wake->source_id = 0;
+  g_mutex_unlock(&wake->lock);
+  if (host)
+    eidos_host_drain(host);
+  return G_SOURCE_REMOVE;
+}
+static void wake_schedule(void *pointer) {
+  WakeToken *wake = pointer;
+  g_mutex_lock(&wake->lock);
+  if (wake->host && !wake->scheduled) {
+    wake->scheduled = TRUE;
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, wake_deliver, wake_ref(wake), wake_unref);
+    wake->source_id = g_source_attach(source, wake->context);
+    g_source_unref(source);
+  }
+  g_mutex_unlock(&wake->lock);
+}
+static void extension_emit(void *context, EidosBytes payload);
+static void extension_invalidate(void *context);
 static char *text(EidosBytes bytes) {
   return g_strndup((const char *)bytes.data, bytes.len);
 }
@@ -45,7 +126,10 @@ static Node *lookup(EidosHost *h, uint32_t id) {
 static EidosUiSize measure(void *context, uint32_t id, float width,
                            float height) {
   EidosHost *h = context;
-  GtkWidget *widget = lookup(h, id)->widget;
+  Node *node = lookup(h, id);
+  if (node->extension.measure)
+    return node->extension.measure(node->extension.context, width, height);
+  GtkWidget *widget = node->widget;
   int minimum, w, v;
   if (gtk_widget_get_request_mode(widget) ==
       GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT) {
@@ -225,6 +309,27 @@ static void create(EidosHost *h, const EidosCommand *c) {
   n->host = h;
   char *value = text(c->text), *label = text(c->label);
   switch (c->kind) {
+  case EIDOS_UI_EXTENSION: {
+    char *name = text(c->native_extension.name);
+    char *key = g_strdup_printf("%s:%u", name, c->native_extension.version);
+    EidosNativeFactory factory =
+        g_hash_table_lookup(h->registry->factories, key);
+    if (!factory)
+      g_error("Unsupported native extension %s", key);
+    g_free(name);
+    g_free(key);
+    n->extension_context = g_new0(ExtensionContext, 1);
+    n->extension_context->wake = wake_ref(h->wake);
+    n->extension_context->id = c->id;
+    n->extension =
+        factory(label, c->native_extension.properties, extension_emit,
+                extension_invalidate, n->extension_context);
+    if (!n->extension.widget || !n->extension.update || !n->extension.measure ||
+        !n->extension.dispose)
+      g_error("Incomplete native extension factory");
+    n->widget = g_object_ref_sink(n->extension.widget);
+    break;
+  }
   case EIDOS_UI_TEXT:
     n->widget = gtk_label_new(value);
     gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
@@ -280,8 +385,12 @@ static void create(EidosHost *h, const EidosCommand *c) {
                                    GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
     break;
   }
-  default:
+  case EIDOS_UI_COLUMN:
+  case EIDOS_UI_ROW:
     n->widget = native_fixed_new();
+    break;
+  default:
+    g_error("Unsupported native node kind %u", c->kind);
   }
   n->overflow = gtk_widget_get_overflow(n->widget);
   g_free(value);
@@ -323,7 +432,7 @@ static void remove_node(EidosHost *h, uint32_t id) {
   }
   if (n->kind == EIDOS_UI_CANVAS)
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(n->widget), NULL, NULL,
-                                 NULL);
+                                   NULL);
   if (n->kind == EIDOS_UI_VIRTUAL_LIST)
     g_signal_handlers_disconnect_by_data(
         gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n->widget)), n);
@@ -408,12 +517,20 @@ static void appearance(Node *n, const EidosAppearance *a) {
 }
 static void node_free(gpointer pointer) {
   Node *n = pointer;
+  if (n->extension.dispose) {
+    n->extension.dispose(n->extension.context);
+    g_object_unref(n->widget);
+  }
+  if (n->extension_context) {
+    wake_unref(n->extension_context->wake);
+    g_free(n->extension_context);
+  }
   drawing_clear(&n->drawing);
   g_clear_object(&n->css);
   g_free(n);
 }
 static void flush(EidosHost *h) {
-  if (h->settling)
+  if (h->closed || h->settling)
     return;
   h->settling = TRUE;
   for (unsigned pass = 0; pass < 64; pass++) {
@@ -440,6 +557,13 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SET_EXTENSION) {
+        if (!n->extension.update)
+          g_error("Unknown native extension");
+        n->extension.update(n->extension.context,
+                            c->native_extension.properties);
+        continue;
+      }
       if (c->op == EIDOS_SET_VIRTUAL) {
         n->virtual_info = c->virtual_info;
         virtual_sync(n);
@@ -558,8 +682,12 @@ static gboolean pump(gpointer context) {
   return G_SOURCE_REMOVE;
 }
 static void schedule(EidosHost *h) {
-  if (!h->pending)
-    h->pending = g_idle_add(pump, h);
+  if (!h->pending && !h->closed) {
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, pump, h, NULL);
+    h->pending = g_source_attach(source, h->wake->context);
+    g_source_unref(source);
+  }
 }
 typedef struct {
   GtkWidget parent;
@@ -618,13 +746,177 @@ static void metrics_changed(GObject *object, GParamSpec *property,
   check(root->host, eidos_ui_invalidate_measurements(root->host->app));
   layout(root->host);
 }
-static void dispose(gpointer context) {
-  EidosHost *h = context;
-  if (h->pending)
-    g_source_remove(h->pending);
-  eidos_ui_destroy(h->app);
+static gint descending_ids(gconstpointer a, gconstpointer b) {
+  uint32_t left = GPOINTER_TO_UINT(a), right = GPOINTER_TO_UINT(b);
+  return (left < right) - (left > right);
+}
+int eidos_host_destroy(EidosHost *h) {
+  if (!h || h->closed)
+    return 1;
+  g_assert(h->owner == g_thread_self());
+  int ok = eidos_ui_lifecycle(h->app, EIDOS_CLOSING);
+  char *error = ok ? NULL : text(eidos_ui_last_error(h->app));
+  if (!eidos_ui_clear_waker(h->app)) {
+    if (ok)
+      error = text(eidos_ui_last_error(h->app));
+    ok = 0;
+  }
+  h->closed = TRUE;
+  g_mutex_lock(&h->wake->lock);
+  h->wake->host = NULL;
+  for (guint i = 0; i < h->wake->deliveries->len; i++)
+    g_source_destroy(g_ptr_array_index(h->wake->deliveries, i));
+  g_ptr_array_set_size(h->wake->deliveries, 0);
+  if (h->wake->source_id) {
+    GSource *source =
+        g_main_context_find_source_by_id(h->wake->context, h->wake->source_id);
+    if (source)
+      g_source_destroy(source);
+  }
+  g_mutex_unlock(&h->wake->lock);
+  if (h->pending) {
+    GSource *source =
+        g_main_context_find_source_by_id(h->wake->context, h->pending);
+    if (source)
+      g_source_destroy(source);
+  }
+  ((EidosRoot *)h->root)->host = NULL;
+  g_signal_handlers_disconnect_by_data(h->root, h->root);
+  g_signal_handlers_disconnect_by_data(gtk_widget_get_settings(h->root),
+                                       h->root);
+  GList *ids = g_hash_table_get_keys(h->nodes);
+  ids = g_list_sort(ids, descending_ids);
+  for (GList *item = ids; item; item = item->next)
+    remove_node(h, GPOINTER_TO_UINT(item->data));
+  g_list_free(ids);
   g_hash_table_destroy(h->nodes);
+  g_object_unref(h->root);
+  eidos_ui_destroy(h->app);
+  eidos_native_registry_destroy(h->registry);
+  wake_unref(h->wake);
   g_free(h);
+  if (error) {
+    g_printerr("Eidos closing: %s\n", error);
+    g_free(error);
+  }
+  return ok;
+}
+static void dispose(gpointer context) { eidos_host_destroy(context); }
+void eidos_host_drain(EidosHost *h) {
+  g_assert(h->owner == g_thread_self());
+  if (!h->closed) {
+    check(h, eidos_ui_dispatch(h->app));
+    flush(h);
+  }
+}
+void eidos_host_lifecycle(EidosHost *h, uint32_t event) {
+  g_assert(h->owner == g_thread_self());
+  if (!h->closed) {
+    check(h, eidos_ui_lifecycle(h->app, event));
+    flush(h);
+  }
+}
+void eidos_host_resize(EidosHost *h) {
+  g_assert(h->owner == g_thread_self());
+  if (!h->closed)
+    flush(h);
+}
+GtkWidget *eidos_host_root(EidosHost *h) { return h->root; }
+EidosHost *eidos_host_create_application(EidosNativeRegistry *registry) {
+  EidosUi *app = eidos_app_create();
+  if (!app)
+    g_error("Could not create Eidos application");
+  return eidos_host_create(app, registry);
+}
+EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
+  EidosHost *h = g_new0(EidosHost, 1);
+  h->app = app;
+  h->registry = registry;
+  h->owner = g_thread_self();
+  h->nodes =
+      g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
+  h->wake = g_new0(WakeToken, 1);
+  g_mutex_init(&h->wake->lock);
+  h->wake->deliveries =
+      g_ptr_array_new_with_free_func((GDestroyNotify)g_source_unref);
+  h->wake->references = 1;
+  h->wake->host = h;
+  h->wake->context = g_main_context_ref_thread_default();
+  h->root = g_object_ref_sink(g_object_new(eidos_root_get_type(), NULL));
+  ((EidosRoot *)h->root)->host = h;
+  g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
+                   h->root);
+  GtkSettings *settings = gtk_widget_get_settings(h->root);
+  const char *properties[] = {"notify::gtk-application-prefer-dark-theme",
+                              "notify::gtk-theme-name", "notify::gtk-font-name",
+                              "notify::gtk-xft-dpi"};
+  for (unsigned i = 0; i < G_N_ELEMENTS(properties); i++)
+    g_signal_connect_object(settings, properties[i],
+                            G_CALLBACK(metrics_changed), h->root, 0);
+  check(h, eidos_ui_set_waker(app, wake_schedule, h->wake));
+  flush(h);
+  return h;
+}
+typedef struct {
+  WakeToken *wake;
+  uint32_t id;
+  GBytes *payload;
+  GSource *source;
+} ExtensionDelivery;
+static gboolean extension_deliver(gpointer pointer) {
+  ExtensionDelivery *delivery = pointer;
+  g_mutex_lock(&delivery->wake->lock);
+  EidosHost *h = delivery->wake->host;
+  g_ptr_array_remove_fast(delivery->wake->deliveries, delivery->source);
+  g_mutex_unlock(&delivery->wake->lock);
+  if (h && g_hash_table_contains(h->nodes, GUINT_TO_POINTER(delivery->id))) {
+    if (delivery->payload) {
+      gsize length;
+      const void *data = g_bytes_get_data(delivery->payload, &length);
+      check(h, eidos_ui_extension_event(h->app, delivery->id,
+                                        (EidosBytes){data, length}));
+    } else
+      check(h, eidos_ui_invalidate_node(h->app, delivery->id));
+    flush(h);
+  }
+  return G_SOURCE_REMOVE;
+}
+static void extension_delivery_free(gpointer pointer) {
+  ExtensionDelivery *delivery = pointer;
+  if (delivery->payload)
+    g_bytes_unref(delivery->payload);
+  wake_unref(delivery->wake);
+  g_free(delivery);
+}
+static void extension_post(ExtensionContext *context, GBytes *payload) {
+  ExtensionDelivery *delivery = g_new0(ExtensionDelivery, 1);
+  delivery->wake = wake_ref(context->wake);
+  delivery->id = context->id;
+  delivery->payload = payload;
+  GSource *source = g_idle_source_new();
+  g_source_set_callback(source, extension_deliver, delivery,
+                        extension_delivery_free);
+  delivery->source = source;
+  g_mutex_lock(&context->wake->lock);
+  if (context->wake->host) {
+    g_ptr_array_add(context->wake->deliveries, source);
+    g_source_attach(source, context->wake->context);
+  } else
+    g_source_unref(source);
+  g_mutex_unlock(&context->wake->lock);
+}
+static void extension_emit(void *context, EidosBytes payload) {
+  extension_post(context, g_bytes_new(payload.data, payload.len));
+}
+static void extension_invalidate(void *context) {
+  extension_post(context, NULL);
+}
+static void active_changed(GObject *window, GParamSpec *property,
+                           gpointer context) {
+  (void)property;
+  eidos_host_lifecycle(context, gtk_window_is_active(GTK_WINDOW(window))
+                                    ? EIDOS_ACTIVATE
+                                    : EIDOS_DEACTIVATE);
 }
 static void activate(GtkApplication *application, gpointer context) {
   GtkWindow *existing = gtk_application_get_active_window(application);
@@ -633,20 +925,6 @@ static void activate(GtkApplication *application, gpointer context) {
     return;
   }
   EidosHost *h = context;
-  h->root = g_object_new(eidos_root_get_type(), NULL);
-  ((EidosRoot *)h->root)->host = h;
-  g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
-                   h->root);
-  GtkSettings *settings = gtk_widget_get_settings(h->root);
-  g_signal_connect_object(settings, "notify::gtk-application-prefer-dark-theme",
-                          G_CALLBACK(metrics_changed), h->root, 0);
-  g_signal_connect_object(settings, "notify::gtk-theme-name",
-                          G_CALLBACK(metrics_changed), h->root, 0);
-  g_signal_connect_object(settings, "notify::gtk-font-name",
-                          G_CALLBACK(metrics_changed), h->root, 0);
-  g_signal_connect_object(settings, "notify::gtk-xft-dpi",
-                          G_CALLBACK(metrics_changed), h->root, 0);
-  flush(h);
   GtkWidget *window = gtk_application_window_new(application);
   char *title = text(eidos_ui_title(h->app));
   gtk_window_set_title(GTK_WINDOW(window), title);
@@ -654,16 +932,20 @@ static void activate(GtkApplication *application, gpointer context) {
   EidosUiSize size = eidos_ui_initial_size(h->app);
   gtk_window_set_default_size(GTK_WINDOW(window), size.width, size.height);
   gtk_window_set_child(GTK_WINDOW(window), h->root);
+  g_signal_connect(window, "notify::is-active", G_CALLBACK(active_changed), h);
   g_object_set_data_full(G_OBJECT(window), "eidos", h, dispose);
   gtk_window_present(GTK_WINDOW(window));
 }
+#ifndef EIDOS_EXTERNAL_HOST
 int main(int argc, char **argv) {
-  EidosHost *h = g_new0(EidosHost, 1);
-  h->app = eidos_app_create();
-  if (!h->app)
+  gtk_init();
+  EidosUi *application = eidos_app_create();
+  if (!application)
     return 1;
-  h->nodes =
-      g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
+  EidosNativeRegistry *registry = eidos_native_registry_create();
+  eidos_register_application_extensions(registry);
+  EidosHost *h = eidos_host_create(application, registry);
+  eidos_host_lifecycle(h, EIDOS_LAUNCH);
   char *identifier = text(eidos_ui_identifier(h->app));
   GtkApplication *app =
       gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
@@ -673,3 +955,5 @@ int main(int argc, char **argv) {
   g_object_unref(app);
   return result;
 }
+
+#endif

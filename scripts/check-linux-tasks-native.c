@@ -33,9 +33,7 @@ static void click(EidosHost *host, const char *label) {
 }
 int main(void) {
   gtk_init();
-  EidosHost *host = g_new0(EidosHost, 1);
-  host->app = eidos_app_create(); g_assert_nonnull(host->app);
-  host->nodes = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
+  EidosHost *host = eidos_host_create(eidos_app_create(), eidos_native_registry_create());
   char *identifier = text(eidos_ui_identifier(host->app));
   GtkApplication *application = gtk_application_new(identifier, G_APPLICATION_NON_UNIQUE); g_free(identifier);
   g_assert(g_application_register(G_APPLICATION(application), NULL, NULL));

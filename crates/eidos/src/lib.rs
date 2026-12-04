@@ -1,5 +1,9 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod dispatch;
 mod drawing;
+mod extension;
+pub use dispatch::*;
+pub use extension::*;
 mod virtual_list;
 pub use drawing::*;
 pub use eidos_state::{
@@ -228,6 +232,7 @@ pub struct Command {
     pub appearance: Appearance,
     pub virtual_info: VirtualInfo,
     pub drawing: DrawingView,
+    pub native_extension: ExtensionView,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -255,6 +260,7 @@ struct OwnedCommand {
     appearance: Appearance,
     virtual_info: VirtualInfo,
     drawing: Option<Rc<Drawing>>,
+    native_extension: Option<Rc<extension::Snapshot>>,
 }
 impl OwnedCommand {
     fn view(&self) -> Command {
@@ -270,6 +276,11 @@ impl OwnedCommand {
             appearance: self.appearance,
             virtual_info: self.virtual_info,
             drawing: self.drawing.as_ref().map(|d| d.view()).unwrap_or_default(),
+            native_extension: self
+                .native_extension
+                .as_ref()
+                .map(|e| e.view())
+                .unwrap_or_default(),
         }
     }
 }
@@ -292,6 +303,7 @@ struct Node {
     appearance: Appearance,
     canvas: Option<drawing::CanvasState>,
     virtual_state: Option<Rc<dyn virtual_list::VirtualDriver>>,
+    native_extension: Option<extension::ExtensionState>,
 }
 impl Drop for Node {
     fn drop(&mut self) {
@@ -310,6 +322,7 @@ struct Inner {
     commands: Vec<Command>,
     frames: Vec<Frame>,
     previous: BTreeMap<u32, Frame>,
+    dispatcher: Rc<dispatch::Dispatcher>,
 }
 impl Inner {
     fn remove(&mut self, id: u32) -> Vec<Node> {
@@ -458,6 +471,7 @@ impl Ui {
             commands: Vec::new(),
             frames: Vec::new(),
             previous: BTreeMap::new(),
+            dispatcher: Rc::new(dispatch::Dispatcher::default()),
         }));
         let mut ui = Self {
             inner,
@@ -538,6 +552,7 @@ impl Ui {
                 appearance,
                 canvas: None,
                 virtual_state: None,
+                native_extension: None,
             },
         );
         inner.pending.push(OwnedCommand {
@@ -1161,7 +1176,7 @@ pub unsafe extern "C" fn eidos_ui_layout(
                         })
                     };
                     let measured = match (measure, id) {
-                        (Some(callback), Some(node)) if matches!(node.1, 2..=5) => callback(
+                        (Some(callback), Some(node)) if matches!(node.1, 2..=5 | 9) => callback(
                             context,
                             node.0,
                             constraint(known.width, available.width),
