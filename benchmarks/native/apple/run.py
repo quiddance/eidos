@@ -146,6 +146,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-apple-comparison-") as temp:
             for device in devices:
                 if device["udid"] == args.udid:
                     env.update(device_name=device["name"], os=runtime)
+    env["autorelease_pool"] = "per-sample drain included in elapsed; per-workload lifetime pool"
     for name in ["baseline", "eidos"]:
         data[name]["environment"] = {**env, **data.get("native_environment", {})}
     data["platform"] = "ios-simulator" if args.udid else "macos"

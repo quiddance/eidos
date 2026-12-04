@@ -218,7 +218,8 @@ func baselineSamples(before: () -> Void = {}, after: () -> Void = {}, _ action: 
   for i in 0..<220 {
     before()
     let start = DispatchTime.now().uptimeNanoseconds
-    action(i)
+    // Include operation cleanup instead of retaining native transients for the entire suite.
+    autoreleasepool { action(i) }
     let elapsed = DispatchTime.now().uptimeNanoseconds - start
     after()
     if i >= 20 { samples.append(elapsed) }
@@ -230,15 +231,17 @@ func runNativeBaseline() -> [String: Any] {
   var drawing: [[String: Any]] = []
   for count in [1000, 100000, 1_000_000] {
     for operation in 0..<4 {
-      let list = BaselineList(count)
-      list.layout()
-      let samples = baselineSamples { list.step(operation, $0) }
-      lists.append([
-        "records": count, "operation": ["forward", "jump", "expand", "resize"][operation],
-        "viewport": [Int(list.width), 480], "max_mounted_rows": list.maxMounted,
-        "max_mounted_controls": list.maxMounted, "max_native_views": list.maxMounted * 3 + 1,
-        "raw": samples,
-      ])
+      autoreleasepool {
+        let list = BaselineList(count)
+        list.layout()
+        let samples = baselineSamples { list.step(operation, $0) }
+        lists.append([
+          "records": count, "operation": ["forward", "jump", "expand", "resize"][operation],
+          "viewport": [Int(list.width), 480], "max_mounted_rows": list.maxMounted,
+          "max_mounted_controls": list.maxMounted, "max_native_views": list.maxMounted * 3 + 1,
+          "raw": samples,
+        ])
+      }
     }
   }
   let context = CGContext(
@@ -255,13 +258,15 @@ func runNativeBaseline() -> [String: Any] {
     defer { UIGraphicsPopContext() }
   #endif
   for count in [100, 1000, 10000] {
-    drawing.append([
-      "groups": count, "draw_ops": count * 4, "bitmap": [800, 600],
-      "raw": baselineSamples {
-        baselinePaint(context, count, $0)
-        context.flush()
-      },
-    ])
+    autoreleasepool {
+      drawing.append([
+        "groups": count, "draw_ops": count * 4, "bitmap": [800, 600],
+        "raw": baselineSamples {
+          baselinePaint(context, count, $0)
+          context.flush()
+        },
+      ])
+    }
   }
   return [
     "implementation": "handwritten-apple-native", "unit": "ns", "warmup": 20, "samples": 200,
