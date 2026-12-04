@@ -59,6 +59,7 @@ import Foundation
     var extent: Double = 0
     var applyingMetrics = false
     var lastPhysical: CGFloat = 0
+    private var announceAccessibilityPage = false
     var changed: ((Double, CGFloat, CGFloat) -> Void)?
     var physicalOffset: CGFloat { contentOffset.y }
     override init(frame: CGRect) {
@@ -66,8 +67,70 @@ import Foundation
       delegate = self
       alwaysBounceVertical = false
       contentInsetAdjustmentBehavior = .never
+      if #available(iOS 17.0, *) { allowsKeyboardScrolling = false }
     }
     required init?(coder: NSCoder) { fatalError("Unsupported") }
+    override var canBecomeFirstResponder: Bool { true }
+    override var canBecomeFocused: Bool { true }
+    private var ownsKeyboardInput: Bool {
+      func containsEditor(_ view: UIView) -> Bool {
+        if view.isFirstResponder && view is UITextInput { return true }
+        return view.subviews.contains { containsEditor($0) }
+      }
+      return isScrollEnabled && isUserInteractionEnabled
+        && (isFirstResponder || isFocused) && !subviews.contains { containsEditor($0) }
+    }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+      if action == #selector(scrollKey(_:)) { return ownsKeyboardInput }
+      return super.canPerformAction(action, withSender: sender)
+    }
+    override var keyCommands: [UIKeyCommand]? {
+      guard ownsKeyboardInput else { return nil }
+      return [
+        UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow,
+        UIKeyCommand.inputPageUp, UIKeyCommand.inputPageDown,
+        UIKeyCommand.inputHome, UIKeyCommand.inputEnd,
+      ].map { input in
+        let command = UIKeyCommand(
+          input: input, modifierFlags: [], action: #selector(scrollKey(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+      }
+    }
+    @discardableResult private func requestLogicalOffset(_ offset: Double) -> Bool {
+      guard isScrollEnabled && isUserInteractionEnabled else { return false }
+      let next = min(max(0, offset), max(0, extent - Double(bounds.height)))
+      guard next != logicalOffset else { return false }
+      logicalOffset = next
+      changed?(next, bounds.width, bounds.height)
+      return true
+    }
+    @objc private func scrollKey(_ command: UIKeyCommand) {
+      guard ownsKeyboardInput else { return }
+      let page = Double(bounds.height)
+      switch command.input {
+      case UIKeyCommand.inputUpArrow: requestLogicalOffset(logicalOffset - 24)
+      case UIKeyCommand.inputDownArrow: requestLogicalOffset(logicalOffset + 24)
+      case UIKeyCommand.inputPageUp: requestLogicalOffset(logicalOffset - page)
+      case UIKeyCommand.inputPageDown: requestLogicalOffset(logicalOffset + page)
+      case UIKeyCommand.inputHome: requestLogicalOffset(0)
+      case UIKeyCommand.inputEnd: requestLogicalOffset(extent - page)
+      default: break
+      }
+    }
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+      let delta: Double
+      switch direction {
+      case .down, .next: delta = Double(bounds.height)
+      case .up, .previous: delta = -Double(bounds.height)
+      default: return false
+      }
+      let previous = announceAccessibilityPage
+      announceAccessibilityPage = true
+      if requestLogicalOffset(logicalOffset + delta) { return true }
+      announceAccessibilityPage = previous
+      return false
+    }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
       guard !applyingMetrics else { return }
       let delta = contentOffset.y - lastPhysical
@@ -98,6 +161,13 @@ import Foundation
         range > 0 ? CGFloat(logicalOffset / range) * max(0, contentSize.height - bounds.height) : 0
       setContentOffset(CGPoint(x: 0, y: offset), animated: false)
       lastPhysical = contentOffset.y
+      if announceAccessibilityPage {
+        announceAccessibilityPage = false
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.window != nil else { return }
+          UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        }
+      }
       let shift = physicalOffset - old
       if shift != 0 {
         for row in subviews where row.accessibilityIdentifier != nil { row.frame.origin.y += shift }

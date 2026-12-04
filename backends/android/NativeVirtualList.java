@@ -1,5 +1,7 @@
 package dev.eidos;
 import android.content.Context;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
@@ -12,6 +14,7 @@ final class NativeVirtualList extends ScrollView {
   Changed changed;
   double extent, offset;
   boolean applying;
+  private boolean mouseDispatch, touchDispatch;
   NativeVirtualList(Context context) {
     super(context);
     rows = new EidosHost.NativeContainer(context);
@@ -19,13 +22,80 @@ final class NativeVirtualList extends ScrollView {
     setFillViewport(false);
   }
   @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    boolean previous = mouseDispatch;
+    mouseDispatch = event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+                    event.isButtonPressed(MotionEvent.BUTTON_PRIMARY);
+    try {
+      return super.dispatchTouchEvent(event);
+    } finally {
+      mouseDispatch = previous;
+    }
+  }
+  @Override
+  public boolean onTouchEvent(MotionEvent event) {
+    boolean previous = touchDispatch;
+    touchDispatch = true;
+    try {
+      return super.onTouchEvent(event);
+    } finally {
+      touchDispatch = previous;
+    }
+  }
+  @Override
+  public void onNestedScroll(View target, int dxConsumed, int dyConsumed,
+                             int dxUnconsumed, int dyUnconsumed) {
+    boolean previous = touchDispatch;
+    touchDispatch = true;
+    try {
+      super.onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed,
+                           dyUnconsumed);
+    } finally {
+      touchDispatch = previous;
+    }
+  }
+  @Override
+  public void requestChildFocus(View child, View focused) {
+    boolean previous = touchDispatch;
+    touchDispatch = true;
+    try {
+      super.requestChildFocus(child, focused);
+    } finally {
+      touchDispatch = previous;
+    }
+  }
+  @Override
+  public boolean requestChildRectangleOnScreen(View child,
+                                               android.graphics.Rect rectangle,
+                                               boolean immediate) {
+    boolean previous = touchDispatch;
+    touchDispatch = true;
+    try {
+      return super.requestChildRectangleOnScreen(child, rectangle, immediate);
+    } finally {
+      touchDispatch = previous;
+    }
+  }
+  @Override
   protected void onScrollChanged(int x, int y, int oldX, int oldY) {
     super.onScrollChanged(x, y, oldX, oldY);
     if (applying || changed == null)
       return;
     float density = getResources().getDisplayMetrics().density;
-    offset = Math.min(Math.max(0, offset + (y - oldY) / density),
-                      Math.max(0, extent - getHeight() / density));
+    double logicalRange = Math.max(0, extent - getHeight() / density);
+    // View handles a mouse scrollbar drag before calling onTouchEvent. Using
+    // that dispatch boundary preserves Android's exact native thumb hit test.
+    if (mouseDispatch && !touchDispatch) {
+      int physicalRange = Math.max(0, rows.getHeight() - getHeight());
+      offset =
+          physicalRange > 0
+              ? Math.min(Math.max(0, (double)y / physicalRange * logicalRange),
+                         logicalRange)
+              : 0;
+    } else {
+      offset =
+          Math.min(Math.max(0, offset + (y - oldY) / density), logicalRange);
+    }
     changed.send(offset, getWidth() / density, getHeight() / density);
   }
   void metrics(double extent, double offset) {
@@ -64,6 +134,7 @@ final class NativeVirtualList extends ScrollView {
               (FrameLayout.LayoutParams)row.getLayoutParams();
           p.topMargin += shift;
           row.setLayoutParams(p);
+          row.offsetTopAndBottom(shift);
         }
     } finally {
       applying = false;

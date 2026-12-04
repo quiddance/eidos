@@ -42,7 +42,9 @@ static void environment() {
          "\"revision\":\"%s\",\"dirty\":%s},",
          machine, version.dwMajorVersion, version.dwMinorVersion,
          version.dwBuildNumber, native_arch,
-         process_machine ? "emulated" : "native",
+         (process_machine || native_machine == IMAGE_FILE_MACHINE_ARM64)
+             ? "emulated"
+             : "native",
          context ? context : "unreported", GetDpiForSystem() / 96.,
          _MSC_FULL_VER, EIDOS_BENCH_RUST, EIDOS_NATIVE_VIEW_SCOPE,
          EIDOS_BENCH_REVISION, EIDOS_BENCH_DIRTY ? "true" : "false");

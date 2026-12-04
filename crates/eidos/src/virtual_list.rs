@@ -175,6 +175,7 @@ struct State<T, K> {
     last: Option<VirtualInfo>,
     target: Option<usize>,
     native_viewport: bool,
+    stick_to_bottom: bool,
 }
 struct Driver<T, K> {
     inner: Weak<RefCell<Inner>>,
@@ -185,6 +186,30 @@ struct Driver<T, K> {
     state: RefCell<State<T, K>>,
 }
 impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
+    fn set_viewport(&self, offset: f64, width: f32, height: f32, native: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            let old_end = (state.index.prefix(state.index.len) - state.height as f64).max(0.);
+            if native {
+                state.stick_to_bottom =
+                    (old_end > 0. || state.stick_to_bottom) && (offset - old_end).abs() <= 0.5;
+            }
+            let anchor = state.index.at(offset);
+            let within = offset - state.index.prefix(anchor);
+            if (state.width - width).abs() > 0.01 {
+                let len = state.index.len;
+                state.index = HeightIndex::new(len, self.options.estimated_height);
+                state.offset = state.index.prefix(anchor) + within;
+            } else {
+                state.offset = offset;
+            }
+            state.native_viewport |= native;
+            state.width = width;
+            state.height = height;
+            state.target = None;
+        }
+        untrack(|| self.reconcile());
+    }
     fn model(&self, count: usize) {
         assert!(
             count <= 1_000_000_000,
@@ -204,6 +229,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
                 .and_then(|key| self.source.locate.as_ref().and_then(|f| f(key)))
                 .unwrap_or(anchor)
                 .min(count.saturating_sub(1));
+            state.stick_to_bottom = false;
             state.index = HeightIndex::new(count, self.options.estimated_height);
             state.offset = state.index.prefix(anchor) + within;
             state.target = None;
@@ -217,6 +243,9 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
         let mut state = self.state.borrow_mut();
         let count = state.index.len;
         let max = (state.index.prefix(count) - state.height as f64).max(0.);
+        if state.stick_to_bottom {
+            state.offset = max;
+        }
         state.offset = state.offset.clamp(0., max);
         let first = state
             .index
@@ -333,23 +362,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
 }
 impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> VirtualDriver for Driver<T, K> {
     fn viewport(&self, offset: f64, width: f32, height: f32) {
-        {
-            let mut state = self.state.borrow_mut();
-            let anchor = state.index.at(offset);
-            let within = offset - state.index.prefix(anchor);
-            if (state.width - width).abs() > 0.01 {
-                let len = state.index.len;
-                state.index = HeightIndex::new(len, self.options.estimated_height);
-                state.offset = state.index.prefix(anchor) + within;
-            } else {
-                state.offset = offset;
-            }
-            state.native_viewport = true;
-            state.width = width;
-            state.height = height;
-            state.target = None;
-        }
-        untrack(|| self.reconcile());
+        self.set_viewport(offset, width, height, true);
     }
     fn measured(&self, frames: &BTreeMap<u32, Frame>) {
         let Some(viewport) = frames.get(&self.id) else {
@@ -362,8 +375,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> VirtualDriver for
             {
                 let offset = state.offset;
                 drop(state);
-                self.viewport(offset, viewport.width, viewport.height);
-                self.state.borrow_mut().native_viewport = false;
+                self.set_viewport(offset, viewport.width, viewport.height, false);
                 return;
             }
             let anchor = state.index.at(state.offset);
@@ -414,6 +426,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> VirtualDriver for
             let index = index.min(state.index.len.saturating_sub(1));
             state.offset = state.index.prefix(index);
             state.target = Some(index);
+            state.stick_to_bottom = false;
         }
         untrack(|| self.reconcile());
     }
@@ -459,6 +472,7 @@ impl Ui {
                 last: None,
                 target: None,
                 native_viewport: false,
+                stick_to_bottom: false,
             }),
         });
         let erased: Rc<dyn VirtualDriver> = driver.clone();
@@ -928,5 +942,166 @@ mod tests {
         expanded.set(true);
         check(&mut ui, 360.);
         check(&mut ui, 240.);
+    }
+    #[test]
+    fn native_end_tracks_unknown_tall_rows_then_expansion_and_resize() {
+        unsafe extern "C" fn tall(context: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+            UiSize {
+                width: 200.,
+                height: *(context as *const f32),
+            }
+        }
+        fn settle_tall(ui: &mut Ui, height: f32, width: f32) {
+            for _ in 0..50 {
+                let mut commands = Commands::default();
+                assert_eq!(unsafe { eidos_ui_updates(ui, &mut commands) }, 1);
+                let mut frames = Frames::default();
+                assert_eq!(
+                    unsafe {
+                        eidos_ui_layout(
+                            ui,
+                            width,
+                            480.,
+                            Some(tall),
+                            &height as *const _ as *mut c_void,
+                            &mut frames,
+                        )
+                    },
+                    1
+                );
+                if ui.inner.borrow().pending.is_empty() {
+                    return;
+                }
+            }
+            panic!("tall list did not settle");
+        }
+        fn end_info(ui: &Ui) -> VirtualInfo {
+            let inner = ui.inner.borrow();
+            inner
+                .outgoing
+                .iter()
+                .rev()
+                .find(|c| c.op == 6)
+                .unwrap()
+                .virtual_info
+        }
+        let mut fitting = Ui::new("fit", "dev.eidos.fit", 360., 480.);
+        fitting.virtual_list(
+            Style {
+                grow: 1.,
+                ..Default::default()
+            },
+            VirtualOptions::default(),
+            VirtualSource::new(|| 2, |i| i, |i| *i),
+            |ui, item| {
+                ui.text(move || item.get().to_string());
+            },
+        );
+        assert_eq!(
+            unsafe { eidos_ui_scroll(&mut fitting, 1, 0., 360., 480.) },
+            1
+        );
+        settle_tall(&mut fitting, 1000., 360.);
+        assert_eq!(
+            end_info(&fitting).offset,
+            0.,
+            "Initially fitting list must stay at its beginning"
+        );
+        let mut ui = Ui::new("end", "dev.eidos.end", 360., 480.);
+        ui.virtual_list(
+            Style {
+                grow: 1.,
+                ..Default::default()
+            },
+            VirtualOptions::default(),
+            VirtualSource::new(|| 50, |i| i, |i| *i),
+            |ui, item| {
+                ui.text(move || format!("Row {}", item.get()));
+            },
+        );
+        settle_tall(&mut ui, 1000., 360.);
+        let info = end_info(&ui);
+        assert_eq!(
+            unsafe { eidos_ui_scroll(&mut ui, 1, info.extent - 480., 360., 480.) },
+            1
+        );
+        settle_tall(&mut ui, 1000., 360.);
+        assert!(ui.inspect().iter().any(|n| n.text == "Row 49"));
+        let info = end_info(&ui);
+        assert!(
+            (info.offset - (info.extent - 480.)).abs() < 0.01,
+            "native End lost bottom anchor: {:?}",
+            info
+        );
+        for height in [1500., 100.] {
+            assert_eq!(unsafe { eidos_ui_invalidate_measurements(&mut ui) }, 1);
+            settle_tall(&mut ui, height, 360.);
+            let info = end_info(&ui);
+            assert!((info.offset - (info.extent - 480.)).abs() < 0.01);
+        }
+        let info = end_info(&ui);
+        assert_eq!(
+            unsafe { eidos_ui_scroll(&mut ui, 1, info.offset, 240., 480.) },
+            1
+        );
+        settle_tall(&mut ui, 1000., 240.);
+        let info = end_info(&ui);
+        assert!((info.offset - (info.extent - 480.)).abs() < 0.01);
+        assert_eq!(unsafe { eidos_ui_scroll(&mut ui, 1, 0., 240., 480.) }, 1);
+        settle_tall(&mut ui, 1000., 240.);
+        assert_eq!(
+            end_info(&ui).offset,
+            0.,
+            "Home must release bottom anchoring"
+        );
+    }
+    #[test]
+    fn model_reorder_at_bottom_preserves_the_visible_key_instead_of_sticking_to_end() {
+        let values = signal((0..100usize).collect::<Vec<_>>());
+        let mut ui = Ui::new("reorder", "dev.eidos.reorder", 360., 480.);
+        ui.virtual_list(
+            Style {
+                grow: 1.,
+                ..Default::default()
+            },
+            VirtualOptions::default(),
+            VirtualSource::signal(values.clone(), |i| *i),
+            |ui, item| {
+                ui.text(move || format!("Key {}", item.get()));
+            },
+        );
+        settle(&mut ui, 360.);
+        let info = ui
+            .inner
+            .borrow()
+            .outgoing
+            .iter()
+            .rev()
+            .find(|c| c.op == 6)
+            .unwrap()
+            .virtual_info;
+        assert_eq!(
+            unsafe { eidos_ui_scroll(&mut ui, 1, info.extent - 480., 360., 480.) },
+            1
+        );
+        settle(&mut ui, 360.);
+        let anchor = ui
+            .inner
+            .borrow()
+            .nodes
+            .iter()
+            .find_map(|(&id, n)| {
+                let f = ui.inner.borrow().previous[&id];
+                (n.kind == 2 && f.y <= 0. && f.y + f.height > 0.).then_some(id)
+            })
+            .unwrap();
+        values.update(|rows| rows.reverse());
+        settle(&mut ui, 360.);
+        assert!(ui.inspect().iter().any(|n| n.id == anchor));
+        let frame = ui.inner.borrow().previous[&anchor];
+        assert!(
+            frame.y <= 0. && frame.y + frame.height > 0.,
+            "Stable-key anchor left viewport after reorder"
+        );
     }
 }

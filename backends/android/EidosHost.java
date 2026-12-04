@@ -414,8 +414,22 @@ public final class EidosHost extends Activity {
       p.leftMargin = left;
       p.topMargin = top;
       n.view.setLayoutParams(p);
-      if (n.view instanceof NativeVirtualList)
+    }
+    // Allocate virtual viewports and rows after every descendant has new
+    // params.
+    for (int id : ids) {
+      Node n = nodes.get(id), parent = nodes.get(n.parent);
+      if (n.view instanceof NativeVirtualList ||
+          (parent != null && parent.view instanceof NativeVirtualList)) {
+        FrameLayout.LayoutParams p =
+            (FrameLayout.LayoutParams)n.view.getLayoutParams();
+        int width = p.width, height = p.height, left = p.leftMargin,
+            top = p.topMargin;
+        n.view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         n.view.layout(left, top, left + width, top + height);
+      }
     }
   }
   private void arrange() { flush(); }

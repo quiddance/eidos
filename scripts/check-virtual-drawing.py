@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-apple-comparison-") as temp:
     shutil.copy2(
         ROOT / "scripts/VirtualDrawingCheck.swift", target / "FeatureCheck.swift"
     )
+    shutil.copy2(ROOT / "scripts/VirtualKeyboardCheck.swift", target / "VirtualKeyboardCheck.swift")
     main = target / "main.swift"
     text = main.read_text()
     if args.udid:
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-apple-comparison-") as temp:
         text = text.replace(
             marker,
             marker
-            + "\n    override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); DispatchQueue.main.async { featureCheck(self.host); exit(0) } }",
+            + "\n    override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); Task { @MainActor in if let list = self.host.views.values.first(where: { $0 is NativeVirtualList }) as? NativeVirtualList { await virtualKeyboardCheck(self.host, list) }; featureCheck(self.host); exit(0) } }",
         )
     else:
         text, n = re.subn(

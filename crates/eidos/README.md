@@ -172,7 +172,7 @@ For generated or externally indexed datasets, use `VirtualSource::new(count, ite
 
 Rows that leave the overscan window are removed and their scopes are disposed. Store durable edits and selection in application signals or the source model. A field in an offscreen row loses native focus when that row unmounts. Mounted rows keep native keyboard and accessibility behavior.
 
-Measured heights have a one-logical-pixel minimum in the scroll index. The default estimate is 48 points and overscan is two rows; configure these through `VirtualOptions`. Width changes remeasure the visible window while preserving its first visible row and offset within that row. Unmeasured destinations use estimated offsets and refine after mounting. Native scroll tracks remain bounded while the shared index uses double-precision offsets, so million-row lists do not require enormous native views.
+Measured heights have a one-logical-pixel minimum in the scroll index. The default estimate is 48 points and overscan is two rows; configure these through `VirtualOptions`. Width changes remeasure the visible window while preserving its first visible row and offset within that row. At the bottom edge, scrolling follows height measurements and viewport resizing; source replacements and reordering use the source’s key locator, when provided, to preserve the visible record instead. Unmeasured destinations use estimated offsets and refine after mounting. Native scroll tracks remain bounded while the shared index uses double-precision offsets, so million-row lists do not require enormous native views.
 
 ## Retained drawing
 

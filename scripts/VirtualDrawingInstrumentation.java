@@ -187,6 +187,7 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
                                : point == 9 ? MotionEvent.ACTION_UP
                                             : MotionEvent.ACTION_MOVE,
                                x, y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         view.dispatchTouchEvent(event);
         event.recycle();
       });
@@ -198,6 +199,110 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
       double delta = offset(target[0]) - before[0];
       require(delta > 20 && delta < 5000,
               "Native touch logical delta " + delta);
+    });
+  }
+  MotionEvent mouse(long down, int action, float x, float y) {
+    MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+    pointer.id = 0;
+    pointer.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+    MotionEvent.PointerCoords point = new MotionEvent.PointerCoords();
+    point.x = x;
+    point.y = y;
+    point.pressure = 1;
+    point.size = 1;
+    return MotionEvent.obtain(
+        down, SystemClock.uptimeMillis(), action, 1,
+        new MotionEvent.PointerProperties[] {pointer},
+        new MotionEvent.PointerCoords[] {point}, 0,
+        action == MotionEvent.ACTION_UP ? 0 : MotionEvent.BUTTON_PRIMARY, 1, 1,
+        0, 0, InputDevice.SOURCE_MOUSE, 0);
+  }
+  void mouseChildReveal(Activity app) {
+    runOnMainSync(() -> {
+      ScrollView view = list(app);
+      double before = offset(view);
+      ViewGroup document = (ViewGroup)view.getChildAt(0);
+      View probe = new View(app);
+      FrameLayout.LayoutParams params =
+          new FrameLayout.LayoutParams(view.getWidth(), view.getHeight());
+      params.topMargin = view.getScrollY();
+      document.addView(probe, params);
+      probe.layout(0, view.getScrollY(), view.getWidth(),
+                   view.getScrollY() + view.getHeight());
+      probe.setOnTouchListener((target, event) -> {
+        View child = view.getChildAt(0);
+        int y = view.getScrollY() + view.getHeight() + 80;
+        view.requestChildRectangleOnScreen(
+            child, new android.graphics.Rect(0, y, 20, y + 20), true);
+        return true;
+      });
+      MotionEvent event =
+          mouse(SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN,
+                view.getWidth() / 2f, view.getHeight() / 2f);
+      view.dispatchTouchEvent(event);
+      event.recycle();
+      document.removeView(probe);
+      double delta = offset(view) - before;
+      require(delta > 0 && delta < 200,
+              "Mouse child reveal scaled logical distance: " + delta);
+    });
+    waitForIdleSync();
+  }
+  void dragNativeThumb(Activity app) {
+    runOnMainSync(() -> {
+      input(app, "Jump to visible index", "0");
+      button(app, "Jump").performClick();
+      list(app).setScrollbarFadingEnabled(false);
+    });
+    waitForIdleSync();
+    final float[] thumb = new float[2];
+    final ScrollView[] target = new ScrollView[1];
+    runOnMainSync(() -> {
+      ScrollView view = list(app);
+      target[0] = view;
+      View decor = app.getWindow().getDecorView();
+      android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
+          decor.getWidth(), decor.getHeight(),
+          android.graphics.Bitmap.Config.ARGB_8888);
+      decor.draw(new android.graphics.Canvas(bitmap));
+      bitmap.recycle();
+      android.graphics.drawable.Drawable drawable =
+          view.getVerticalScrollbarThumbDrawable();
+      require(drawable != null && !drawable.getBounds().isEmpty(),
+              "Native scrollbar thumb has no drawn bounds");
+      android.graphics.Rect bounds = drawable.getBounds();
+      thumb[0] = bounds.exactCenterX() - view.getScrollX();
+      thumb[1] = bounds.exactCenterY() - view.getScrollY();
+      require(thumb[0] >= 0 && thumb[0] < view.getWidth() && thumb[1] >= 0 &&
+                  thumb[1] < view.getHeight(),
+              "Native thumb lies outside viewport");
+    });
+    long down = SystemClock.uptimeMillis();
+    for (int step = 0; step <= 9; step++) {
+      final int point = step;
+      runOnMainSync(() -> {
+        ScrollView view = target[0];
+        float y = thumb[1] +
+                  (view.getHeight() - 1 - thumb[1]) * Math.min(point, 8) / 8;
+        MotionEvent event = mouse(down,
+                                  point == 0   ? MotionEvent.ACTION_DOWN
+                                  : point == 9 ? MotionEvent.ACTION_UP
+                                               : MotionEvent.ACTION_MOVE,
+                                  thumb[0], y);
+        view.dispatchTouchEvent(event);
+        event.recycle();
+      });
+      SystemClock.sleep(40);
+    }
+    waitForIdleSync();
+    runOnMainSync(() -> {
+      double logical = offset(target[0]);
+      require(logical > 10_000_000,
+              "Native thumb did not span logical dataset: " + logical);
+      require(prefix(app, "Row 0:"),
+              "Native thumb did not reach final filtered/reversed record");
+      target[0].setScrollbarFadingEnabled(true);
+      validateRows(app);
     });
   }
   @Override
@@ -274,6 +379,8 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
                                      "Bounded controls after native scroll"));
         pan(app);
         runOnMainSync(() -> validateRows(app));
+        mouseChildReveal(app);
+        dragNativeThumb(app);
       } else {
         runOnMainSync(() -> {
           button(app, "Next data point").performClick();
