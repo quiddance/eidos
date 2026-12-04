@@ -20,6 +20,14 @@ try {
   $libraries = @('user32.lib','gdi32.lib')
   if ($Source) {
     $Source = (Resolve-Path $Source).Path.Replace('\','/')
+    foreach ($file in @('main.cpp', 'host.h', 'canvas.h', 'eidos.manifest', 'eidos_ui.h')) {
+      $expected = if ($file -eq 'eidos_ui.h') { "$root/include/$file" } else { "$root/backends/windows/$file" }
+      $generated = "$Source/$file"
+      if (-not (Test-Path -PathType Leaf $generated) -or
+          (Get-FileHash $generated -Algorithm SHA256).Hash -ne (Get-FileHash $expected -Algorithm SHA256).Hash) {
+        throw "Stale or modified generated file: $generated. Regenerate the native project with the CLI built from this repository before benchmarking."
+      }
+    }
     $config = Get-Content "$Source/eidos-build.json" -Raw | ConvertFrom-Json
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$root/target" }
     $triple = ((& rustc -vV | Select-String '^host: ').ToString() -replace '^host: ', '')

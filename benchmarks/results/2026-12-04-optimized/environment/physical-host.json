@@ -1,0 +1,11 @@
+{
+  "revision": "d486831ef64be4ee0b4f26f5da8cae4126b93271",
+  "captured_utc": "2026-12-04T15:05:11.602213+00:00",
+  "cpu": "Apple M5 Max",
+  "cpu_cores": 18,
+  "memory_bytes": 137438953472,
+  "os": "26.5",
+  "power_source": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22282339)\t80%; AC attached; not charging present: true",
+  "thermal_status": "not recorded",
+  "frame_presentation_measured": false
+}

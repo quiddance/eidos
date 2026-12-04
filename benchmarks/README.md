@@ -19,11 +19,15 @@ Measure native presentation with the platform profiler while running a generated
 
 ## Native comparisons
 
-See the [2026-12-04 six-platform measurements](results/2026-12-04/) for raw samples, native-baseline ratios, charts, hardware details, and workload limits.
+See the [latest six-platform measurements](results/2026-12-04-optimized/) for raw samples, native-baseline ratios, charts, hardware details, and workload limits. The [earlier capture](results/2026-12-04/) remains available with its original measurement scope.
 
 The [native fixture](../examples/rust-native-bench) uses the production virtual-list and retained-canvas APIs. Independent platform fixtures use the same text, viewport dimensions, drawing primitives, and operation sequences. List cases cover 1,000, 100,000, and 1,000,000 variable-height records. Drawing cases contain 100, 1,000, or 10,000 groups.
 
 List durations cover updating visible native views and measuring/layout. Drawing reports separate retained-list updates from offscreen bitmap replay. The runners time UI-thread work with a monotonic clock, including scheduling delays; they do not measure CPU utilization or compositor presentation. Reports include mounted rows, managed native view counts, and bitmap comparison metrics. View-count fields state whether they include toolkit-owned scroll documents and other helper views. The independent baseline calls platform drawing APIs directly.
+
+Apple samples include draining an autorelease pool for each timed operation. A separate pool bounds each workload's native object lifetime. This matches normal event cleanup and prevents temporary objects from accumulating across the whole suite.
+
+The Linux and Windows runners reject generated backends or ABI headers that differ from the current repository. Regenerate the project in a fresh output directory with a CLI built from that repository before comparing it. This keeps a report's source revision tied to the code being measured.
 
 On macOS, prepare the fixture and run both implementations:
 

@@ -1,0 +1,14 @@
+{
+  "revision": "d486831ef64be4ee0b4f26f5da8cae4126b93271",
+  "JAVA_HOME": "/Users/nick/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+  "javac_path": "/Users/nick/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/javac",
+  "java_path": "/Users/nick/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java",
+  "javac_version": "javac 21.0.13",
+  "java_version": "openjdk version \"21.0.13\" 2026-10-20 LTS\nOpenJDK Runtime Environment Temurin-21.0.13+9 (build 21.0.13+9-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13+9 (build 21.0.13+9-LTS, mixed mode, sharing)",
+  "d8_path": "/Users/nick/Library/Android/sdk/build-tools/36.0.0/d8",
+  "d8_version": "D8 8.10.9-dev (build a7ad18a70460b799d0482e497c109a75bf7f91de from go/r8bot (luci-r8-custom-ci-archive-0-mt8s))",
+  "clang_path": "/Users/nick/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android26-clang",
+  "clang_version": "Android (16134705, +pgo, -bolt, +lto, -mlgo, based on r574158c) clang version 21.0.0 (https://android.googlesource.com/toolchain/llvm-project 9f872551d3c681d06fd303b36f16ed5c274735eb)\nTarget: aarch64-unknown-linux-android26\nThread model: posix\nInstalledDir: /Users/nick/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin",
+  "ndk_properties": "Pkg.Desc = Android NDK\nPkg.Revision = 30.0.16248370\nPkg.BaseRevision = 30.0.16248370\nPkg.ReleaseName = r30\n",
+  "build_selection": "JAVA_HOME explicitly pinned and its bin prepended to PATH for normal build and comparison runner below; d8 launcher honors JAVA_HOME."
+}

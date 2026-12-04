@@ -1,0 +1,167 @@
+{
+  "revision": "d486831ef64be4ee0b4f26f5da8cae4126b93271",
+  "dirty": false,
+  "algorithm": "sha256",
+  "applications": [
+    {
+      "application": "native-bench",
+      "files": [
+        {
+          "repository_path": "backends/linux/canvas.h",
+          "generated_path": "canvas.h",
+          "repository_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "generated_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/host.h",
+          "generated_path": "host.h",
+          "repository_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "generated_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/layout.h",
+          "generated_path": "layout.h",
+          "repository_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "generated_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/main.c",
+          "generated_path": "main.c",
+          "repository_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "generated_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "matches": true
+        },
+        {
+          "repository_path": "include/eidos_ui.h",
+          "generated_path": "eidos_ui.h",
+          "repository_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "generated_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "application": "virtual-records",
+      "files": [
+        {
+          "repository_path": "backends/linux/canvas.h",
+          "generated_path": "canvas.h",
+          "repository_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "generated_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/host.h",
+          "generated_path": "host.h",
+          "repository_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "generated_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/layout.h",
+          "generated_path": "layout.h",
+          "repository_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "generated_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/main.c",
+          "generated_path": "main.c",
+          "repository_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "generated_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "matches": true
+        },
+        {
+          "repository_path": "include/eidos_ui.h",
+          "generated_path": "eidos_ui.h",
+          "repository_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "generated_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "application": "drawing-studio",
+      "files": [
+        {
+          "repository_path": "backends/linux/canvas.h",
+          "generated_path": "canvas.h",
+          "repository_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "generated_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/host.h",
+          "generated_path": "host.h",
+          "repository_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "generated_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/layout.h",
+          "generated_path": "layout.h",
+          "repository_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "generated_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/main.c",
+          "generated_path": "main.c",
+          "repository_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "generated_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "matches": true
+        },
+        {
+          "repository_path": "include/eidos_ui.h",
+          "generated_path": "eidos_ui.h",
+          "repository_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "generated_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "application": "task-manager",
+      "files": [
+        {
+          "repository_path": "backends/linux/canvas.h",
+          "generated_path": "canvas.h",
+          "repository_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "generated_sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/host.h",
+          "generated_path": "host.h",
+          "repository_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "generated_sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/layout.h",
+          "generated_path": "layout.h",
+          "repository_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "generated_sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+          "matches": true
+        },
+        {
+          "repository_path": "backends/linux/main.c",
+          "generated_path": "main.c",
+          "repository_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "generated_sha256": "21a5952b4dc5878551c31da957f19a0a95112c3e53f1fbe1eb6b40273450e83f",
+          "matches": true
+        },
+        {
+          "repository_path": "include/eidos_ui.h",
+          "generated_path": "eidos_ui.h",
+          "repository_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "generated_sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+          "matches": true
+        }
+      ]
+    }
+  ]
+}

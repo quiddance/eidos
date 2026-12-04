@@ -1,0 +1,45 @@
+{
+  "revision": "d486831ef64be4ee0b4f26f5da8cae4126b93271",
+  "tracked_files": 161,
+  "manifest_sha256": "061c6e69d60c89dfde402a4a4b49b5974fc7ba678360ec47808b56ca3d72e367",
+  "verification": "PASS: all161trackedfileSHA256hashes matched fresh guest copy before releasebuild",
+  "copy": "fresh guest directory optimized-source-d486831; excludes .git,target,build,.agents,.codex",
+  "build_mode": "release",
+  "process_architecture": "x86_64",
+  "guest_architecture": "arm64",
+  "execution_mode": "emulated",
+  "generator": "Rebuilt eidos-cli after package-specific cargo clean; previous shared-target CLI with embedded old repositorypath was rejected beforevalidcapture",
+  "generated_files": [
+    {
+      "source": "backends/windows/main.cpp",
+      "sha256": "e72a38b90ed72df2c0ed4335c1067e1b1ae534abb1a2d67bbd9dee7234789ccc",
+      "matches_generated": true
+    },
+    {
+      "source": "backends/windows/host.h",
+      "sha256": "307315744f94c0fe033f4e2c202e7724864e08e09b949de3eccf0f658909d94c",
+      "matches_generated": true
+    },
+    {
+      "source": "backends/windows/canvas.h",
+      "sha256": "26500000c5e2848b8d78a946654c56f8f03339c1b139a736dc847a5660f98808",
+      "matches_generated": true
+    },
+    {
+      "source": "backends/windows/eidos.manifest",
+      "sha256": "1f3543bcc792dde20ec1a3548fe7f505fa91b42577fff2b47c7c57c98e862970",
+      "matches_generated": true
+    },
+    {
+      "source": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_generated": true
+    }
+  ],
+  "generated_projects_verified": [
+    "native-bench",
+    "virtual-records",
+    "drawing-studio"
+  ],
+  "capture_validity": "Only replacement captures in raw/windows-native.json and raw/windows-eidos.json are valid. Stale-generator capture excluded."
+}

@@ -13,6 +13,7 @@ jobs:
       - run: cargo test --workspace
       - run: python3 scripts/test_build.py
       - run: python3 benchmarks/test_aggregate.py
+      - run: python3 benchmarks/native/linux/test_generated.py
   apple:
     runs-on: macos-latest
     strategy:
