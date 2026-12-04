@@ -523,10 +523,16 @@ final class EidosHost: NSObject {
       view = UIView()
       view.backgroundColor = .systemBackground
       view.addSubview(host.root)
+      host.root.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        host.root.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+        host.root.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+        host.root.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+        host.root.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+      ])
     }
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
-      host.root.frame = view.bounds.inset(by: view.safeAreaInsets)
       host.layout()
     }
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

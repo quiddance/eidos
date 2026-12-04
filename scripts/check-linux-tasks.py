@@ -23,7 +23,7 @@ def wait_for(predicate, timeout=12):
 def native_check(binary):
     source = binary.resolve().parent.parent
     root = Path(__file__).resolve().parents[1]
-    config = json.loads((source / 'eidos-build.json').read_text())
+    config = json.loads((source / 'eidos-build.json').read_text(encoding='utf-8'))
     triple = subprocess.check_output(['rustc', '-vV'], text=True).split('host: ')[1].splitlines()[0]
     target = Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))
     library = target / triple / 'release' / ('lib' + config['cargo_library'] + '.a')

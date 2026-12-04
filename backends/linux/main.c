@@ -182,6 +182,16 @@ static void append_color(GString *css, const char *property, uint32_t rgba) {
                          (rgba >> 24) & 255, (rgba >> 16) & 255,
                          (rgba >> 8) & 255, alpha);
 }
+static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
+  if (GTK_IS_LABEL(widget))
+    gtk_label_set_attributes(GTK_LABEL(widget), attributes);
+  else if (GTK_IS_ENTRY(widget))
+    gtk_entry_set_attributes(GTK_ENTRY(widget), attributes);
+  else
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
+         child = gtk_widget_get_next_sibling(child))
+      font_attributes(child, attributes);
+}
 static void appearance(Node *n, const EidosAppearance *a) {
   if (!n->css) {
     n->css = gtk_css_provider_new();
@@ -209,6 +219,17 @@ static void appearance(Node *n, const EidosAppearance *a) {
   g_string_append(css, "}");
   gtk_css_provider_load_from_data(n->css, css->str, css->len);
   g_string_free(css, TRUE);
+  if (n->kind >= EIDOS_UI_TEXT && n->kind <= EIDOS_UI_TOGGLE) {
+    PangoAttrList *attributes = NULL;
+    if (a->mask & 8) {
+      attributes = pango_attr_list_new();
+      pango_attr_list_insert(attributes, pango_attr_size_new_absolute(
+          (int)MIN((double)a->font_size * PANGO_SCALE, G_MAXINT)));
+    }
+    font_attributes(n->widget, attributes);
+    if (attributes)
+      pango_attr_list_unref(attributes);
+  }
   gtk_widget_set_opacity(n->widget, a->mask & 64 ? a->opacity : 1);
   gtk_widget_set_sensitive(n->widget, !(a->mask & 128) || a->enabled);
   gtk_widget_set_overflow(n->widget,

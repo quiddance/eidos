@@ -30,7 +30,7 @@ public final class AppearanceInstrumentation extends Instrumentation {
             input.setText("Theme 🦀 state");
             text(a,"Use native defaults").performClick();
             require(text(a,"Preview action")==button&&text(a,"Theme 🦀 state")==input,"Appearance preserves native identity and text");
-            near(button.getAlpha(),1,"Opacity reset");near(button.getElevation(),text(a,"Use native defaults").getElevation(),"Native extension reset");require(!button.getClipToOutline(),"Radius reset");require(button.getTextSize()/density!=20,"Native font reset");require(!button.isEnabled(),"Independent enabled state retained");
+            near(button.getAlpha(),1,"Opacity reset");near(button.getElevation(),0,"Disabled native elevation restored");require(!button.getClipToOutline(),"Radius reset");require(button.getTextSize()/density!=20,"Native font reset");require(!button.isEnabled(),"Independent enabled state retained");
             ((Switch)text(a,"Enable preview button")).setChecked(true);button.performClick();text(a,"Preview clicks: 2");
             ((Switch)text(a,"Custom theme")).setChecked(true);near(button.getTextSize()/density,20,"Style reapplied");near(button.getAlpha(),.9f,"Opacity reapplied");
         });result.putString("stream","Eidos appearance PASS: native fonts/colors/radius/opacity/elevation/enabled, reset and reapply, identity and Unicode state retention");finish(Activity.RESULT_OK,result);

@@ -381,6 +381,14 @@ pub struct Ui {
     error: RefCell<String>,
     scope: Option<Scope>,
 }
+impl Drop for Ui {
+    fn drop(&mut self) {
+        // Dispose the scope in one pass before node handles unregister individually.
+        if let Some(scope) = self.scope.take() {
+            scope.dispose();
+        }
+    }
+}
 /// A control handle for reactive style updates; numeric native IDs are private.
 #[derive(Clone)]
 pub struct Element {
@@ -1238,6 +1246,51 @@ mod tests {
                 )
             })
             .collect()
+    }
+    #[test]
+    fn app_scope_cleanup_precedes_native_node_handler_release() {
+        struct Marker(Rc<RefCell<Vec<&'static str>>>);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.borrow_mut().push("handler");
+            }
+        }
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let log = order.clone();
+        let app = create_app(move || {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            let marker = Marker(log.clone());
+            ui.button("Retained handler", move || {
+                let _ = &marker;
+            });
+            on_cleanup(move || log.borrow_mut().push("scope"));
+            ui
+        });
+        assert!(!app.is_null());
+        unsafe {
+            eidos_ui_destroy(app);
+        }
+        assert_eq!(*order.borrow(), ["scope", "handler"]);
+    }
+    #[test]
+    fn panicking_app_cleanup_still_releases_native_handlers() {
+        let probe = Rc::new(RefCell::new(Weak::<()>::new()));
+        let output = probe.clone();
+        let app = create_app(move || {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            let model = Rc::new(());
+            *output.borrow_mut() = Rc::downgrade(&model);
+            ui.button("Retained", move || {
+                let _ = &model;
+            });
+            on_cleanup(|| panic!("cleanup failure"));
+            ui
+        });
+        assert!(probe.borrow().upgrade().is_some());
+        unsafe {
+            eidos_ui_destroy(app);
+        }
+        assert!(probe.borrow().upgrade().is_none());
     }
     #[test]
     fn typed_events_drive_binary_updates_and_reject_bad_events() {

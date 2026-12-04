@@ -26,6 +26,18 @@ struct Lab {
     report: Signal<String>,
     evaluations: Rc<Cell<usize>>,
 }
+fn validate_count(count: u32, windows: bool) -> Result<(), &'static str> {
+    match count {
+        100 | 1000 => Ok(()),
+        10000 if !windows => Ok(()),
+        // Each unvirtualized row creates a container and a text HWND.
+        10000 => Err(
+            "10000 native rows exceed the default Windows USER-handle budget. Choose 100 or 1000.",
+        ),
+        _ if windows => Err("Enter 100 or 1000."),
+        _ => Err("Enter 100, 1000, or 10000."),
+    }
+}
 impl Lab {
     fn new() -> Self {
         Self {
@@ -52,12 +64,9 @@ impl Lab {
         ));
     }
     fn apply_count(&self) {
-        let Ok(count) = self.requested.get().parse::<u32>() else {
-            self.report.set("Enter 100, 1000, or 10000.".into());
-            return;
-        };
-        if ![100, 1000, 10000].contains(&count) {
-            self.report.set("Enter 100, 1000, or 10000.".into());
+        let count = self.requested.get().parse::<u32>().unwrap_or(0);
+        if let Err(message) = validate_count(count, cfg!(target_os = "windows")) {
+            self.report.set(message.into());
             return;
         }
         self.measure("Rust construction/queue", || {
@@ -133,11 +142,16 @@ fn app() -> Ui {
             });
         }
     };
+    let count_label = if cfg!(target_os = "windows") {
+        "Row count: 100 / 1000"
+    } else {
+        "Row count: 100 / 1000 / 10000"
+    };
     ui! {ui,
         column(padding:20,gap:10,grow:1){
             text("Native workload lab");
             text("Rust duration, not FPS or frame presentation.");
-            input("Row count: 100 / 1000 / 10000",lab.requested.clone());
+            input(count_label,lab.requested.clone());
             button("Apply row count",apply);
             row(gap:6){
                 button("Update one",isolated).style(||style!{shrink:1});
@@ -236,5 +250,17 @@ mod tests {
                 click(&mut ui, "Reverse rows");
             }
         }
+    }
+    #[test]
+    fn windows_count_guard_prevents_exhausting_native_handles() {
+        for windows in [false, true] {
+            assert!(validate_count(100, windows).is_ok());
+            assert!(validate_count(1000, windows).is_ok());
+            assert!(validate_count(42, windows).is_err());
+        }
+        assert!(validate_count(10000, false).is_ok());
+        assert!(validate_count(10000, true)
+            .unwrap_err()
+            .contains("USER-handle budget"));
     }
 }

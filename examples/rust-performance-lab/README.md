@@ -1,6 +1,8 @@
 # Native workload lab
 
-Enter `100`, `1000`, or `10000`, then choose Apply row count. Rows are actual native text controls inside a scroll area. Update one changes the first row's signal; Update all batches a write to every row. Reverse rows moves keyed controls without rebuilding them. The mount toggle removes and recreates their subscriptions and native controls.
+On Windows, enter `100` or `1000`, then choose Apply row count. Other platforms also offer `10000` as a stress workload. Rows are actual native text controls inside a scroll area. Update one changes the first row's signal; Update all batches a write to every row. Reverse rows moves keyed controls without rebuilding them. The mount toggle removes and recreates their subscriptions and native controls.
+
+This example does not virtualize rows. On Windows, each row creates a native container and text control, so 10000 rows would exceed the default per-process USER-handle budget. The Windows app rejects that count before creating any rows. It does not change operating-system quotas.
 
 ```sh
 cargo run -p eidos-cli -- build examples/rust-performance-lab/Cargo.toml --target macos --out /tmp/eidos-workload
