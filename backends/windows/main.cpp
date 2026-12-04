@@ -1,112 +1,319 @@
-#include "generated_app.h"
 #include "host.h"
+#include <algorithm>
+#include <climits>
 #include <cstdlib>
+#include <cmath>
 #include <initguid.h>
 #include <oleacc.h>
 #include <shobjidl.h>
 #pragma comment(                                                               \
     linker,                                                                    \
     "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
-static std::wstring wide(const char *s) {
-  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, nullptr, 0);
-  if (!n)
+static std::wstring wide(EidosBytes bytes) {
+  if (!bytes.len)
     return {};
+  int n =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                          (const char *)bytes.data, (int)bytes.len, nullptr, 0);
+  if (!n)
+    std::abort();
   std::wstring result(n, L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, result.data(), n);
-  result.pop_back();
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)bytes.data,
+                      (int)bytes.len, result.data(), n);
   return result;
 }
-static std::string narrow(const std::wstring &s) {
-  int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0,
-                              nullptr, nullptr);
+static std::wstring readText(HWND view) {
+  int n = GetWindowTextLengthW(view);
+  std::wstring text(n + 1, L'\0');
+  GetWindowTextW(view, text.data(), n + 1);
+  text.resize(n);
+  return text;
+}
+static std::string narrow(const std::wstring &text) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(),
+                              nullptr, 0, nullptr, nullptr);
   std::string result(n, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), result.data(), n,
-                      nullptr, nullptr);
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), result.data(),
+                      n, nullptr, nullptr);
   return result;
 }
-static void check(EidosApp *app, int ok) {
+static void check(EidosUi *app, int ok) {
   if (!ok) {
-    MessageBoxW(nullptr, wide(eidos_last_error(app)).c_str(), L"Eidos error",
+    MessageBoxW(nullptr, wide(eidos_ui_last_error(app)).c_str(), L"Eidos error",
                 MB_ICONERROR);
     std::abort();
   }
 }
-EidosHost::EidosHost(HWND window) : app(eidos_create()), root(window) {
-  check(app, eidos_configure(app));
-  buildUI(*this);
+
+static COLORREF blend(uint32_t rgba, COLORREF base) {
+  unsigned alpha = rgba & 255;
+  return RGB((((rgba >> 24) & 255) * alpha + GetRValue(base) * (255-alpha)) / 255,
+             (((rgba >> 16) & 255) * alpha + GetGValue(base) * (255-alpha)) / 255,
+             (((rgba >> 8) & 255) * alpha + GetBValue(base) * (255-alpha)) / 255);
+}
+COLORREF EidosHost::backgroundColor(const Node &node) const {
+  COLORREF base = node.parent < 0 ? GetSysColor(COLOR_WINDOW)
+                                 : backgroundColor(nodes.at((uint32_t)node.parent));
+  if (node.appearance.mask & 1) return blend(node.appearance.background_rgba, base);
+  return node.kind == EIDOS_UI_BUTTON ? GetSysColor(COLOR_BTNFACE)
+       : node.kind == EIDOS_UI_INPUT ? GetSysColor(COLOR_WINDOW) : base;
+}
+void EidosHost::release(Node &node) {
+  if (node.customFont) DeleteObject(node.customFont);
+  if (node.background) DeleteObject(node.background);
+  node.customFont = nullptr; node.background = nullptr;
+}
+void EidosHost::clip(Node &node) {
+  if (node.appearance.mask & (1u << 5)) {
+    RECT bounds; GetWindowRect(node.view, &bounds);
+    int diameter = (int)std::lround(node.appearance.corner_radius * GetDpiForWindow(root) / 96.f * 2.f);
+    HRGN region = CreateRoundRectRgn(0, 0, bounds.right-bounds.left+1, bounds.bottom-bounds.top+1, diameter, diameter);
+    if (!SetWindowRgn(node.view, region, TRUE)) DeleteObject(region);
+  } else SetWindowRgn(node.view, nullptr, TRUE);
+}
+void EidosHost::appearance(Node &node, EidosAppearance value) {
+  node.appearance = value;
+  HFONT previous = node.customFont; node.customFont = nullptr;
+  if (value.mask & (1u << 3)) {
+    LOGFONTW description{};
+    if (!GetObjectW(font, sizeof(description), &description)) std::abort();
+    description.lfHeight = -(int)std::lround(value.font_size * GetDpiForWindow(root) / 96.f);
+    node.customFont = CreateFontIndirectW(&description);
+    if (!node.customFont) std::abort();
+  }
+  SendMessageW(node.view, WM_SETFONT, (WPARAM)(node.customFont ? node.customFont : font), TRUE);
+  if (previous) DeleteObject(previous);
+  if (node.background) DeleteObject(node.background);
+  node.background = CreateSolidBrush(backgroundColor(node));
+  if (!node.background) std::abort();
+  EnableWindow(node.view, !(value.mask & (1u << 7)) || value.enabled);
+  LONG_PTR extended = GetWindowLongPtrW(node.view, GWL_EXSTYLE);
+  if ((value.mask & (1u << 6)) && value.opacity < 1.f) {
+    SetWindowLongPtrW(node.view, GWL_EXSTYLE, extended | WS_EX_LAYERED);
+    if (!SetLayeredWindowAttributes(node.view, 0, (BYTE)std::lround(value.opacity * 255.f), LWA_ALPHA)) std::abort();
+  } else {
+    SetWindowLongPtrW(node.view, GWL_EXSTYLE, extended & ~WS_EX_LAYERED);
+  }
+  if (node.kind == EIDOS_UI_INPUT) {
+    LONG_PTR style = GetWindowLongPtrW(node.view, GWL_STYLE);
+    bool customBorder = value.mask & ((1u << 2) | (1u << 4) | (1u << 5));
+    SetWindowLongPtrW(node.view, GWL_STYLE, customBorder ? style & ~WS_BORDER : style | WS_BORDER);
+    SetWindowPos(node.view, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  }
+  clip(node);
+  // Descendants without a background inherit the updated native parent color.
+  for (auto &entry : nodes) if (entry.second.parent == (int32_t)node.id) {
+    if (entry.second.background) { DeleteObject(entry.second.background); entry.second.background = nullptr; }
+    InvalidateRect(entry.second.view, nullptr, TRUE);
+  }
+  RedrawWindow(node.view, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+HBRUSH EidosHost::color(HWND view, HDC dc) {
+  UINT_PTR token = (UINT_PTR)GetPropW(view, L"EidosNode");
+  if (!token) return nullptr;
+  auto &node = lookup((uint32_t)(token - 1));
+  COLORREF background = backgroundColor(node);
+  LOGBRUSH existing{};
+  if (node.background && GetObjectW(node.background, sizeof(existing), &existing) && existing.lbColor != background) { DeleteObject(node.background); node.background = nullptr; }
+  if (!node.background) node.background = CreateSolidBrush(background);
+  SetBkColor(dc, background);
+  SetTextColor(dc, !IsWindowEnabled(view) ? GetSysColor(COLOR_GRAYTEXT)
+                : (node.appearance.mask & 2) ? blend(node.appearance.foreground_rgba, background)
+                : GetSysColor(COLOR_WINDOWTEXT));
+  return node.background;
+}
+void EidosHost::paint(Node &node, HDC dc, bool surface) {
+  RECT bounds; GetClientRect(node.view, &bounds);
+  auto value = node.appearance;
+  float scale = GetDpiForWindow(root) / 96.f;
+  COLORREF background = backgroundColor(node);
+  if (surface) {
+    HBRUSH brush = CreateSolidBrush(background); FillRect(dc, &bounds, brush); DeleteObject(brush);
+  }
+  bool button = node.kind == EIDOS_UI_BUTTON, toggle = node.kind == EIDOS_UI_TOGGLE;
+  if (surface && (button || toggle)) {
+    RECT content = bounds;
+    UINT state = (UINT)SendMessageW(node.view, BM_GETSTATE, 0, 0);
+    if (button && !(value.mask & ((1u << 0) | (1u << 2) | (1u << 4) | (1u << 5)))) {
+      DrawFrameControl(dc, &bounds, DFC_BUTTON, DFCS_BUTTONPUSH | ((state & BST_PUSHED) ? DFCS_PUSHED : 0) | (!IsWindowEnabled(node.view) ? DFCS_INACTIVE : 0));
+    }
+    if (toggle) {
+      RECT box = {bounds.left + 2, bounds.top + (bounds.bottom-(int)(16*scale))/2,
+                  bounds.left + (int)(18*scale), bounds.top + (bounds.bottom+(int)(16*scale))/2};
+      DrawFrameControl(dc, &box, DFC_BUTTON, DFCS_BUTTONCHECK |
+        (SendMessageW(node.view, BM_GETCHECK, 0, 0) == BST_CHECKED ? DFCS_CHECKED : 0) |
+        (!IsWindowEnabled(node.view) ? DFCS_INACTIVE : 0));
+      content.left += (LONG)(24*scale);
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, !IsWindowEnabled(node.view) ? GetSysColor(COLOR_GRAYTEXT)
+                  : (value.mask & 2) ? blend(value.foreground_rgba, background) : GetSysColor(COLOR_BTNTEXT));
+    HGDIOBJ old = SelectObject(dc, node.customFont ? node.customFont : font);
+    auto label = readText(node.view);
+    if (button && (state & BST_PUSHED)) OffsetRect(&content, 1, 1);
+    DrawTextW(dc, label.c_str(), (int)label.size(), &content, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | (toggle ? DT_LEFT : DT_CENTER));
+    SelectObject(dc, old);
+    if (GetFocus() == node.view) { InflateRect(&content, -4, -4); DrawFocusRect(dc, &content); }
+  }
+  int border = value.mask & (1u << 4) ? (int)std::lround(value.border_width * scale) : (value.mask & (1u << 2) ? 1 : 0);
+  if (border > 0 && bounds.right > 0 && bounds.bottom > 0) {
+    COLORREF ink = value.mask & (1u << 2) ? blend(value.border_rgba, background) : GetSysColor(COLOR_WINDOWFRAME);
+    HPEN pen = CreatePen(PS_SOLID, border, ink); HGDIOBJ oldPen = SelectObject(dc, pen);
+    HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    int radius = value.mask & (1u << 5) ? (int)std::lround(value.corner_radius*scale*2) : 0;
+    int inset = (border+1)/2;
+    RoundRect(dc, inset, inset, bounds.right-inset, bounds.bottom-inset, radius, radius);
+    SelectObject(dc, oldBrush); SelectObject(dc, oldPen); DeleteObject(pen);
+  }
+}
+static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+  auto *host = (EidosHost *)GetPropW(window, L"EidosHost");
+  UINT_PTR token = (UINT_PTR)GetPropW(window, L"EidosNode");
+  if (!host || !token) return DefWindowProcW(window, message, wparam, lparam);
+  auto &node = host->lookup((uint32_t)(token-1));
+  WNDPROC original = node.original;
+  if ((message == WM_PAINT || message == WM_PRINTCLIENT) && (node.kind == EIDOS_UI_BUTTON || node.kind == EIDOS_UI_TOGGLE) &&
+      (node.appearance.mask & ((1u<<0)|(1u<<1)|(1u<<2)|(1u<<4)|(1u<<5)))) {
+    if (message == WM_PRINTCLIENT) { host->paint(node, (HDC)wparam, true); return 0; }
+    PAINTSTRUCT paint; HDC dc = BeginPaint(window, &paint); host->paint(node, dc, true); EndPaint(window, &paint); return 0;
+  }
+  LRESULT result = CallWindowProcW(original, window, message, wparam, lparam);
+  if ((message == WM_PAINT || message == WM_PRINTCLIENT) && (node.appearance.mask & ((1u<<2)|(1u<<4)))) {
+    HDC dc = message == WM_PRINTCLIENT ? (HDC)wparam : GetDC(window); host->paint(node, dc, false); if (message == WM_PAINT) ReleaseDC(window, dc);
+  }
+  return result;
+}
+static LRESULT CALLBACK containerProc(HWND window, UINT message, WPARAM wparam,
+                                      LPARAM lparam) {
+  auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT || message == WM_CTLCOLORBTN)) {
+    HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
+    if (brush) return (LRESULT)brush;
+  }
+  if (host && message == WM_PAINT) {
+    UINT_PTR token = (UINT_PTR)GetPropW(window, L"EidosNode");
+    if (token) { PAINTSTRUCT paint; HDC dc=BeginPaint(window,&paint); host->paint(host->lookup((uint32_t)(token-1)),dc,true); EndPaint(window,&paint); return 0; }
+  }
+  if (host && message == WM_COMMAND && lparam) {
+    host->changed((HWND)lparam, HIWORD(wparam));
+    return 0;
+  }
+  if (host && (message == WM_VSCROLL || message == WM_MOUSEWHEEL)) {
+    uint32_t id = (uint32_t)((UINT_PTR)GetPropW(window, L"EidosNode") - 1);
+    if (message == WM_MOUSEWHEEL)
+      host->scroll(id, SB_LINEDOWN,
+                   -GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA * 48);
+    else {
+      SCROLLINFO info = {sizeof(info), SIF_TRACKPOS};
+      GetScrollInfo(window, SB_VERT, &info);
+      host->scroll(id, LOWORD(wparam), info.nTrackPos);
+    }
+    return 0;
+  }
+  return DefWindowProcW(window, message, wparam, lparam);
+}
+EidosHost::EidosHost(HWND window, EidosUi *application)
+    : app(application), root(window) {
   refreshMetrics();
   flush();
 }
 EidosHost::~EidosHost() {
-  eidos_destroy(app);
+  eidos_ui_destroy(app);
+  for (auto &entry : nodes) release(entry.second);
   if (font)
     DeleteObject(font);
 }
 EidosHost::Node &EidosHost::lookup(uint32_t id) {
-  if (id >= nodes.size() || nodes[id].id != id)
+  auto found = nodes.find(id);
+  if (found == nodes.end())
     std::abort();
-  return nodes[id];
+  return found->second;
 }
-void EidosHost::node(uint32_t id, int32_t parent, uint32_t kind,
-                     const char *text, const char *binding, int32_t action,
-                     const char *state, const char *argument) {
+void EidosHost::create(const EidosCommand &c) {
   DWORD style = WS_CHILD | WS_VISIBLE;
-  const wchar_t *type = L"STATIC";
-  if (kind == EIDOS_BUTTON) {
+  if (c.kind < 2 || c.kind == EIDOS_UI_SCROLL) style |= WS_CLIPCHILDREN;
+  const wchar_t *type = L"EidosContainer";
+  if (c.kind == EIDOS_UI_TEXT)
+    type = L"STATIC";
+  if (c.kind == EIDOS_UI_BUTTON || c.kind == EIDOS_UI_TOGGLE) {
     type = L"BUTTON";
-    style |= BS_PUSHBUTTON | WS_TABSTOP;
+    style |= WS_TABSTOP |
+             (c.kind == EIDOS_UI_BUTTON ? BS_PUSHBUTTON : BS_AUTOCHECKBOX);
   }
-  if (kind == EIDOS_TOGGLE) {
-    type = L"BUTTON";
-    style |= BS_AUTOCHECKBOX | WS_TABSTOP;
-  }
-  if (kind == EIDOS_INPUT) {
+  if (c.kind == EIDOS_UI_INPUT) {
     type = L"EDIT";
     style |= WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP;
   }
-  HWND view = CreateWindowExW(0, type, wide(text).c_str(), style, 0, 0, 0, 0,
-                              root, (HMENU)(UINT_PTR)(id + 100),
-                              GetModuleHandleW(nullptr), nullptr);
+  if (c.kind == EIDOS_UI_SCROLL)
+    style |= WS_VSCROLL | WS_CLIPCHILDREN;
+  HWND parent = c.parent < 0 ? root : lookup(c.parent).view;
+  HWND view = CreateWindowExW(
+      c.kind < 2 || c.kind == EIDOS_UI_SCROLL ? WS_EX_CONTROLPARENT : 0, type,
+      wide(c.text).c_str(), style, 0, 0, 0, 0, parent,
+      (HMENU)(UINT_PTR)(c.id + 100), GetModuleHandleW(nullptr), nullptr);
   if (!view)
     std::abort();
-  if (kind == EIDOS_INPUT) {
+  SetPropW(view, L"EidosNode", (HANDLE)(UINT_PTR)(c.id + 1));
+  if (c.kind < 2 || c.kind == EIDOS_UI_SCROLL)
+    SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)this);
+  if (c.kind == EIDOS_UI_INPUT) {
     IAccPropServices *properties = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr,
                                 CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&properties))))
       std::abort();
-    auto label = wide(*text ? text : binding);
-    HRESULT result = properties->SetHwndPropStr(
-        view, OBJID_CLIENT, CHILDID_SELF, PROPID_ACC_NAME, label.c_str());
+    HRESULT result =
+        properties->SetHwndPropStr(view, OBJID_CLIENT, CHILDID_SELF,
+                                   PROPID_ACC_NAME, wide(c.label).c_str());
     properties->Release();
     if (FAILED(result))
       std::abort();
   }
-  SendMessageW(view, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT),
-               TRUE);
-  if (id != nodes.size())
+  SendMessageW(view, WM_SETFONT, (WPARAM)font, TRUE);
+  if (c.kind == EIDOS_UI_TOGGLE)
+    SendMessageW(view, BM_SETCHECK, c.checked ? BST_CHECKED : BST_UNCHECKED, 0);
+  if (!nodes.emplace(c.id, Node{c.id, c.kind, c.parent, view}).second)
     std::abort();
-  nodes.push_back({id, kind, parent, action, view, binding, state, argument});
+  if (c.kind >= EIDOS_UI_TEXT && c.kind <= EIDOS_UI_TOGGLE) {
+    SetPropW(view, L"EidosHost", this);
+    lookup(c.id).original = (WNDPROC)SetWindowLongPtrW(view, GWLP_WNDPROC, (LONG_PTR)controlProc);
+  }
+  if (c.parent >= 0 && lookup(c.parent).kind == EIDOS_UI_SCROLL)
+    lookup(c.parent).content = c.id;
 }
-static EidosSize measure(void *context, uint32_t id, float width,
-                         float height) {
-  (void)width;
+void EidosHost::remove(uint32_t id) {
+  auto &n = lookup(id);
+  if (n.parent >= 0 && lookup(n.parent).kind == EIDOS_UI_SCROLL)
+    lookup(n.parent).content = -1;
+  DestroyWindow(n.view);
+  release(n);
+  nodes.erase(id);
+}
+static EidosUiSize measure(void *context, uint32_t id, float width,
+                           float height) {
   (void)height;
-  auto &n = ((EidosHost *)context)->lookup(id);
+  auto *host = (EidosHost *)context;
+  auto &n = host->lookup(id);
   HDC dc = GetDC(n.view);
-  HFONT font = (HFONT)SendMessageW(n.view, WM_GETFONT, 0, 0);
-  HGDIOBJ old = SelectObject(dc, font);
-  int length = GetWindowTextLengthW(n.view);
-  std::wstring text(length + 1, L'\0');
-  GetWindowTextW(n.view, text.data(), length + 1);
-  SIZE size;
-  GetTextExtentPoint32W(dc, text.data(), length, &size);
+  HGDIOBJ old = SelectObject(dc, n.customFont ? n.customFont : host->font);
+  auto text = readText(n.view);
+  float scale = GetDpiForWindow(host->root) / 96.f;
+  RECT rect = {0, 0, width < 0 ? 0 : (LONG)(width * scale), 0};
+  UINT flags = DT_CALCRECT | DT_NOPREFIX;
+  if (n.kind == EIDOS_UI_TEXT && width >= 0)
+    flags |= DT_WORDBREAK;
+  else
+    flags |= DT_SINGLELINE;
+  DrawTextW(dc, text.data(), (int)text.size(), &rect, flags);
+  TEXTMETRICW metrics;
+  GetTextMetricsW(dc, &metrics);
   SelectObject(dc, old);
   ReleaseDC(n.view, dc);
-  float padding = n.kind == EIDOS_TEXT ? 0 : 24;
-  float scale = GetDpiForWindow(((EidosHost *)context)->root) / 96.f;
-  return {(float)size.cx / scale + padding,
-          (float)size.cy / scale + (n.kind == EIDOS_TEXT ? 0 : 12)};
+  float padding = n.kind == EIDOS_UI_TEXT ? 0 : 24;
+  return {(rect.right - rect.left) / scale + padding,
+          std::max((float)(rect.bottom - rect.top), (float)metrics.tmHeight) /
+                  scale +
+              (n.kind == EIDOS_UI_TEXT ? 0 : 12)};
 }
 void EidosHost::refreshMetrics() {
   NONCLIENTMETRICSW metrics = {};
@@ -117,92 +324,178 @@ void EidosHost::refreshMetrics() {
   HFONT next = CreateFontIndirectW(&metrics.lfMessageFont);
   if (!next)
     std::abort();
-  for (auto &n : nodes)
-    SendMessageW(n.view, WM_SETFONT, (WPARAM)next, TRUE);
-  if (font)
-    DeleteObject(font);
+  HFONT previous = font;
   font = next;
-  check(app, eidos_invalidate_measurements(app));
+  for (auto &entry : nodes) appearance(entry.second, entry.second.appearance);
+  if (previous) DeleteObject(previous);
+  check(app, eidos_ui_invalidate_measurements(app));
+}
+void EidosHost::place(Node &n) {
+  float scale = GetDpiForWindow(root) / 96.f;
+  float x = n.frame.x, y = n.frame.y;
+  if (n.parent >= 0) {
+    auto &p = lookup(n.parent);
+    x -= p.frame.x;
+    y -= p.frame.y;
+    if (p.kind == EIDOS_UI_SCROLL)
+      y -= p.scroll / scale;
+  }
+  MoveWindow(n.view, (int)(x * scale), (int)(y * scale),
+             (int)(n.frame.width * scale), (int)(n.frame.height * scale), TRUE);
+  if (n.appearance.mask & (1u << 5)) clip(n);
+}
+void EidosHost::updateScroll(Node &n) {
+  RECT rect;
+  GetClientRect(n.view, &rect);
+  float scale = GetDpiForWindow(root) / 96.f;
+  int extent = n.content < 0
+                   ? 0
+                   : (int)(lookup((uint32_t)n.content).frame.height * scale);
+  SCROLLINFO info = {sizeof(info),
+                     SIF_RANGE | SIF_PAGE | SIF_POS,
+                     0,
+                     std::max(0, extent - 1),
+                     (UINT)rect.bottom,
+                     n.scroll,
+                     0};
+  SetScrollInfo(n.view, SB_VERT, &info, TRUE);
+  int next = GetScrollPos(n.view, SB_VERT);
+  if (next != n.scroll) {
+    n.scroll = next;
+    if (n.content >= 0)
+      place(lookup((uint32_t)n.content));
+  }
+}
+void EidosHost::scroll(uint32_t id, int code, int track) {
+  auto &n = lookup(id);
+  RECT rect;
+  GetClientRect(n.view, &rect);
+  int next = n.scroll;
+  switch (code) {
+  case SB_LINEUP:
+    next -= 24;
+    break;
+  case SB_LINEDOWN:
+    next += track ? track : 24;
+    break;
+  case SB_PAGEUP:
+    next -= rect.bottom;
+    break;
+  case SB_PAGEDOWN:
+    next += rect.bottom;
+    break;
+  case SB_THUMBTRACK:
+  case SB_THUMBPOSITION:
+    next = track;
+    break;
+  case SB_TOP:
+    next = 0;
+    break;
+  case SB_BOTTOM:
+    next = INT_MAX;
+    break;
+  default:
+    return;
+  }
+  SCROLLINFO info = {sizeof(info), SIF_POS};
+  info.nPos = next;
+  SetScrollInfo(n.view, SB_VERT, &info, TRUE);
+  n.scroll = GetScrollPos(n.view, SB_VERT);
+  if (n.content >= 0)
+    place(lookup((uint32_t)n.content));
 }
 void EidosHost::layout() {
   RECT bounds;
   GetClientRect(root, &bounds);
   float scale = GetDpiForWindow(root) / 96.f;
-  check(app, eidos_layout(app, (float)bounds.right / scale,
-                          (float)bounds.bottom / scale, measure, this));
-  for (auto &n : nodes) {
-    EidosRect r;
-    check(app, eidos_rect(app, n.id, &r));
-    int32_t parent = n.parent;
-    while (parent >= 0) {
-      EidosRect p;
-      check(app, eidos_rect(app, parent, &p));
-      r.x += p.x;
-      r.y += p.y;
-      parent = lookup(parent).parent;
-    }
-    MoveWindow(n.view, (int)(r.x * scale), (int)(r.y * scale),
-               (int)(r.width * scale), (int)(r.height * scale), TRUE);
-  }
+  EidosFrames frames = {};
+  check(app, eidos_ui_layout(app, bounds.right / scale, bounds.bottom / scale,
+                             measure, this, &frames));
+  for (size_t i = 0; i < frames.len; i++)
+    lookup(frames.data[i].id).frame = frames.data[i];
+  for (size_t i = 0; i < frames.len; i++)
+    place(lookup(frames.data[i].id));
+  for (auto &entry : nodes)
+    if (entry.second.kind == EIDOS_UI_SCROLL)
+      updateScroll(entry.second);
 }
 void EidosHost::flush() {
   applying = true;
-  uint32_t id;
-  while (eidos_poll_dirty(app, &id)) {
-    auto &n = lookup(id);
-    const char *text = eidos_text(app, id);
-    if (n.kind == EIDOS_TOGGLE)
-      SendMessageW(n.view, BM_SETCHECK,
-                   std::string(text) == "true" ? BST_CHECKED : BST_UNCHECKED,
+  EidosCommands batch = {};
+  check(app, eidos_ui_updates(app, &batch));
+  for (size_t i = 0; i < batch.len; i++) {
+    const auto &c = batch.data[i];
+    if (c.op == EIDOS_CREATE) {
+      create(c);
+      continue;
+    }
+    if (c.op == EIDOS_REMOVE) {
+      remove(c.id);
+      continue;
+    }
+    auto &n = lookup(c.id);
+    if (c.op == EIDOS_MOVE) {
+      HWND parent = GetParent(n.view), previous = HWND_TOP;
+      HWND child = GetWindow(parent, GW_CHILD);
+      uint32_t index = 0;
+      while (child && index < c.index) {
+        if (child != n.view) {
+          previous = child;
+          index++;
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+      }
+      SetWindowPos(n.view, previous, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      continue;
+    }
+    if (c.op == EIDOS_SET_APPEARANCE) { appearance(n, c.appearance); continue; }
+    if (c.op == EIDOS_SET_BOOL)
+      SendMessageW(n.view, BM_SETCHECK, c.checked ? BST_CHECKED : BST_UNCHECKED,
                    0);
-    else if (n.kind >= EIDOS_TEXT) {
-      auto next = wide(text);
-      int length = GetWindowTextLengthW(n.view);
-      std::wstring current(length + 1, L'\0');
-      GetWindowTextW(n.view, current.data(), length + 1);
-      current.resize(length);
-      if (current != next)
-        SetWindowTextW(n.view, next.c_str());
+    else if (c.op == EIDOS_SET_TEXT) {
+      auto text = wide(c.text);
+      if (readText(n.view) != text)
+        SetWindowTextW(n.view, text.c_str());
     }
   }
   applying = false;
   layout();
 }
-void EidosHost::changed(uint32_t id, int notification) {
+void EidosHost::changed(HWND view, int notification) {
   if (applying)
     return;
-  auto &n = lookup(id);
-  if (n.kind == EIDOS_INPUT && notification != EN_CHANGE)
+  for (HWND ancestor = view; ancestor; ancestor = GetParent(ancestor))
+    if (!IsWindowEnabled(ancestor)) return;
+  UINT_PTR token = (UINT_PTR)GetPropW(view, L"EidosNode");
+  if (!token)
     return;
-  if (n.kind != EIDOS_INPUT && notification != BN_CLICKED)
+  auto &n = lookup((uint32_t)(token - 1));
+  if (n.kind == EIDOS_UI_INPUT ? notification != EN_CHANGE
+                               : notification != BN_CLICKED)
     return;
-  if (!n.binding.empty()) {
-    std::string value;
-    if (n.kind == EIDOS_TOGGLE)
-      value = SendMessageW(n.view, BM_GETCHECK, 0, 0) == BST_CHECKED ? "true"
-                                                                     : "false";
-    else {
-      int length = GetWindowTextLengthW(n.view);
-      std::wstring text(length + 1, L'\0');
-      GetWindowTextW(n.view, text.data(), length + 1);
-      text.resize(length);
-      value = narrow(text);
-    }
-    check(app, eidos_set(app, n.binding.c_str(), value.c_str()));
-  } else if (n.action >= 0)
-    check(app,
-          eidos_action(app, n.action, n.state.c_str(), n.argument.c_str()));
+  auto text = n.kind == EIDOS_UI_INPUT ? narrow(readText(view)) : std::string();
+  uint8_t checked = n.kind == EIDOS_UI_TOGGLE &&
+                    SendMessageW(view, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  check(app,
+        eidos_ui_event(app, n.id,
+                       n.kind == EIDOS_UI_INPUT    ? EIDOS_TEXT_EDIT
+                       : n.kind == EIDOS_UI_TOGGLE ? EIDOS_TOGGLE_EDIT
+                                                   : EIDOS_CLICK,
+                       {(const uint8_t *)text.data(), text.size()}, checked));
   flush();
 }
 static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
                                    LPARAM lparam) {
   auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT || message == WM_CTLCOLORBTN)) {
+    HBRUSH brush=host->color((HWND)lparam,(HDC)wparam); if(brush)return (LRESULT)brush;
+  }
   if (message == WM_DPICHANGED && host) {
     host->refreshMetrics();
-    auto *rect = (RECT *)lparam;
-    SetWindowPos(window, nullptr, rect->left, rect->top,
-                 rect->right - rect->left, rect->bottom - rect->top,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    auto *r = (RECT *)lparam;
+    SetWindowPos(window, nullptr, r->left, r->top, r->right - r->left,
+                 r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
     host->layout();
     return 0;
   }
@@ -214,22 +507,30 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
     host->layout();
     return 0;
   }
-  if (message == WM_COMMAND && host && LOWORD(wparam) >= 100) {
-    host->changed(LOWORD(wparam) - 100, HIWORD(wparam));
+  if (message == WM_COMMAND && host && lparam) {
+    host->changed((HWND)lparam, HIWORD(wparam));
     return 0;
   }
   if (message == WM_DESTROY) {
-    SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-    delete host;
     PostQuitMessage(0);
     return 0;
+  }
+  if (message == WM_NCDESTROY) {
+    // Child controls finish destruction before their subclass host is released.
+    SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+    delete host;
   }
   return DefWindowProcW(window, message, wparam, lparam);
 }
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
     return 1;
-  if (FAILED(SetCurrentProcessExplicitAppUserModelID(wide(EIDOS_APP_IDENTIFIER).c_str()))) return 1;
+  EidosUi *app = eidos_app_create();
+  if (!app)
+    return 1;
+  if (FAILED(SetCurrentProcessExplicitAppUserModelID(
+          wide(eidos_ui_identifier(app)).c_str())))
+    return 1;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   WNDCLASSW cls = {};
   cls.lpfnWndProc = windowProc;
@@ -238,17 +539,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
   cls.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
   RegisterClassW(&cls);
+  cls.lpfnWndProc = containerProc;
+  cls.lpszClassName = L"EidosContainer";
+  cls.hbrBackground = nullptr;
+  RegisterClassW(&cls);
   UINT dpi = GetDpiForSystem();
-  RECT size = {0, 0, MulDiv(EIDOS_WIDTH, dpi, 96),
-               MulDiv(EIDOS_HEIGHT, dpi, 96)};
+  EidosUiSize initial = eidos_ui_initial_size(app);
+  RECT size = {0, 0, MulDiv((int)initial.width, dpi, 96),
+               MulDiv((int)initial.height, dpi, 96)};
   AdjustWindowRectExForDpi(&size, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
-  HWND window = CreateWindowW(cls.lpszClassName, wide(EIDOS_TITLE).c_str(),
+  HWND window = CreateWindowW(L"EidosApp", wide(eidos_ui_title(app)).c_str(),
                               WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                               size.right - size.left, size.bottom - size.top,
                               nullptr, nullptr, instance, nullptr);
   if (!window)
     return 1;
-  auto *host = new EidosHost(window);
+  auto *host = new EidosHost(window, app);
   SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)host);
   ShowWindow(window, show);
   MSG message;

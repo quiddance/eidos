@@ -1,91 +1,78 @@
 # Eidos
 
-Eidos is a native application framework with a Rust compiler and runtime. Declare your interface and state in an `.eidos` file, generate native source, and build it with the platform SDK.
+Build native applications in Rust for macOS, iPhone, iPad, Windows, Linux, and Android. Compose views with `ui!`, keep state in typed signals, and let the platform handle input, accessibility, and rendering.
 
-Applications use AppKit on macOS, UIKit on iPhone and iPad, Win32 controls on Windows, GTK 4 on Linux, and Android platform views. Taffy calculates layout from native control measurements. Signals update the controls that read them.
+Eidos uses AppKit, UIKit, Win32 controls, GTK 4, and Android views. Taffy calculates geometry from native measurements. State changes update the properties that depend on them through a binary C ABI.
 
-## Build your first app
+## Run an example
 
-Install Rust and Python 3.10 or later. On macOS, install Xcode and select it with `xcode-select`.
-
-From this checkout, generate and build the counter example:
+Install Rust, Python 3.10 or later, and the platform's development tools. On macOS, select an installed Xcode, then run these commands from the Eidos checkout:
 
 ```sh
-cargo run -p eidos-cli -- build examples/signals/app.eidos --target macos --out build/counter
-python3 scripts/build.py macos build/counter
-open build/counter/build/Eidos.app
+cargo run -p eidos-cli -- build examples/rust-task-manager --target macos --out build/tasks-macos
+python3 scripts/build.py macos build/tasks-macos
+open build/tasks-macos/build/Eidos.app
 ```
 
-The compiler writes into an empty directory. Use a new output directory when regenerating an app. The native build step can be repeated in the generated directory.
+The first command prepares a native project in an empty output directory. The second compiles the Rust application and native host in release mode. Repeat the second command after editing Rust application code. Generate into a new directory when updating the native host or package metadata.
 
-## Declare an interface
+See [platform setup](docs/platforms.md) for the other targets.
 
-An `.eidos` file contains JSON. This counter has a column, a text label, and a native button:
+## Write an interface
 
-```json
-{
-  "name": "counter",
-  "title": "Counter",
-  "width": 640,
-  "height": 480,
-  "state": {"count": 0},
-  "root": {
-    "id": "root",
-    "kind": "column",
-    "style": {"padding": 24, "gap": 12},
-    "children": [
-      {"id": "label", "kind": "text", "text": "Count: {count}"},
-      {
-        "id": "add",
-        "kind": "button",
-        "text": "Add one",
-        "on_press": {"kind": "increment", "state": "count"}
-      }
-    ]
-  }
+An application is an ordinary Rust library. This counter creates a native label and button:
+
+```rust
+use eidos::{signal, ui, Ui};
+
+fn app() -> Ui {
+    let mut ui = Ui::new("Counter", "com.example.counter", 640., 480.);
+    let count = signal(0_u64);
+    let label = count.clone();
+
+    ui! { ui,
+        column(gap: 12, padding: 24) {
+            text(move || format!("Count: {}", label.get()));
+            button("Add one", move || count.update(|n| *n += 1));
+        }
+    }
+    ui
 }
+
+eidos::app!(app);
 ```
 
-Rows and columns contain other nodes. Leaves are `text`, `button`, `input`, and `toggle`. Inputs bind to string state; toggles bind to boolean state. Text templates can read state and computed values with `{name}`.
+`ui!` expands to Rust builder calls. Closures capture normal Rust values, so application logic can use structs, enums, collections, and functions. A cloned signal shares its state. Reading a signal inside a label or memo subscribes that calculation to changes.
 
-Read the [declaration reference](crates/eidos-compiler/README.md) for fields, actions, and layout rules. The [runtime guide](crates/eidos-runtime/README.md) covers Rust signals, computed values, effects, batches, and native integration.
+Use `memo` for derived values and `batch` when several writes belong to one action. Inputs bind to `Signal<String>` and toggles to `Signal<bool>`. `show_when` owns a conditional view's lifetime. `for_each_keyed` preserves each row's native controls and local state when its position changes; the row receives a signal containing the latest item.
 
-## Choose a platform
+Read the [UI guide](crates/eidos/README.md) for composition and styling, the [state guide](crates/eidos-state/README.md) for signal semantics, and the [application package guide](crates/eidos-compiler/README.md) to create your own package.
 
-The compiler accepts `macos`, `ios`, `ipados`, `windows`, `linux`, and `android`. Generate sources on any host, then compile them where the required platform toolchain is available.
+Use shared properties such as `font_size`, `background`, and `radius` to style controls. Eidos maps them to each toolkit's native API. Prefixes identify platform-specific capabilities, such as `android::elevation` and `macos::bezel_style`; differences in native naming do not require different Eidos properties.
 
-| Platform | Native toolkit | Build setup |
-| --- | --- | --- |
-| macOS | AppKit | Xcode and Rust on macOS |
-| iOS and iPadOS | UIKit | Xcode, Apple Rust targets, and a simulator or signing identity |
-| Windows | Win32 | MSVC C++ tools, Windows SDK, Rust MSVC toolchain, and Python |
-| Linux | GTK 4 | C compiler, `pkg-config`, GTK 4 development package, Rust, and Python |
-| Android | Platform views | JDK, Android SDK, NDK, and the Rust Android target |
+## Explore the apps
 
-See [platform setup](docs/platforms.md) for commands and signing details.
-
-## Explore the examples
-
-| Example | Learn about |
+| App | What to try |
 | --- | --- |
-| [Hello world](examples/hello-world) | A minimal declaration and native build |
-| [Basic layout](examples/basic-layout) | Rows, columns, spacing, and growth |
-| [Signals](examples/signals) | State changes from button actions |
-| [Computed values](examples/computed) | Text derived from other state |
-| [Bindings](examples/bindings) | Native text input and toggle bindings |
-| [Strings](examples/strings) | Unicode and source string escaping |
-| [Batching](examples/batch) | Updating several values through the C ABI |
-| [Performance lab](examples/performance-lab) | A shared signal updating multiple native labels |
-| [Showcase](showcase) | Supported controls in one application |
+| [Hello](examples/rust-hello) | Build a small app with a native label and button |
+| [Layout](examples/rust-layout) | Arrange rows and columns with spacing and flexible widths |
+| [Strings](examples/rust-strings) | Edit Unicode text and display punctuation literally |
+| [Tasks](examples/rust-task-manager) | Add and edit tasks, filter them, change completion, and reorder retained rows |
+| [Profile form](examples/rust-form) | Validate input, reveal optional fields, submit a typed value, and reset a batch of fields |
+| [State lab](examples/rust-state-lab) | Compose state, switch dependencies, mount local state, and change geometry |
+| [Dashboard](examples/rust-dashboard) | Search and sort records, switch destinations, select details, and refresh records |
+| [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
+| [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
+| [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
 
-## Work with generated source
+Each app runs without an account or remote service. Data lives in memory and resets when the app closes.
 
-Each build contains the platform adapter, generated native control declarations, a C configuration function, the ABI header, and `eidos-build.json`. The native app links the Rust runtime. It does not load or interpret the `.eidos` file at startup.
+## Native integration
 
-Keep the source checkout available when using the CLI: it supplies the native templates and runtime build. Make lasting interface changes in your declaration, since regeneration replaces generated code.
+The generated project contains native host source, an ABI header, and packaging metadata. It links your compiled Rust library. Commands carry numeric IDs, fixed-size fields, and borrowed UTF-8 slices; application state stays in Rust. The native update path does not parse JSON.
 
-The declaration language describes a fixed control tree and scalar state. Computed declarations are text templates. Dynamic collections, navigation, asynchronous providers, and custom component definitions are outside this API. Use the documented controls and actions when composing an app.
+`Ui::inspect()` returns an explicit snapshot for inspection tools, including source locations. See the [bridge guide](docs/bridge.md) for ownership and update ordering.
 
-## Measure performance
+Eidos currently provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. Collections instantiate all their rows. Use bounded data sets until native virtualization is available. Navigation, asynchronous dispatch, persistence, rich text, and additional controls need application code or further framework APIs.
 
-The [performance guide](benchmarks/README.md) explains how to run the Rust microbenchmarks and interpret their output. Native rendering and display presentation require the platform profiler. An update rate or layout duration alone does not establish a frame-rate guarantee.
+The [performance guide](benchmarks/README.md) explains how to measure framework work. Display presentation also depends on the native toolkit and compositor; a fast layout calculation alone cannot establish a frame-rate guarantee.

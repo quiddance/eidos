@@ -9,6 +9,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "eidos"
+version = "0.1.0"
+dependencies = [
+ "eidos-state",
+ "serde_json",
+ "taffy",
+]
+
+[[package]]
+name = "eidos-appearance"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-cli"
 version = "0.1.0"
 dependencies = [
@@ -24,11 +40,70 @@ dependencies = [
 ]
 
 [[package]]
-name = "eidos-runtime"
+name = "eidos-dashboard"
 version = "0.1.0"
 dependencies = [
- "serde_json",
- "taffy",
+ "eidos",
+]
+
+[[package]]
+name = "eidos-hello"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-layout"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-performance-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-profile-form"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-showcase"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-state"
+version = "0.1.0"
+
+[[package]]
+name = "eidos-state-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-strings"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-task-manager"
+version = "0.1.0"
+dependencies = [
+ "eidos",
 ]
 
 [[package]]

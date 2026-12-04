@@ -1,0 +1,14 @@
+[package]
+name = "eidos-strings"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Strings"
+identifier = "dev.eidos.strings"
+width = 640
+height = 480

@@ -2,70 +2,130 @@ import Foundation
 
 #if os(macOS)
   import AppKit
-  class FlippedView: NSView { override var isFlipped: Bool { true } }
+  final class FlippedView: NSView { override var isFlipped: Bool { true } }
+  final class NativeInput: NSTextField {
+    override func setAccessibilityValue(_ value: Any?) {
+      guard let text = value as? String else { return }
+      stringValue = text
+      if let action = action { sendAction(action, to: target) }
+    }
+  }
   typealias NativeView = NSView
 #else
   import UIKit
+  final class NativeToggle: UIView {
+    let control = UISwitch()
+    let label = UILabel()
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      label.font = .preferredFont(forTextStyle: .body)
+      label.adjustsFontForContentSizeCategory = true
+      label.numberOfLines = 0
+      label.isAccessibilityElement = false
+      addSubview(label)
+      addSubview(control)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+      let toggle = control.sizeThatFits(size)
+      let text = label.sizeThatFits(
+        CGSize(width: max(0, size.width - toggle.width - 8), height: size.height))
+      return CGSize(width: text.width + 8 + toggle.width, height: max(text.height, toggle.height))
+    }
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      let size = control.sizeThatFits(bounds.size)
+      control.frame = CGRect(
+        x: max(0, bounds.width - size.width), y: max(0, (bounds.height - size.height) / 2),
+        width: size.width, height: size.height)
+      label.frame = CGRect(
+        x: 0, y: 0, width: max(0, bounds.width - size.width - 8), height: bounds.height)
+    }
+  }
   typealias NativeView = UIView
 #endif
 
+func string(_ bytes: EidosBytes) -> String {
+  guard let data = bytes.data, bytes.len > 0 else { return "" }
+  return String(decoding: UnsafeBufferPointer(start: data, count: bytes.len), as: UTF8.self)
+}
 final class EidosHost: NSObject {
-  let app = eidos_create()!
+  let app: OpaquePointer
   #if os(macOS)
     let root: NativeView = FlippedView()
   #else
-    let root = NativeView()
+    let root = UIView()
   #endif
   var views: [UInt32: NativeView] = [:]
-  var kinds: [UInt32: Int32] = [:]
-  var bindings: [UInt32: String] = [:]
-  var actions: [UInt32: (Int32, String, String)] = [:]
+  var kinds: [UInt32: UInt32] = [:]
+  var parents: [UInt32: Int32] = [:]
+  var frames: [UInt32: EidosFrame] = [:]
+  var appearances: [UInt32: EidosAppearance] = [:]
+  #if os(macOS)
+    var defaultFonts: [UInt32: NSFont] = [:]
+    var defaultBorders: [UInt32: Bool] = [:]
+    var defaultBezels: [UInt32: NSButton.BezelStyle] = [:]
+  #else
+    var defaultFonts: [UInt32: UIFont] = [:]
+  #endif
+  var enabledDirty = false
   var applying = false
   override init() {
+    guard let created = eidos_app_create() else { fatalError("Could not create Eidos application") }
+    app = created
     super.init()
-    check(eidos_configure(app))
-    buildUI(self)
     flush()
   }
-  deinit { eidos_destroy(app) }
-  func check(_ status: Int32) {
-    precondition(status == 1, String(cString: eidos_last_error(app)))
-  }
-  func node(
-    _ id: Int32, _ parent: Int32, _ kind: Int32, _ text: String, _ binding: String,
-    _ actionKind: Int32, _ actionState: String, _ actionArg: String
-  ) {
-    let key = UInt32(id)
+  deinit { eidos_ui_destroy(app) }
+  func check(_ status: Int32) { precondition(status == 1, string(eidos_ui_last_error(app))) }
+  func create(_ command: EidosCommand) {
+    let text = string(command.text)
+    let label = string(command.label)
     let view: NativeView
     #if os(macOS)
-      switch kind {
-      case 2: view = NSTextField(labelWithString: text)
+      switch command.kind {
+      case 2:
+        let field = NSTextField(labelWithString: text)
+        field.lineBreakMode = .byWordWrapping
+        field.maximumNumberOfLines = 0
+        view = field
       case 3, 5:
         let button = NSButton(title: text, target: self, action: #selector(changed(_:)))
-        if kind == 5 { button.setButtonType(.switch) }
-        button.tag = Int(id)
+        if command.kind == 5 {
+          button.setButtonType(.switch)
+          button.state = command.checked != 0 ? .on : .off
+        }
+        button.tag = Int(command.id)
         view = button
       case 4:
-        let field = NSTextField(string: text)
-        field.setAccessibilityLabel(text.isEmpty ? binding : text)
-        field.tag = Int(id)
+        let field = NativeInput(string: text)
+        field.target = self
+        field.action = #selector(changed(_:))
+        field.setAccessibilityLabel(label)
+        field.tag = Int(command.id)
         field.delegate = self
         view = field
+      case 6:
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        view = scroll
       default: view = FlippedView()
       }
-      view.setAccessibilityIdentifier("eidos-\(id)")
+      view.setAccessibilityIdentifier("eidos-\(command.id)")
     #else
-      switch kind {
+      switch command.kind {
       case 2:
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        label.text = text
-        view = label
+        let field = UILabel()
+        field.numberOfLines = 0
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.text = text
+        view = field
       case 3:
         let button = UIButton(type: .system)
         button.setTitle(text, for: .normal)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.addTarget(self, action: #selector(changed(_:)), for: .touchUpInside)
         view = button
       case 4:
@@ -74,24 +134,83 @@ final class EidosHost: NSObject {
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.text = text
-        field.accessibilityLabel = text.isEmpty ? binding : text
+        field.accessibilityLabel = label
         field.addTarget(self, action: #selector(changed(_:)), for: .editingChanged)
         view = field
       case 5:
-        let toggle = UISwitch()
-        toggle.accessibilityLabel = text
-        toggle.addTarget(self, action: #selector(changed(_:)), for: .valueChanged)
+        let toggle = NativeToggle(frame: .zero)
+        toggle.label.text = text
+        toggle.control.accessibilityLabel = label.isEmpty ? text : label
+        toggle.control.accessibilityIdentifier = "eidos-\(command.id)"
+        toggle.control.tag = Int(command.id)
+        toggle.control.isOn = command.checked != 0
+        toggle.control.addTarget(self, action: #selector(changed(_:)), for: .valueChanged)
         view = toggle
+      case 6: view = UIScrollView()
       default: view = UIView()
       }
-      view.tag = Int(id)
-      view.accessibilityIdentifier = "eidos-\(id)"
+      view.tag = Int(command.id)
+      view.accessibilityIdentifier = view is NativeToggle ? nil : "eidos-\(command.id)"
     #endif
-    views[key] = view
-    kinds[key] = kind
-    bindings[key] = binding
-    actions[key] = (actionKind, actionState, actionArg)
-    (parent < 0 ? root : views[UInt32(parent)]!).addSubview(view)
+    precondition(views[command.id] == nil, "Duplicate native node")
+    views[command.id] = view
+    kinds[command.id] = command.kind
+    #if os(macOS)
+      if let control = view as? NSControl {
+        defaultFonts[command.id] = control.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+      }
+      if let field = view as? NSTextField { defaultBorders[command.id] = field.isBezeled }
+      if let button = view as? NSButton {
+        defaultBorders[command.id] = button.isBordered
+        defaultBezels[command.id] = button.bezelStyle
+      }
+    #else
+      if let label = view as? UILabel { defaultFonts[command.id] = label.font }
+      if let field = view as? UITextField { defaultFonts[command.id] = field.font }
+      if let button = view as? UIButton { defaultFonts[command.id] = button.titleLabel?.font }
+      if let toggle = view as? NativeToggle { defaultFonts[command.id] = toggle.label.font }
+    #endif
+    enabledDirty = true
+    parents[command.id] = command.parent
+    let parent = command.parent < 0 ? root : views[UInt32(command.parent)]!
+    #if os(macOS)
+      if let scroll = parent as? NSScrollView {
+        scroll.documentView = view
+      } else {
+        parent.addSubview(view)
+      }
+    #else
+      parent.addSubview(view)
+    #endif
+  }
+  func remove(_ id: UInt32) {
+    guard let view = views.removeValue(forKey: id) else {
+      preconditionFailure("Unknown native node")
+    }
+    #if os(macOS)
+      if let field = view as? NSTextField { field.delegate = nil }
+      if let control = view as? NSControl {
+        control.target = nil
+        control.action = nil
+      }
+    #else
+      if let toggle = view as? NativeToggle {
+        toggle.control.removeTarget(self, action: nil, for: .allEvents)
+      }
+      if let control = view as? UIControl {
+        control.removeTarget(self, action: nil, for: .allEvents)
+      }
+    #endif
+    view.removeFromSuperview()
+    kinds.removeValue(forKey: id)
+    parents.removeValue(forKey: id)
+    frames.removeValue(forKey: id)
+    appearances.removeValue(forKey: id)
+    defaultFonts.removeValue(forKey: id)
+    #if os(macOS)
+      defaultBorders.removeValue(forKey: id)
+      defaultBezels.removeValue(forKey: id)
+    #endif
   }
   @objc func changed(_ sender: AnyObject) {
     guard !applying else { return }
@@ -100,56 +219,90 @@ final class EidosHost: NSObject {
     #else
       let id = UInt32((sender as! UIView).tag)
     #endif
-    let binding = bindings[id] ?? ""
-    if !binding.isEmpty {
-      var value = ""
-      #if os(macOS)
-        if let field = sender as? NSTextField { value = field.stringValue }
-        if let toggle = sender as? NSButton { value = toggle.state == .on ? "true" : "false" }
-      #else
-        if let field = sender as? UITextField { value = field.text ?? "" }
-        if let toggle = sender as? UISwitch { value = toggle.isOn ? "true" : "false" }
-      #endif
-      check(eidos_set(app, binding, value))
-    } else if let (kind, state, argument) = actions[id], kind >= 0 {
-      check(eidos_action(app, UInt32(kind), state, argument))
+    guard let kind = kinds[id] else { return }
+    var text = ""
+    var checked: UInt8 = 0
+    #if os(macOS)
+      if let field = sender as? NSTextField { text = field.stringValue }
+      if let toggle = sender as? NSButton { checked = toggle.state == .on ? 1 : 0 }
+    #else
+      if let field = sender as? UITextField { text = field.text ?? "" }
+      if let toggle = sender as? UISwitch { checked = toggle.isOn ? 1 : 0 }
+    #endif
+    let bytes = Array(text.utf8)
+    bytes.withUnsafeBufferPointer { buffer in
+      check(
+        eidos_ui_event(
+          app, id, kind == 4 ? 1 : kind == 5 ? 2 : 0,
+          EidosBytes(data: buffer.baseAddress, len: buffer.count), checked))
     }
     flush()
   }
   func flush() {
     applying = true
     defer { applying = false }
-    var id: UInt32 = 0
-    while eidos_poll_dirty(app, &id) != 0 {
-      let text = String(cString: eidos_text(app, id))
-      #if os(macOS)
-        if let field = views[id] as? NSTextField, field.stringValue != text {
-          field.stringValue = text
-        }
-        if let button = views[id] as? NSButton {
-          if kinds[id] == 5 {
-            button.state = text == "true" ? .on : .off
-          } else {
-            button.title = text
+    var batch = EidosCommands()
+    check(eidos_ui_updates(app, &batch))
+    if let commands = batch.data {
+      for command in UnsafeBufferPointer(start: commands, count: batch.len) {
+        switch command.op {
+        case 0: create(command)
+        case 1: remove(command.id)
+        case 2:
+          let text = string(command.text)
+          #if os(macOS)
+            if let field = views[command.id] as? NSTextField, field.stringValue != text {
+              field.stringValue = text
+            }
+            if let button = views[command.id] as? NSButton { button.title = text }
+          #else
+            if let field = views[command.id] as? UITextField, field.text != text {
+              field.text = text
+            }
+            if let label = views[command.id] as? UILabel { label.text = text }
+            if let button = views[command.id] as? UIButton { button.setTitle(text, for: .normal) }
+          #endif
+        case 5: applyAppearance(command.id, command.appearance)
+        case 4:
+          guard let view = views[command.id], let parent = view.superview else {
+            preconditionFailure("Missing move target")
           }
+          #if os(macOS)
+            let siblings = parent.subviews.filter { $0 !== view }
+            let index = min(Int(command.index), siblings.count)
+            if index == 0 {
+              parent.addSubview(view, positioned: .below, relativeTo: siblings.first)
+            } else {
+              parent.addSubview(view, positioned: .above, relativeTo: siblings[index - 1])
+            }
+          #else
+            parent.insertSubview(view, at: min(Int(command.index), parent.subviews.count - 1))
+          #endif
+        case 3:
+          #if os(macOS)
+            (views[command.id] as? NSButton)?.state = command.checked != 0 ? .on : .off
+          #else
+            (views[command.id] as? NativeToggle)?.control.isOn = command.checked != 0
+          #endif
+        default: preconditionFailure("Unknown Eidos command")
         }
-      #else
-        if let field = views[id] as? UITextField, field.text != text { field.text = text }
-        if let label = views[id] as? UILabel { label.text = text }
-        if let button = views[id] as? UIButton { button.setTitle(text, for: .normal) }
-        if let toggle = views[id] as? UISwitch { toggle.isOn = text == "true" }
-      #endif
+      }
+    }
+    if enabledDirty {
+      updateEnabled()
+      enabledDirty = false
     }
     layout()
   }
   func layout() {
     guard root.bounds.width > 0 else { return }
+    var frames = EidosFrames()
     check(
-      eidos_layout(
+      eidos_ui_layout(
         app, Float(root.bounds.width), Float(root.bounds.height),
         { context, id, width, height in
           let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
-          let view = host.views[id]!
+          guard let view = host.views[id] else { return EidosUiSize(width: 0, height: 0) }
           #if os(macOS)
             var size = view.fittingSize
             if let field = view as? NSTextField, !field.isEditable, width >= 0 {
@@ -163,17 +316,171 @@ final class EidosHost: NSObject {
                 width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
                 height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height)))
           #endif
-          return EidosSize(width: Float(size.width), height: Float(size.height))
-        }, Unmanaged.passUnretained(self).toOpaque()))
-    for id in views.keys.sorted() {
-      let view = views[id]!
-      var rect = EidosRect()
-      check(eidos_rect(app, id, &rect))
-      let frame = CGRect(
-        x: CGFloat(rect.x), y: CGFloat(rect.y), width: CGFloat(rect.width),
-        height: CGFloat(rect.height))
-      if view.frame != frame { view.frame = frame }
+          return EidosUiSize(width: Float(size.width), height: Float(size.height))
+        }, Unmanaged.passUnretained(self).toOpaque(), &frames))
+    if let data = frames.data {
+      let changes = UnsafeBufferPointer(start: data, count: frames.len)
+      for frame in changes { self.frames[frame.id] = frame }
+      for frame in changes {
+        let parentID = parents[frame.id] ?? -1
+        let parentFrame = parentID < 0 ? nil : self.frames[UInt32(parentID)]
+        let rect = CGRect(
+          x: CGFloat(frame.x - (parentFrame?.x ?? 0)), y: CGFloat(frame.y - (parentFrame?.y ?? 0)),
+          width: CGFloat(frame.width), height: CGFloat(frame.height))
+        views[frame.id]?.frame = rect
+        #if !os(macOS)
+          if parentID >= 0, let scroll = views[UInt32(parentID)] as? UIScrollView {
+            scroll.contentSize = CGSize(width: rect.maxX, height: rect.maxY)
+          }
+        #endif
+      }
     }
+  }
+  func applyAppearance(_ id: UInt32, _ style: EidosAppearance) {
+    guard let view = views[id] else { preconditionFailure("Missing appearance target") }
+    let previous = appearances[id]
+    let wasEnabled = previous == nil || previous!.mask & 128 == 0 || previous!.enabled != 0
+    let nowEnabled = style.mask & 128 == 0 || style.enabled != 0
+    if wasEnabled != nowEnabled { enabledDirty = true }
+    appearances[id] = style
+    func has(_ bit: UInt32) -> Bool { style.mask & (1 << bit) != 0 }
+    #if os(macOS)
+      func color(_ rgba: UInt32) -> NSColor {
+        NSColor(
+          srgbRed: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+          blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
+      }
+      view.wantsLayer = true
+      view.layer?.backgroundColor = has(0) ? color(style.background_rgba).cgColor : nil
+      view.layer?.borderColor = has(2) ? color(style.border_rgba).cgColor : NSColor.clear.cgColor
+      view.layer?.borderWidth = has(4) ? CGFloat(style.border_width) : 0
+      view.layer?.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
+      view.layer?.masksToBounds = has(5)
+      view.alphaValue = has(6) ? CGFloat(style.opacity) : 1
+      if let scroll = view as? NSScrollView {
+        scroll.drawsBackground = has(0)
+        scroll.contentView.drawsBackground = has(0)
+        scroll.backgroundColor = has(0) ? color(style.background_rgba) : .controlBackgroundColor
+        scroll.contentView.backgroundColor = scroll.backgroundColor
+      }
+      if let control = view as? NSControl, let base = defaultFonts[id] {
+        control.font =
+          has(3) ? NSFont(descriptor: base.fontDescriptor, size: CGFloat(style.font_size)) : base
+      }
+      if let field = view as? NSTextField {
+        field.textColor =
+          has(1) ? color(style.foreground_rgba) : (field.isEditable ? .textColor : .labelColor)
+        field.isBezeled = (style.mask & 53 != 0) ? false : (defaultBorders[id] ?? false)
+        field.drawsBackground = field.isEditable && !has(0)
+        if field.isEditable { field.backgroundColor = .textBackgroundColor }
+      }
+      if let button = view as? NSButton {
+        button.contentTintColor = has(1) ? color(style.foreground_rgba) : nil
+        button.bezelColor = has(0) ? color(style.background_rgba) : nil
+        button.isBordered = (style.mask & 53 != 0) ? false : (defaultBorders[id] ?? true)
+        button.bezelStyle = defaultBezels[id] ?? .rounded
+        if style.mask & 512 != 0,
+          let bezel = NSButton.BezelStyle(rawValue: UInt(style.macos_bezel_style))
+        {
+          button.bezelStyle = bezel
+          button.isBordered = true
+        }
+      }
+    #else
+      func color(_ rgba: UInt32) -> UIColor {
+        UIColor(
+          red: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+          blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
+      }
+      view.backgroundColor = has(0) ? color(style.background_rgba) : nil
+      view.layer.borderColor = has(2) ? color(style.border_rgba).cgColor : UIColor.clear.cgColor
+      view.layer.borderWidth = has(4) ? CGFloat(style.border_width) : 0
+      view.layer.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
+      view.layer.masksToBounds = has(5)
+      view.alpha = has(6) ? CGFloat(style.opacity) : 1
+      if let label = view as? UILabel {
+        label.textColor = has(1) ? color(style.foreground_rgba) : .label
+        if let base = defaultFonts[id] {
+          label.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+        }
+      }
+      if let field = view as? UITextField {
+        field.borderStyle = style.mask & 53 != 0 ? .none : .roundedRect
+        field.textColor = has(1) ? color(style.foreground_rgba) : .label
+        if let base = defaultFonts[id] {
+          field.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+        }
+      }
+      if let button = view as? UIButton {
+        button.setTitleColor(has(1) ? color(style.foreground_rgba) : nil, for: .normal)
+        if let base = defaultFonts[id] {
+          button.titleLabel?.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+        }
+      }
+      if let toggle = view as? NativeToggle {
+        toggle.control.onTintColor = has(1) ? color(style.foreground_rgba) : nil
+        toggle.label.textColor = has(1) ? color(style.foreground_rgba) : .label
+        if let base = defaultFonts[id] {
+          toggle.label.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+        }
+      }
+    #endif
+  }
+  func updateEnabled() {
+    for (id, view) in views {
+      var enabled = true
+      var current: Int32 = Int32(id)
+      while current >= 0 {
+        if let style = appearances[UInt32(current)], style.mask & 128 != 0, style.enabled == 0 {
+          enabled = false
+          break
+        }
+        current = parents[UInt32(current)] ?? -1
+      }
+      #if os(macOS)
+        if let control = view as? NSControl, control.isEnabled != enabled {
+          control.isEnabled = enabled
+        }
+      #else
+        if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
+        if let control = view as? UIControl, control.isEnabled != enabled {
+          control.isEnabled = enabled
+        }
+        if let toggle = view as? NativeToggle, toggle.control.isEnabled != enabled {
+          toggle.control.isEnabled = enabled
+        }
+      #endif
+    }
+  }
+  #if !os(macOS)
+    func refreshFonts() {
+      let preferred = UIFont.preferredFont(
+        forTextStyle: .body, compatibleWith: root.traitCollection)
+      for (id, view) in views {
+        if let label = view as? UILabel {
+          defaultFonts[id] = preferred
+          label.font = preferred
+        }
+        if let input = view as? UITextField {
+          defaultFonts[id] = preferred
+          input.font = preferred
+        }
+        if let button = view as? UIButton {
+          defaultFonts[id] = preferred
+          button.titleLabel?.font = preferred
+        }
+        if let toggle = view as? NativeToggle {
+          defaultFonts[id] = preferred
+          toggle.label.font = preferred
+        }
+        if let style = appearances[id] { applyAppearance(id, style) }
+      }
+      invalidate()
+    }
+  #endif
+  func invalidate() {
+    check(eidos_ui_invalidate_measurements(app))
+    layout()
   }
 }
 #if os(macOS)
@@ -187,11 +494,12 @@ final class EidosHost: NSObject {
     var window: NSWindow!
     func applicationDidFinishLaunching(_ notification: Notification) {
       host = EidosHost()
+      let size = eidos_ui_initial_size(host.app)
       window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: CGFloat(EIDOS_WIDTH), height: CGFloat(EIDOS_HEIGHT)),
+        contentRect: NSRect(x: 0, y: 0, width: CGFloat(size.width), height: CGFloat(size.height)),
         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
         defer: false)
-      window.title = String(cString: eidos_app_title())
+      window.title = string(eidos_ui_title(host.app))
       window.contentView = host.root
       window.delegate = self
       window.center()
@@ -200,10 +508,7 @@ final class EidosHost: NSObject {
       NSApp.activate(ignoringOtherApps: true)
     }
     func windowDidResize(_ notification: Notification) { host.layout() }
-    func windowDidChangeBackingProperties(_ notification: Notification) {
-      host.check(eidos_invalidate_measurements(host.app))
-      host.layout()
-    }
+    func windowDidChangeBackingProperties(_ notification: Notification) { host.invalidate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
   }
   let application = NSApplication.shared
@@ -226,8 +531,7 @@ final class EidosHost: NSObject {
     }
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
       super.traitCollectionDidChange(previousTraitCollection)
-      host.check(eidos_invalidate_measurements(host.app))
-      host.layout()
+      host.refreshFonts()
     }
   }
   final class AppDelegate: UIResponder, UIApplicationDelegate {

@@ -1,51 +1,17 @@
-# Eidos declarations
+# Preparing native projects
 
-The compiler reads UTF-8 JSON from `.eidos` files and generates native source. It rejects unknown fields, duplicate names, missing references, cycles in computed values, and incompatible control bindings before generation.
-
-An app declares `name`, `title`, positive `width` and `height`, and one `root` node. Optional `state` and `computed` objects hold named values. Names and node IDs use ASCII letters, digits, and underscores, and cannot start with a digit.
-
-Set the optional `identifier` to choose your app's reverse-DNS platform identity. The generated manifest records the resolved identifier. See [application identity](../../docs/platforms.md#application-identity) for defaults and naming rules.
-
-```json
-{
-  "name": "counter",
-  "title": "Counter",
-  "width": 640,
-  "height": 480,
-  "state": {"count": 0},
-  "computed": {"summary": "Count: {count}"},
-  "root": {
-    "id": "root",
-    "kind": "column",
-    "style": {"padding": 24, "gap": 12},
-    "children": [
-      {"id": "label", "kind": "text", "text": "{summary}"},
-      {"id": "add", "kind": "button", "text": "Add one",
-       "on_press": {"kind": "increment", "state": "count"}}
-    ]
-  }
-}
-```
-
-State values are strings, finite numbers, or booleans. Computed values are text templates. A `{name}` reference reads a state or computed value; unmatched braces and undeclared references are errors. Literal braces are not supported in templates. NUL characters are rejected because strings cross a C interface.
-
-Every node has an `id` and `kind`. Node IDs must be unique throughout the app. `column` and `row` accept `children`. `text`, `button`, `input`, and `toggle` are leaves. The maximum tree depth is 64.
-
-`text` provides a label or text template. An `input` requires a `binding` to string state. A `toggle` requires a binding to boolean state and uses `text` as its visible label. Control edits update their bound state. Input and toggle labels are static; template references in their `text` fields are rejected. Input text supplies an accessible label, while the bound string supplies the editable value.
-
-A button accepts one `on_press` action:
-
-| Kind | State type | Value |
-| --- | --- | --- |
-| `increment` | number | Optional numeric step; defaults to 1 |
-| `toggle` | boolean | Omitted |
-| `set` | any scalar | Required; must match the state's type |
-
-`style` accepts nonnegative finite `gap`, `padding`, `grow`, `width`, and `height`. Width and height are optional; native measurement supplies intrinsic size when omitted. Dimensions use the platform host's logical coordinate units. Taffy computes node rectangles from these sizes.
+The compiler prepares a native project from a Rust application manifest. It reads Cargo metadata, checks the application library and package identity, and copies the target's native host. The Rust compiler expands `ui!` and compiles application logic; Eidos does not load a serialized UI tree.
 
 ```sh
-cargo run -p eidos-cli -- check examples/signals/app.eidos
-cargo run -p eidos-cli -- build examples/signals/app.eidos --target macos --out /tmp/eidos-counter
+cargo run -p eidos-cli -- check examples/rust-task-manager/Cargo.toml
+cargo run -p eidos-cli -- build examples/rust-task-manager/Cargo.toml --target macos --out /tmp/eidos-tasks
+python3 scripts/build.py macos /tmp/eidos-tasks
 ```
 
-Targets are `macos`, `ios`, `ipados`, `windows`, `linux`, and `android`. Build generates source and a manifest into an empty directory. Native compilation uses the platform SDK and the scripts described in the root README. Generated apps register a fixed control tree; the declaration file is not loaded at runtime.
+The output directory must be empty. Targets are `macos`, `ios`, `ipados`, `windows`, `linux`, and `android`. Native builds require their platform SDKs.
+
+A library target must include `staticlib`. Package settings live in `[package.metadata.eidos]`: `title`, `identifier`, `width`, and `height`. Unknown settings are errors. Window dimensions must be finite and positive. Identifiers contain at least two letter-led alphanumeric segments, no segment longer than 63 characters, and no more than 128 characters overall.
+
+When omitted, the title uses the package name and the initial size is 800 by 600. Alphanumeric package names use `dev.eidos.<name>` as their default identifier. Other names use a deterministic hex-encoded suffix. Set an explicit reverse-DNS identifier for an application intended for distribution.
+
+`eidos-build.json` records packaging metadata and the Cargo manifest, package, and library target. It is a build artifact, not a runtime UI format. Manifest paths inside this repository are relative so the prepared project can be built in another checkout, including a platform VM.

@@ -1,9 +1,5 @@
-# Native controls showcase
+# Example apps
 
-The showcase combines rows, columns, text, buttons, an input, and a toggle. Its greeting, counter, and status update through shared signals.
+The Rust examples cover native forms, a task manager, state composition, shared appearance, layout, and Unicode text. Start with `examples/rust-hello`, then use `examples/rust-task-manager` for keyed collections and `examples/rust-form` for conditional sections.
 
-```sh
-cargo run -p eidos-cli -- build showcase/app.eidos --target macos --out /tmp/eidos-showcase
-```
-
-The declaration covers the controls available in this release. It does not include routing, lists, animations, custom drawing, or theme switching.
+All apps use the same Rust construction API and native bridge. Platform build commands are in the root README.

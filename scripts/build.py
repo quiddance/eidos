@@ -16,11 +16,19 @@ def run(*args, **kwargs):
     subprocess.run([str(a) for a in args], check=True, **kwargs)
 
 def capture(*args):
-    return subprocess.check_output([str(a) for a in args], text=True).strip()
+    return subprocess.check_output([str(a) for a in args], text=True, encoding='utf-8').strip()
 
-def rust(target):
-    run('cargo', 'build', '--manifest-path', ROOT / 'Cargo.toml', '-p', 'eidos-runtime', '--release', '--target', target)
-    return Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')).resolve() / target / 'release' / ('eidos_runtime.lib' if 'msvc' in target else 'libeidos_runtime.a')
+def metadata(source):
+    return json.loads((source / 'eidos-build.json').read_text(encoding='utf-8'))
+
+def rust(source, target):
+    config = metadata(source)
+    target_dir = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')).resolve()
+    manifest = Path(config['cargo_manifest'])
+    if not manifest.is_absolute(): manifest = ROOT / manifest
+    name = config['cargo_library']
+    run('cargo', 'build', '--manifest-path', manifest, '-p', config['cargo_package'], '--lib', '--release', '--target', target, '--target-dir', target_dir)
+    return target_dir / target / 'release' / (name + '.lib' if 'msvc' in target else 'lib' + name + '.a')
 
 def apple(source, target):
     simulator = target in ('ios-simulator', 'ipados-simulator')
@@ -28,16 +36,17 @@ def apple(source, target):
     sdk = 'iphonesimulator' if simulator else 'iphoneos' if mobile else 'macosx'
     triple = 'aarch64-apple-ios-sim' if simulator else 'aarch64-apple-ios' if mobile else ('aarch64-apple-darwin' if platform.machine() == 'arm64' else 'x86_64-apple-darwin')
     swift_triple = 'arm64-apple-ios16.0-simulator' if simulator else 'arm64-apple-ios16.0' if mobile else ('arm64-apple-macosx13.0' if platform.machine() == 'arm64' else 'x86_64-apple-macosx13.0')
-    library = rust(triple)
+    library = rust(source, triple)
     sdk_path = capture('xcrun', '--sdk', sdk, '--show-sdk-path')
     build = source / 'build'; build.mkdir(exist_ok=True)
-    run('xcrun', '--sdk', sdk, 'clang', '-O2', '-target', swift_triple, '-isysroot', sdk_path, '-I', ROOT / 'include', '-c', source / 'generated_app.c', '-o', build / 'generated_app.o')
+    native_sources = [source / 'main.swift']
+    bridge_header = source / 'eidos_ui.h'
     bundle = build / 'Eidos.app'; bundle.mkdir(exist_ok=True)
     executable = bundle / 'Eidos'
-    run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', '-import-objc-header', source / 'generated_app.h', source / 'main.swift', source / 'GeneratedApp.swift', build / 'generated_app.o', library, '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
+    run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', '-import-objc-header', bridge_header, *native_sources, library, '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
     import plistlib
-    metadata = json.loads((source / 'eidos-build.json').read_text())
-    info = dict(CFBundleIdentifier=metadata['identifier'], CFBundleName=metadata['title'], CFBundleExecutable='Eidos', CFBundlePackageType='APPL', CFBundleVersion='1', CFBundleShortVersionString='1.0')
+    config = metadata(source)
+    info = dict(CFBundleIdentifier=config['identifier'], CFBundleName=config['title'], CFBundleExecutable='Eidos', CFBundlePackageType='APPL', CFBundleVersion='1', CFBundleShortVersionString='1.0')
     if mobile:
         info.update(LSRequiresIPhoneOS=True, MinimumOSVersion='16.0', UIDeviceFamily=[1, 2], UILaunchScreen={})
     with (bundle / 'Info.plist').open('wb') as output: plistlib.dump(info, output)
@@ -46,16 +55,16 @@ def apple(source, target):
 
 def linux(source):
     triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
-    library = rust(triple); build = source / 'build'; build.mkdir(exist_ok=True)
+    library = rust(source, triple); build = source / 'build'; build.mkdir(exist_ok=True)
     import shlex
     flags = shlex.split(capture('pkg-config', '--cflags', '--libs', 'gtk4'))
-    run('cc', '-O2', '-std=c11', '-Wall', '-Wextra', '-I', ROOT / 'include', '-I', source, source / 'main.c', source / 'generated_ui.c', source / 'generated_app.c', library, *flags, '-ldl', '-lpthread', '-lm', '-o', build / 'eidos')
+    run('cc', '-O2', '-std=c11', '-Wall', '-Wextra', '-I', ROOT / 'include', '-I', source, source / 'main.c', library, *flags, '-ldl', '-lpthread', '-lm', '-o', build / 'eidos')
     print(build / 'eidos')
 
 def windows(source):
     triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
-    library = rust(triple); build = source / 'build'; build.mkdir(exist_ok=True)
-    run('cl', '/O2', '/nologo', '/std:c++17', '/EHsc', '/DUNICODE', '/D_UNICODE', '/I' + str(ROOT / 'include'), '/I' + str(source), source / 'main.cpp', source / 'generated_ui.cpp', source / 'generated_app.c', library, 'user32.lib', 'gdi32.lib', 'advapi32.lib', 'userenv.lib', 'ws2_32.lib', 'ntdll.lib', 'bcrypt.lib', 'synchronization.lib', 'ole32.lib', 'oleacc.lib', 'uuid.lib', 'shell32.lib', '/link', '/SUBSYSTEM:WINDOWS', '/OUT:' + str(build / 'Eidos.exe'), cwd=build)
+    library = rust(source, triple); build = source / 'build'; build.mkdir(exist_ok=True)
+    run('cl', '/utf-8', '/O2', '/nologo', '/std:c++17', '/EHsc', '/DUNICODE', '/D_UNICODE', '/I' + str(ROOT / 'include'), '/I' + str(source), source / 'main.cpp', library, 'user32.lib', 'gdi32.lib', 'advapi32.lib', 'userenv.lib', 'ws2_32.lib', 'ntdll.lib', 'bcrypt.lib', 'synchronization.lib', 'ole32.lib', 'oleacc.lib', 'uuid.lib', 'shell32.lib', '/link', '/MANIFEST:EMBED', '/MANIFESTINPUT:' + str(source / 'eidos.manifest'), '/SUBSYSTEM:WINDOWS', '/OUT:' + str(build / 'Eidos.exe'), cwd=build)
     print(build / 'Eidos.exe')
 
 def latest(directory):
@@ -68,14 +77,14 @@ def android(source):
     toolchain = ndk / 'toolchains/llvm/prebuilt' / host / 'bin'
     clang = toolchain / 'aarch64-linux-android26-clang'
     os.environ['CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER'] = str(clang)
-    library = rust('aarch64-linux-android')
+    library = rust(source, 'aarch64-linux-android')
     build = source / 'build'; build.mkdir(exist_ok=True)
     libdir = build / 'lib/arm64-v8a'; libdir.mkdir(parents=True, exist_ok=True)
-    run(clang, '-O2', '-shared', '-fPIC', '-I', ROOT / 'include', '-I', source, source / 'bridge.c', source / 'generated_app.c', library, '-ldl', '-llog', '-lm', '-o', libdir / 'libeidos_app.so')
+    run(clang, '-O2', '-shared', '-fPIC', '-I', ROOT / 'include', '-I', source, source / 'bridge.c', library, '-ldl', '-llog', '-lm', '-o', libdir / 'libeidos_app.so')
     tools = latest(sdk / 'build-tools')
     android_jar = latest(sdk / 'platforms') / 'android.jar'
     classes = build / 'classes'; classes.mkdir(exist_ok=True)
-    run('javac', '-source', '8', '-target', '8', '-classpath', android_jar, '-d', classes, source / 'EidosHost.java', source / 'GeneratedApp.java')
+    run('javac', '-source', '8', '-target', '8', '-classpath', android_jar, '-d', classes, source / 'EidosHost.java')
     run(tools / 'd8', '--lib', android_jar, '--min-api', '26', '--output', build, *classes.rglob('*.class'))
     apk = build / 'Eidos.apk'
     resources = build / 'resources.zip'
@@ -98,9 +107,9 @@ def main():
     parser.add_argument('target', choices=['macos','ios','ipados','ios-simulator','ipados-simulator','linux','windows','android'])
     parser.add_argument('source', type=Path)
     args = parser.parse_args(); source = args.source.resolve()
-    if not (source / 'generated_app.c').is_file(): parser.error('source must be an Eidos generated app directory')
-    metadata = json.loads((source / 'eidos-build.json').read_text())
-    generated_target = metadata['target']
+    if not (source / 'eidos-build.json').is_file(): parser.error('source must be an Eidos generated app directory')
+    config = metadata(source)
+    generated_target = config['target']
     requested_target = args.target.removesuffix('-simulator')
     if generated_target != requested_target and {generated_target, requested_target} != {'ios', 'ipados'}:
         parser.error(f'generated target {generated_target} does not match {args.target}')

@@ -1,0 +1,1594 @@
+//! Typed reactive UI construction and a borrowed binary native bridge.
+pub use eidos_state::{
+    batch, effect, memo, on_cleanup, signal, untrack, Effect, Memo, Scope, Signal,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    panic::{catch_unwind, AssertUnwindSafe, Location},
+    rc::{Rc, Weak},
+    thread::{self, ThreadId},
+};
+use taffy::prelude::{
+    AvailableSpace, Dimension, Display, FlexDirection, LengthPercentage, NodeId, Rect, Size,
+    TaffyTree,
+};
+use taffy::Overflow;
+
+/// Packed RGBA color, with alpha in the least significant byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color(pub u32);
+impl From<u32> for Color {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+impl Color {
+    pub const fn rgb(value: u32) -> Self {
+        Self((value << 8) | 255)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MacosBezelStyle {
+    Rounded = 1,
+    Square = 2,
+    Circular = 7,
+    Inline = 15,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Appearance {
+    pub mask: u32,
+    pub background_rgba: u32,
+    pub foreground_rgba: u32,
+    pub border_rgba: u32,
+    pub font_size: f32,
+    pub border_width: f32,
+    pub corner_radius: f32,
+    pub opacity: f32,
+    pub enabled: u8,
+    pub android_elevation: f32,
+    pub macos_bezel_style: u32,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    pub gap: f32,
+    pub padding: f32,
+    pub grow: f32,
+    pub shrink: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub background: Option<Color>,
+    pub foreground: Option<Color>,
+    pub border_color: Option<Color>,
+    pub font_size: Option<f32>,
+    pub border_width: Option<f32>,
+    pub radius: Option<f32>,
+    pub opacity: Option<f32>,
+    pub enabled: Option<bool>,
+    pub android_elevation: Option<f32>,
+    pub macos_bezel_style: Option<MacosBezelStyle>,
+}
+impl Style {
+    fn appearance(self) -> Appearance {
+        assert!(
+            self.font_size.is_none_or(|v| v.is_finite() && v > 0.),
+            "font size must be finite and positive"
+        );
+        assert!(
+            [self.border_width, self.radius, self.android_elevation]
+                .into_iter()
+                .flatten()
+                .all(|v| v.is_finite() && v >= 0.),
+            "visual dimensions must be finite and nonnegative"
+        );
+        assert!(
+            self.opacity
+                .is_none_or(|v| v.is_finite() && (0. ..=1.).contains(&v)),
+            "opacity must be between zero and one"
+        );
+        let values = [
+            self.background.is_some(),
+            self.foreground.is_some(),
+            self.border_color.is_some(),
+            self.font_size.is_some(),
+            self.border_width.is_some(),
+            self.radius.is_some(),
+            self.opacity.is_some(),
+            self.enabled.is_some(),
+            self.android_elevation.is_some(),
+            self.macos_bezel_style.is_some(),
+        ];
+        let mask = values
+            .into_iter()
+            .enumerate()
+            .fold(0, |mask, (bit, set)| mask | ((set as u32) << bit));
+        Appearance {
+            mask,
+            background_rgba: self.background.map(|c| c.0).unwrap_or(0),
+            foreground_rgba: self.foreground.map(|c| c.0).unwrap_or(0),
+            border_rgba: self.border_color.map(|c| c.0).unwrap_or(0),
+            font_size: self.font_size.unwrap_or(0.),
+            border_width: self.border_width.unwrap_or(0.),
+            corner_radius: self.radius.unwrap_or(0.),
+            opacity: self.opacity.unwrap_or(1.),
+            enabled: self.enabled.unwrap_or(true) as u8,
+            android_elevation: self.android_elevation.unwrap_or(0.),
+            macos_bezel_style: self.macos_bezel_style.map(|v| v as u32).unwrap_or(0),
+        }
+    }
+    fn native(self, kind: u32) -> taffy::Style {
+        assert!(
+            [self.gap, self.padding, self.grow, self.shrink]
+                .into_iter()
+                .chain(self.width)
+                .chain(self.height)
+                .all(|n| n.is_finite() && n >= 0.),
+            "style values must be finite and nonnegative"
+        );
+        taffy::Style {
+            display: Display::Flex,
+            flex_direction: if kind == 1 {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            gap: Size {
+                width: LengthPercentage::length(self.gap),
+                height: LengthPercentage::length(self.gap),
+            },
+            padding: Rect {
+                left: LengthPercentage::length(self.padding),
+                right: LengthPercentage::length(self.padding),
+                top: LengthPercentage::length(self.padding),
+                bottom: LengthPercentage::length(self.padding),
+            },
+            flex_grow: self.grow,
+            flex_shrink: if kind == 6 {
+                self.shrink.max(1.)
+            } else {
+                self.shrink
+            },
+            min_size: Size {
+                width: Dimension::length(0.),
+                height: Dimension::auto(),
+            },
+            size: Size {
+                width: self
+                    .width
+                    .map(Dimension::length)
+                    .unwrap_or(Dimension::auto()),
+                height: self
+                    .height
+                    .map(Dimension::length)
+                    .unwrap_or(Dimension::auto()),
+            },
+            overflow: if kind == 6 {
+                taffy::Point {
+                    x: Overflow::Hidden,
+                    y: Overflow::Scroll,
+                }
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Bytes {
+    pub data: *const u8,
+    pub len: usize,
+}
+impl Bytes {
+    fn of(s: &str) -> Self {
+        Self {
+            data: s.as_ptr(),
+            len: s.len(),
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UiSize {
+    pub width: f32,
+    pub height: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Command {
+    pub op: u32,
+    pub id: u32,
+    pub parent: i32,
+    pub kind: u32,
+    pub text: Bytes,
+    pub label: Bytes,
+    pub checked: u8,
+    pub index: u32,
+    pub appearance: Appearance,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Commands {
+    pub data: *const Command,
+    pub len: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Frames {
+    pub data: *const Frame,
+    pub len: usize,
+}
+pub type Measure = unsafe extern "C" fn(*mut c_void, u32, f32, f32) -> UiSize;
+struct OwnedCommand {
+    op: u32,
+    id: u32,
+    parent: i32,
+    kind: u32,
+    text: String,
+    label: String,
+    checked: bool,
+    index: u32,
+    appearance: Appearance,
+}
+impl OwnedCommand {
+    fn view(&self) -> Command {
+        Command {
+            op: self.op,
+            id: self.id,
+            parent: self.parent,
+            kind: self.kind,
+            text: Bytes::of(&self.text),
+            label: Bytes::of(&self.label),
+            checked: self.checked as u8,
+            index: self.index,
+            appearance: self.appearance,
+        }
+    }
+}
+enum Event {
+    Click,
+    Text(String),
+    Toggle(bool),
+}
+type Handler = Rc<RefCell<dyn FnMut(Event)>>;
+struct Node {
+    parent: Option<u32>,
+    kind: u32,
+    layout: NodeId,
+    text: String,
+    label: String,
+    checked: bool,
+    handler: Option<Handler>,
+    effects: Vec<Effect>,
+    origin: &'static Location<'static>,
+    appearance: Appearance,
+}
+impl Drop for Node {
+    fn drop(&mut self) {
+        for effect in &self.effects {
+            effect.dispose();
+        }
+        self.handler = None;
+    }
+}
+struct Inner {
+    nodes: BTreeMap<u32, Node>,
+    tree: TaffyTree<(u32, u32)>,
+    next: u32,
+    pending: Vec<OwnedCommand>,
+    outgoing: Vec<OwnedCommand>,
+    commands: Vec<Command>,
+    frames: Vec<Frame>,
+    previous: BTreeMap<u32, Frame>,
+}
+impl Inner {
+    fn remove(&mut self, id: u32) -> Vec<Node> {
+        let children: Vec<_> = self
+            .nodes
+            .get(&id)
+            .map(|node| {
+                self.tree
+                    .children(node.layout)
+                    .unwrap()
+                    .into_iter()
+                    .map(|child| self.tree.get_node_context(child).unwrap().0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut removed = Vec::new();
+        for child in children {
+            removed.extend(self.remove(child));
+        }
+        if let Some(node) = self.nodes.remove(&id) {
+            self.tree.remove(node.layout).expect("existing layout node");
+            self.previous.remove(&id);
+            self.pending.push(OwnedCommand {
+                op: 1,
+                id,
+                parent: -1,
+                kind: node.kind,
+                text: String::new(),
+                label: String::new(),
+                checked: false,
+                index: 0,
+                appearance: Appearance::default(),
+            });
+            removed.push(node);
+        }
+        removed
+    }
+    fn text(&mut self, id: u32, value: String) {
+        assert!(!value.contains('\0'), "control text cannot contain NUL");
+        if let Some(n) = self.nodes.get_mut(&id) {
+            if n.text != value {
+                n.text = value.clone();
+                self.tree.mark_dirty(n.layout).unwrap();
+                self.pending.push(OwnedCommand {
+                    op: 2,
+                    id,
+                    parent: -1,
+                    kind: n.kind,
+                    text: value,
+                    label: String::new(),
+                    checked: false,
+                    index: 0,
+                    appearance: Appearance::default(),
+                });
+            }
+        }
+    }
+    fn boolean(&mut self, id: u32, value: bool) {
+        if let Some(n) = self.nodes.get_mut(&id) {
+            if n.checked != value {
+                n.checked = value;
+                self.pending.push(OwnedCommand {
+                    op: 3,
+                    id,
+                    parent: -1,
+                    kind: n.kind,
+                    text: String::new(),
+                    label: String::new(),
+                    checked: value,
+                    index: 0,
+                    appearance: Appearance::default(),
+                });
+            }
+        }
+    }
+}
+/// A native app under construction. Parent relationships stay inside construction closures.
+pub struct Ui {
+    inner: Rc<RefCell<Inner>>,
+    parent: u32,
+    title: String,
+    identifier: String,
+    size: UiSize,
+    owner: ThreadId,
+    busy: Cell<bool>,
+    error: RefCell<String>,
+    scope: Option<Scope>,
+}
+/// A control handle for reactive style updates; numeric native IDs are private.
+#[derive(Clone)]
+pub struct Element {
+    inner: Weak<RefCell<Inner>>,
+    id: u32,
+}
+#[derive(Debug)]
+pub struct NodeSnapshot {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub kind: u32,
+    pub text: String,
+    pub label: String,
+    pub source: &'static str,
+    pub line: u32,
+}
+impl Ui {
+    #[track_caller]
+    pub fn new(
+        title: impl Into<String>,
+        identifier: impl Into<String>,
+        width: f32,
+        height: f32,
+    ) -> Self {
+        assert!(
+            width.is_finite() && height.is_finite() && width > 0. && height > 0.,
+            "invalid window size"
+        );
+        let title = title.into();
+        let identifier = identifier.into();
+        assert!(!title.contains('\0'), "title cannot contain NUL");
+        assert!(
+            identifier.len() <= 128
+                && identifier.split('.').count() >= 2
+                && identifier.split('.').all(|part| !part.is_empty()
+                    && part.len() <= 63
+                    && part.as_bytes()[0].is_ascii_alphabetic()
+                    && part.bytes().all(|c| c.is_ascii_alphanumeric())),
+            "invalid application identifier"
+        );
+        let inner = Rc::new(RefCell::new(Inner {
+            nodes: BTreeMap::new(),
+            tree: TaffyTree::new(),
+            next: 0,
+            pending: Vec::new(),
+            outgoing: Vec::new(),
+            commands: Vec::new(),
+            frames: Vec::new(),
+            previous: BTreeMap::new(),
+        }));
+        let mut ui = Self {
+            inner,
+            parent: 0,
+            title,
+            identifier,
+            size: UiSize { width, height },
+            owner: thread::current().id(),
+            busy: Cell::new(false),
+            error: RefCell::new(String::new()),
+            scope: None,
+        };
+        ui.create(
+            0,
+            None,
+            Style::default(),
+            String::new(),
+            String::new(),
+            false,
+            None,
+        );
+        ui
+    }
+    fn context(inner: Rc<RefCell<Inner>>, parent: u32) -> Self {
+        Self {
+            inner,
+            parent,
+            title: String::new(),
+            identifier: String::new(),
+            size: UiSize::default(),
+            owner: thread::current().id(),
+            busy: Cell::new(false),
+            error: RefCell::new(String::new()),
+            scope: None,
+        }
+    }
+    #[track_caller]
+    #[allow(clippy::too_many_arguments)]
+    fn create(
+        &mut self,
+        kind: u32,
+        parent: Option<u32>,
+        style: Style,
+        text: String,
+        label: String,
+        checked: bool,
+        handler: Option<Handler>,
+    ) -> Element {
+        assert!(
+            !text.contains('\0') && !label.contains('\0'),
+            "control strings cannot contain NUL"
+        );
+        let mut inner = self.inner.borrow_mut();
+        let id = inner.next;
+        assert!(id < i32::MAX as u32, "native node IDs exhausted");
+        inner.next += 1;
+        let appearance = style.appearance();
+        let layout = inner
+            .tree
+            .new_leaf_with_context(style.native(kind), (id, kind))
+            .unwrap();
+        if let Some(parent) = parent {
+            let p = inner.nodes[&parent].layout;
+            inner.tree.add_child(p, layout).unwrap();
+        }
+        inner.nodes.insert(
+            id,
+            Node {
+                parent,
+                kind,
+                layout,
+                text: text.clone(),
+                label: label.clone(),
+                checked,
+                handler,
+                effects: Vec::new(),
+                origin: Location::caller(),
+                appearance,
+            },
+        );
+        inner.pending.push(OwnedCommand {
+            op: 0,
+            id,
+            parent: parent.map(|p| p as i32).unwrap_or(-1),
+            kind,
+            text,
+            label,
+            checked,
+            index: 0,
+            appearance: Appearance::default(),
+        });
+        if appearance.mask != 0 {
+            inner.pending.push(OwnedCommand {
+                op: 5,
+                id,
+                parent: -1,
+                kind,
+                text: String::new(),
+                label: String::new(),
+                checked: false,
+                index: 0,
+                appearance,
+            });
+        }
+        Element {
+            inner: Rc::downgrade(&self.inner),
+            id,
+        }
+    }
+    #[track_caller]
+    fn container(&mut self, kind: u32, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
+        let element = self.create(
+            kind,
+            Some(self.parent),
+            style,
+            String::new(),
+            String::new(),
+            false,
+            None,
+        );
+        let mut child = Self::context(self.inner.clone(), element.id);
+        build(&mut child);
+        element
+    }
+    #[track_caller]
+    pub fn column(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
+        self.container(0, style, build)
+    }
+    #[track_caller]
+    pub fn row(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
+        self.container(1, style, build)
+    }
+    #[track_caller]
+    pub fn scroll(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
+        self.container(6, style, |ui| {
+            ui.column(Style::default(), build);
+        })
+    }
+    #[track_caller]
+    pub fn text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        let element = self.create(
+            2,
+            Some(self.parent),
+            Style::default(),
+            String::new(),
+            String::new(),
+            false,
+            None,
+        );
+        element.text(read);
+        element
+    }
+    #[track_caller]
+    pub fn button(
+        &mut self,
+        label: impl Into<String>,
+        mut clicked: impl FnMut() + 'static,
+    ) -> Element {
+        self.create(
+            3,
+            Some(self.parent),
+            Style::default(),
+            label.into(),
+            String::new(),
+            false,
+            Some(Rc::new(RefCell::new(move |event| {
+                if matches!(event, Event::Click) {
+                    clicked()
+                }
+            }))),
+        )
+    }
+    #[track_caller]
+    pub fn input(&mut self, label: impl Into<String>, value: Signal<String>) -> Element {
+        let write = value.clone();
+        let element = self.create(
+            4,
+            Some(self.parent),
+            Style::default(),
+            untrack(|| value.get()),
+            label.into(),
+            false,
+            Some(Rc::new(RefCell::new(move |event| {
+                if let Event::Text(text) = event {
+                    write.set(text)
+                }
+            }))),
+        );
+        element.text(move || value.get());
+        element
+    }
+    #[track_caller]
+    pub fn toggle(&mut self, label: impl Into<String>, value: Signal<bool>) -> Element {
+        let write = value.clone();
+        let element = self.create(
+            5,
+            Some(self.parent),
+            Style::default(),
+            label.into(),
+            String::new(),
+            untrack(|| value.get()),
+            Some(Rc::new(RefCell::new(move |event| {
+                if let Event::Toggle(checked) = event {
+                    write.set(checked)
+                }
+            }))),
+        );
+        let weak = element.inner.clone();
+        let id = element.id;
+        let effect = effect(move || {
+            let checked = value.get();
+            if let Some(inner) = weak.upgrade() {
+                inner.borrow_mut().boolean(id, checked)
+            }
+        });
+        element.retain(effect);
+        element
+    }
+    /// Mounts the branch only while the condition is true. Unmount disposes its effects.
+    #[track_caller]
+    pub fn show_when(
+        &mut self,
+        condition: impl Fn() -> bool + 'static,
+        build: impl Fn(&mut Ui) + 'static,
+    ) -> Element {
+        let holder = self.column(Style::default(), |_| {});
+        let weak = holder.inner.clone();
+        let parent = holder.id;
+        let mut branch: Option<(Scope, u32)> = None;
+        let effect = effect(move || {
+            let visible = condition();
+            untrack(|| {
+                if visible && branch.is_none() {
+                    if let Some(inner) = weak.upgrade() {
+                        let scope = Scope::detached();
+                        let id = scope.run(|| {
+                            let mut ui = Ui::context(inner, parent);
+                            ui.column(Style::default(), |ui| build(ui)).id
+                        });
+                        branch = Some((scope, id));
+                    }
+                } else if !visible {
+                    if let Some((scope, id)) = branch.take() {
+                        scope.dispose();
+                        if let Some(inner) = weak.upgrade() {
+                            let removed = inner.borrow_mut().remove(id);
+                            drop(removed);
+                        }
+                    }
+                }
+            });
+        });
+        holder.retain(effect);
+        holder
+    }
+    /// Stable keys retain native rows and scopes; their value signal receives updated items.
+    #[track_caller]
+    pub fn for_each_keyed<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static>(
+        &mut self,
+        items: impl Fn() -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        render: impl Fn(&mut Ui, Signal<T>) + 'static,
+    ) -> Element {
+        let holder = self.column(Style::default(), |_| {});
+        let weak = holder.inner.clone();
+        let parent = holder.id;
+        let mut rows: BTreeMap<K, (Scope, u32, Signal<T>)> = BTreeMap::new();
+        let mut previous_order = Vec::new();
+        let effect = effect(move || {
+            let items = items();
+            untrack(|| {
+                let Some(inner) = weak.upgrade() else { return };
+                let keyed: Vec<_> = items.into_iter().map(|item| (key(&item), item)).collect();
+                let mut keys = BTreeSet::new();
+                for (key, _) in &keyed {
+                    assert!(keys.insert(key.clone()), "duplicate keyed row");
+                }
+                let mut ordered = Vec::new();
+                for (k, item) in keyed {
+                    let id = if let Some((_, id, value)) = rows.get(&k) {
+                        value.set(item);
+                        *id
+                    } else {
+                        let scope = Scope::detached();
+                        let value = signal(item);
+                        let id = scope.run(|| {
+                            let mut ui = Ui::context(inner.clone(), parent);
+                            ui.column(Style::default(), |ui| render(ui, value.clone()))
+                                .id
+                        });
+                        rows.insert(k, (scope, id, value));
+                        id
+                    };
+                    ordered.push(id);
+                }
+                let stale: Vec<_> = rows
+                    .keys()
+                    .filter(|k| !keys.contains(*k))
+                    .cloned()
+                    .collect();
+                for key in stale {
+                    let (scope, id, _) = rows.remove(&key).unwrap();
+                    scope.dispose();
+                    let removed = inner.borrow_mut().remove(id);
+                    drop(removed);
+                }
+                let mut inner = inner.borrow_mut();
+                let layouts: Vec<_> = ordered.iter().map(|id| inner.nodes[id].layout).collect();
+                let p = inner.nodes[&parent].layout;
+                inner.tree.set_children(p, &layouts).unwrap();
+                if previous_order != ordered {
+                    for (index, &id) in ordered.iter().enumerate() {
+                        inner.pending.push(OwnedCommand {
+                            op: 4,
+                            id,
+                            parent: parent as i32,
+                            kind: 0,
+                            text: String::new(),
+                            label: String::new(),
+                            checked: false,
+                            index: index as u32,
+                            appearance: Appearance::default(),
+                        });
+                    }
+                    previous_order = ordered;
+                }
+            });
+        });
+        holder.retain(effect);
+        holder
+    }
+    /// An explicit inspection snapshot, separate from the update/render path.
+    pub fn inspect(&self) -> Vec<NodeSnapshot> {
+        self.inner
+            .borrow()
+            .nodes
+            .iter()
+            .map(|(&id, n)| NodeSnapshot {
+                id,
+                parent: n.parent,
+                kind: n.kind,
+                text: n.text.clone(),
+                label: n.label.clone(),
+                source: n.origin.file(),
+                line: n.origin.line(),
+            })
+            .collect()
+    }
+}
+impl Element {
+    fn retain(&self, effect: Effect) {
+        if let Some(inner) = self.inner.upgrade() {
+            if let Some(node) = inner.borrow_mut().nodes.get_mut(&self.id) {
+                node.effects.push(effect);
+            }
+        }
+    }
+    pub fn text(&self, read: impl Fn() -> String + 'static) {
+        let weak = self.inner.clone();
+        let id = self.id;
+        let effect = effect(move || {
+            let value = read();
+            if let Some(inner) = weak.upgrade() {
+                inner.borrow_mut().text(id, value);
+            }
+        });
+        self.retain(effect);
+    }
+    pub fn style(&self, read: impl Fn() -> Style + 'static) {
+        let weak = self.inner.clone();
+        let id = self.id;
+        let effect = effect(move || {
+            let style = read();
+            let appearance = style.appearance();
+            if let Some(inner) = weak.upgrade() {
+                let mut inner = inner.borrow_mut();
+                if let Some(node) = inner.nodes.get(&id) {
+                    let (layout, kind, old) = (node.layout, node.kind, node.appearance);
+                    let layout_style = style.native(kind);
+                    if inner.tree.style(layout).unwrap() != &layout_style {
+                        inner.tree.set_style(layout, layout_style).unwrap();
+                    }
+                    if appearance != old {
+                        inner.nodes.get_mut(&id).unwrap().appearance = appearance;
+                        let intrinsic_mask = (1 << 3)
+                            | (1 << 4)
+                            | if cfg!(target_os = "macos") { 1 << 9 } else { 0 };
+                        if ((appearance.mask ^ old.mask) & intrinsic_mask) != 0
+                            || appearance.font_size != old.font_size
+                            || appearance.border_width != old.border_width
+                            || (cfg!(target_os = "macos")
+                                && appearance.macos_bezel_style != old.macos_bezel_style)
+                        {
+                            inner.tree.mark_dirty(layout).unwrap();
+                        }
+                        inner.pending.push(OwnedCommand {
+                            op: 5,
+                            id,
+                            parent: -1,
+                            kind,
+                            text: String::new(),
+                            label: String::new(),
+                            checked: false,
+                            index: 0,
+                            appearance,
+                        });
+                    }
+                }
+            }
+        });
+        self.retain(effect);
+    }
+}
+
+/// Compile nested primitive declarations into ordinary typed Rust builder calls.
+#[macro_export]
+macro_rules! ui {
+    ($ui:ident, $($body:tt)*) => { $crate::ui!(@items $ui; $($body)*); };
+    (@items $ui:ident;) => {};
+    (@items $ui:ident; column($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.column($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; row($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.row($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; scroll($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.scroll($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; text($text:literal); $($rest:tt)*) => {{ $ui.text(|| $text.to_string()); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; text($text:literal).style($style:expr); $($rest:tt)*) => {{ $ui.text(|| $text.to_string()).style($style); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; $method:ident($($args:expr),* $(,)?).style($style:expr); $($rest:tt)*) => {{ $ui.$method($($args),*).style($style); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; $method:ident($($args:expr),* $(,)?); $($rest:tt)*) => {{ $ui.$method($($args),*); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; rust { $($rust:tt)* } $($rest:tt)*) => {{ $($rust)* $crate::ui!(@items $ui; $($rest)*); }};
+    (@style $($key:ident:$value:expr),*) => {$crate::style!{$($key:$value),*}};
+    (@set $style:ident,width,$value:expr) => {$style.width=Some($value as f32)};
+    (@set $style:ident,height,$value:expr) => {$style.height=Some($value as f32)};
+    (@set $style:ident,$key:ident,$value:expr) => {$style.$key=$value as f32};
+}
+#[macro_export]
+macro_rules! app {
+    ($factory:path) => {
+        #[no_mangle]
+        pub extern "C" fn eidos_app_create() -> *mut $crate::Ui {
+            $crate::create_app($factory)
+        }
+    };
+}
+pub fn create_app(factory: impl FnOnce() -> Ui) -> *mut Ui {
+    catch_unwind(AssertUnwindSafe(|| {
+        let scope = Scope::new();
+        let mut ui = scope.run(factory);
+        ui.scope = Some(scope);
+        Box::into_raw(Box::new(ui))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+fn boundary(app: *mut Ui, call: impl FnOnce(&Ui) -> Result<(), String>) -> i32 {
+    if app.is_null() {
+        return 0;
+    }
+    let ui = unsafe { &*app };
+    if ui.owner != thread::current().id() {
+        return 0;
+    }
+    if ui.busy.replace(true) {
+        return 0;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| call(ui)));
+    ui.busy.set(false);
+    match result {
+        Ok(Ok(())) => 1,
+        Ok(Err(error)) => {
+            *ui.error.borrow_mut() = error;
+            0
+        }
+        Err(_) => {
+            *ui.error.borrow_mut() = "application callback panicked".into();
+            0
+        }
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_destroy(app: *mut Ui) {
+    if app.is_null() {
+        return;
+    }
+    let ui = &*app;
+    if ui.owner == thread::current().id() && !ui.busy.get() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(Box::from_raw(app))));
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_title(app: *mut Ui) -> Bytes {
+    if app.is_null() {
+        Bytes::default()
+    } else {
+        Bytes::of(&(*app).title)
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_identifier(app: *mut Ui) -> Bytes {
+    if app.is_null() {
+        Bytes::default()
+    } else {
+        Bytes::of(&(*app).identifier)
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_initial_size(app: *mut Ui) -> UiSize {
+    if app.is_null() {
+        UiSize::default()
+    } else {
+        (*app).size
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_last_error(app: *mut Ui) -> Bytes {
+    if app.is_null() {
+        Bytes::of("application construction failed")
+    } else {
+        Bytes::of(&(*app).error.borrow())
+    }
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i32 {
+    boundary(app, |ui| {
+        if out.is_null() {
+            return Err("null command output".into());
+        }
+        let mut inner = ui.inner.borrow_mut();
+        inner.outgoing = std::mem::take(&mut inner.pending);
+        inner.commands = inner.outgoing.iter().map(OwnedCommand::view).collect();
+        *out = Commands {
+            data: inner.commands.as_ptr(),
+            len: inner.commands.len(),
+        };
+        Ok(())
+    })
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_event(
+    app: *mut Ui,
+    id: u32,
+    kind: u32,
+    text: Bytes,
+    checked: u8,
+) -> i32 {
+    boundary(app, |ui| {
+        let handler = {
+            let inner = ui.inner.borrow();
+            let node = inner.nodes.get(&id).ok_or("event for removed node")?;
+            if !matches!((node.kind, kind), (3, 0) | (4, 1) | (5, 2)) {
+                return Err("event does not match control".into());
+            }
+            let mut ancestor = Some(id);
+            while let Some(id) = ancestor {
+                let node = &inner.nodes[&id];
+                if node.appearance.mask & (1 << 7) != 0 && node.appearance.enabled == 0 {
+                    return Err("control is disabled".into());
+                }
+                ancestor = node.parent;
+            }
+            node.handler.clone().ok_or("control has no event handler")?
+        };
+        let event = match kind {
+            0 => Event::Click,
+            1 => {
+                if text.len > 0 && text.data.is_null() {
+                    return Err("null text input".into());
+                }
+                let bytes = if text.len == 0 {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(text.data, text.len)
+                };
+                if bytes.contains(&0) {
+                    return Err("input cannot contain NUL".into());
+                }
+                Event::Text(
+                    std::str::from_utf8(bytes)
+                        .map_err(|_| "input is not UTF-8")?
+                        .into(),
+                )
+            }
+            2 if checked <= 1 => Event::Toggle(checked != 0),
+            _ => return Err("invalid event".into()),
+        };
+        handler.borrow_mut()(event);
+        Ok(())
+    })
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_invalidate_measurements(app: *mut Ui) -> i32 {
+    boundary(app, |ui| {
+        let mut inner = ui.inner.borrow_mut();
+        let nodes: Vec<_> = inner.nodes.values().map(|n| n.layout).collect();
+        for node in nodes {
+            inner.tree.mark_dirty(node).unwrap();
+        }
+        Ok(())
+    })
+}
+/// # Safety
+/// `app` must be null or a live app from `create_app`, used only on its owning thread.
+/// Input/output pointers must address valid buffers; callbacks must not reenter.
+/// Returned slices are borrowed until the next mutating call. Destroy an app only once.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_layout(
+    app: *mut Ui,
+    width: f32,
+    height: f32,
+    measure: Option<Measure>,
+    context: *mut c_void,
+    out: *mut Frames,
+) -> i32 {
+    boundary(app, |ui| {
+        if out.is_null() || !width.is_finite() || !height.is_finite() || width < 0. || height < 0. {
+            return Err("invalid layout arguments".into());
+        }
+        let mut inner = ui.inner.borrow_mut();
+        let root = inner.nodes[&0].layout;
+        let mut style = inner.tree.style(root).unwrap().clone();
+        let size = Size {
+            width: Dimension::length(width),
+            height: Dimension::length(height),
+        };
+        if style.size != size {
+            style.size = size;
+            inner.tree.set_style(root, style).unwrap();
+        }
+        if !inner.tree.dirty(root).map_err(|error| error.to_string())? {
+            inner.frames.clear();
+            *out = Frames {
+                data: inner.frames.as_ptr(),
+                len: 0,
+            };
+            return Ok(());
+        }
+        let invalid_measurement = Cell::new(false);
+        inner
+            .tree
+            .compute_layout_with_measure(
+                root,
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(height),
+                },
+                |known, available, _, id, _| {
+                    let constraint = |known: Option<f32>, space: AvailableSpace| {
+                        known.unwrap_or(match space {
+                            AvailableSpace::Definite(v) => v,
+                            AvailableSpace::MinContent => 0.,
+                            _ => -1.,
+                        })
+                    };
+                    let measured = match (measure, id) {
+                        (Some(callback), Some(node)) if matches!(node.1, 2..=5) => callback(
+                            context,
+                            node.0,
+                            constraint(known.width, available.width),
+                            constraint(known.height, available.height),
+                        ),
+                        _ => UiSize::default(),
+                    };
+                    if !measured.width.is_finite()
+                        || !measured.height.is_finite()
+                        || measured.width < 0.
+                        || measured.height < 0.
+                    {
+                        invalid_measurement.set(true);
+                    }
+                    Size {
+                        width: known.width.unwrap_or(if measured.width.is_finite() {
+                            measured.width.max(0.)
+                        } else {
+                            0.
+                        }),
+                        height: known.height.unwrap_or(if measured.height.is_finite() {
+                            measured.height.max(0.)
+                        } else {
+                            0.
+                        }),
+                    }
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        if invalid_measurement.get() {
+            let layouts: Vec<_> = inner.nodes.values().map(|node| node.layout).collect();
+            for layout in layouts {
+                inner.tree.mark_dirty(layout).unwrap();
+            }
+            return Err("native measurement must be finite and nonnegative".into());
+        }
+        let mut absolute = BTreeMap::<u32, Frame>::new();
+        let mut changed = Vec::new();
+        for (&id, node) in &inner.nodes {
+            let layout = inner.tree.layout(node.layout).unwrap();
+            let parent = node
+                .parent
+                .and_then(|id| absolute.get(&id))
+                .copied()
+                .unwrap_or_default();
+            let frame = Frame {
+                id,
+                x: parent.x + layout.location.x,
+                y: parent.y + layout.location.y,
+                width: layout.size.width,
+                height: layout.size.height,
+            };
+            if ![frame.x, frame.y, frame.width, frame.height]
+                .iter()
+                .all(|v| v.is_finite())
+                || frame.width < 0.
+                || frame.height < 0.
+            {
+                return Err("layout produced invalid geometry".into());
+            }
+            if inner.previous.get(&id) != Some(&frame) {
+                changed.push(frame);
+            }
+            absolute.insert(id, frame);
+        }
+        inner.previous = absolute;
+        inner.frames = changed;
+        *out = Frames {
+            data: inner.frames.as_ptr(),
+            len: inner.frames.len(),
+        };
+        Ok(())
+    })
+}
+
+/// Shared fields use the same spelling everywhere; prefixes name native-only capabilities.
+///
+/// ```compile_fail
+/// let invalid = eidos::style! { macos::background: 0xffffffffu32 };
+/// ```
+#[macro_export]
+macro_rules! style {
+    (@fields $style:ident;) => {};
+    (@fields $style:ident; android::elevation: $value:expr $(, $($rest:tt)*)?) => {{ $style.android_elevation=Some($value as f32); $crate::style!(@fields $style; $($($rest)*)?); }};
+    (@fields $style:ident; macos::bezel_style: $value:expr $(, $($rest:tt)*)?) => {{ $style.macos_bezel_style=Some($value); $crate::style!(@fields $style; $($($rest)*)?); }};
+    (@fields $style:ident; $platform:ident :: $field:ident: $value:expr $(, $($rest:tt)*)?) => { compile_error!("prefixes are only supported for android::elevation and macos::bezel_style; shared properties are unprefixed") };
+    (@fields $style:ident; $field:ident: $value:expr $(, $($rest:tt)*)?) => {{ $crate::style!(@assign $style,$field,$value); $crate::style!(@fields $style; $($($rest)*)?); }};
+    (@assign $style:ident,background,$value:expr) => {$style.background=Some($crate::Color::from($value))};
+    (@assign $style:ident,foreground,$value:expr) => {$style.foreground=Some($crate::Color::from($value))};
+    (@assign $style:ident,border_color,$value:expr) => {$style.border_color=Some($crate::Color::from($value))};
+    (@assign $style:ident,enabled,$value:expr) => {$style.enabled=Some($value)};
+    (@assign $style:ident,width,$value:expr) => {$style.width=Some($value as f32)};
+    (@assign $style:ident,height,$value:expr) => {$style.height=Some($value as f32)};
+    (@assign $style:ident,font_size,$value:expr) => {$style.font_size=Some($value as f32)};
+    (@assign $style:ident,border_width,$value:expr) => {$style.border_width=Some($value as f32)};
+    (@assign $style:ident,radius,$value:expr) => {$style.radius=Some($value as f32)};
+    (@assign $style:ident,opacity,$value:expr) => {$style.opacity=Some($value as f32)};
+    (@assign $style:ident,$field:ident,$value:expr) => {$style.$field=$value as f32};
+    ($($items:tt)*) => {{ let mut style=$crate::Style::default(); $crate::style!(@fields style; $($items)*); style }};
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn commands(ui: &mut Ui) -> Vec<(u32, u32, String)> {
+        let mut out = Commands::default();
+        assert_eq!(unsafe { eidos_ui_updates(ui, &mut out) }, 1);
+        unsafe { std::slice::from_raw_parts(out.data, out.len) }
+            .iter()
+            .map(|command| {
+                (
+                    command.op,
+                    command.id,
+                    unsafe {
+                        std::str::from_utf8(std::slice::from_raw_parts(
+                            command.text.data,
+                            command.text.len,
+                        ))
+                    }
+                    .unwrap()
+                    .to_owned(),
+                )
+            })
+            .collect()
+    }
+    #[test]
+    fn typed_events_drive_binary_updates_and_reject_bad_events() {
+        let count = signal(0);
+        let name = signal("Ada".to_string());
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let c = count.clone();
+        ui.text(move || format!("Count {}", c.get()));
+        let c = count.clone();
+        let button = ui.button("Add", move || c.update(|v| *v += 1));
+        let input = ui.input("Name", name.clone());
+        commands(&mut ui);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, button.id, 0, Bytes::default(), 0) },
+            1
+        );
+        assert!(commands(&mut ui)
+            .iter()
+            .any(|(_, _, text)| text == "Count 1"));
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, input.id, 1, Bytes::of("日本語"), 0) },
+            1
+        );
+        assert_eq!(name.get(), "日本語");
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, input.id, 0, Bytes::default(), 0) },
+            0
+        );
+        let invalid = [255];
+        assert_eq!(
+            unsafe {
+                eidos_ui_event(
+                    &mut ui,
+                    input.id,
+                    1,
+                    Bytes {
+                        data: invalid.as_ptr(),
+                        len: 1,
+                    },
+                    0,
+                )
+            },
+            0
+        );
+    }
+    #[test]
+    fn conditional_mounts_dispose_subscriptions_and_callbacks() {
+        let visible = signal(false);
+        let source = signal(0);
+        let runs = Rc::new(Cell::new(0));
+        let cleanups = Rc::new(Cell::new(0));
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let condition = visible.clone();
+        let s = source.clone();
+        let r = runs.clone();
+        let c = cleanups.clone();
+        ui.show_when(
+            move || condition.get(),
+            move |ui| {
+                let c = c.clone();
+                on_cleanup(move || c.set(c.get() + 1));
+                let s = s.clone();
+                let r = r.clone();
+                ui.text(move || {
+                    r.set(r.get() + 1);
+                    s.get().to_string()
+                });
+            },
+        );
+        commands(&mut ui);
+        for i in 1..=4 {
+            visible.set(true);
+            assert!(commands(&mut ui).iter().any(|(op, _, _)| *op == 0));
+            source.set(i);
+            assert!(!commands(&mut ui).is_empty());
+            visible.set(false);
+            assert!(commands(&mut ui).iter().any(|(op, _, _)| *op == 1));
+            let before = runs.get();
+            source.set(i + 100);
+            assert_eq!(runs.get(), before);
+            assert!(commands(&mut ui).is_empty());
+        }
+        assert_eq!(cleanups.get(), 4);
+    }
+    #[test]
+    fn keyed_reorder_retains_ids_and_removal_releases_rows() {
+        let keys = signal(vec![1, 2, 3]);
+        let source = signal(0);
+        let cleanup = Rc::new(Cell::new(0));
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let list = keys.clone();
+        let s = source.clone();
+        let c = cleanup.clone();
+        ui.for_each_keyed(
+            move || list.get(),
+            |id| *id,
+            move |ui, id| {
+                let c = c.clone();
+                on_cleanup(move || c.set(c.get() + 1));
+                let s = s.clone();
+                ui.text(move || format!("{}:{}", id.get(), s.get()));
+            },
+        );
+        commands(&mut ui);
+        let before: BTreeMap<_, _> = ui
+            .inspect()
+            .into_iter()
+            .filter(|n| n.kind == 2)
+            .map(|n| (n.text, n.id))
+            .collect();
+        keys.set(vec![3, 1, 2]);
+        let change = commands(&mut ui);
+        assert!(change.iter().any(|(op, _, _)| *op == 4));
+        assert!(!change.iter().any(|(op, _, _)| *op == 0 || *op == 1));
+        source.set(1);
+        let change = commands(&mut ui);
+        assert_eq!(change.iter().filter(|(op, _, _)| *op == 2).count(), 3);
+        let after: BTreeMap<_, _> = ui
+            .inspect()
+            .into_iter()
+            .filter(|n| n.kind == 2)
+            .map(|n| (n.text.replace(":1", ":0"), n.id))
+            .collect();
+        assert_eq!(before, after);
+        keys.set(vec![1]);
+        assert_eq!(cleanup.get(), 2);
+        assert!(commands(&mut ui).iter().any(|(op, _, _)| *op == 1));
+        source.set(2);
+        assert_eq!(
+            commands(&mut ui)
+                .iter()
+                .filter(|(op, _, _)| *op == 2)
+                .count(),
+            1
+        );
+        let snapshot = ui.inspect().len();
+        assert!(catch_unwind(AssertUnwindSafe(|| keys.set(vec![1, 1]))).is_err());
+        assert_eq!(ui.inspect().len(), snapshot);
+        assert!(commands(&mut ui).is_empty());
+    }
+    #[test]
+    fn same_key_model_replacement_updates_properties_and_retains_local_state() {
+        let models = signal(vec![(1, "First".to_string())]);
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let source = models.clone();
+        ui.for_each_keyed(
+            move || source.get(),
+            |item| item.0,
+            |ui, row| {
+                let local = signal(0);
+                let read = local.clone();
+                ui.text(move || format!("{} / {}", row.get().1, read.get()));
+                ui.button("Local", move || local.update(|value| *value += 1));
+            },
+        );
+        commands(&mut ui);
+        let button = ui
+            .inspect()
+            .into_iter()
+            .find(|node| node.kind == 3)
+            .unwrap()
+            .id;
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, button, 0, Bytes::default(), 0) },
+            1
+        );
+        commands(&mut ui);
+        models.set(vec![(1, "Replaced".to_string())]);
+        let changes = commands(&mut ui);
+        assert!(changes
+            .iter()
+            .any(|(op, _, text)| *op == 2 && text == "Replaced / 1"));
+        assert!(!changes.iter().any(|(op, _, _)| *op == 0 || *op == 1));
+    }
+    #[test]
+    fn removed_callbacks_release_models_and_factory_panic_releases_scope() {
+        let visible = signal(true);
+        let weak = Rc::new(RefCell::new(Weak::<()>::new()));
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let condition = visible.clone();
+        let probe = weak.clone();
+        ui.show_when(
+            move || condition.get(),
+            move |ui| {
+                let model = Rc::new(());
+                *probe.borrow_mut() = Rc::downgrade(&model);
+                ui.button("Retain", move || {
+                    let _ = &model;
+                });
+            },
+        );
+        assert!(weak.borrow().upgrade().is_some());
+        visible.set(false);
+        assert!(weak.borrow().upgrade().is_none());
+        let probe = weak.clone();
+        let app = create_app(move || {
+            let model = Rc::new(());
+            *probe.borrow_mut() = Rc::downgrade(&model);
+            effect(move || {
+                let _ = &model;
+            });
+            panic!("construction failure");
+        });
+        assert!(app.is_null());
+        assert!(weak.borrow().upgrade().is_none());
+    }
+    #[test]
+    fn reactive_appearance_snapshots_reset_and_color_changes_skip_measurement() {
+        unsafe extern "C" fn counting(context: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+            let calls = &*(context as *const Cell<u32>);
+            calls.set(calls.get() + 1);
+            UiSize {
+                width: 80.,
+                height: 20.,
+            }
+        }
+        let custom = signal(true);
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let theme = custom.clone();
+        ui.text(|| "Styled".into()).style(move || {
+            if theme.get() {
+                style! {background:0x123456ffu32,foreground:0xffffffffu32}
+            } else {
+                Style::default()
+            }
+        });
+        let mut updates = Commands::default();
+        assert_eq!(unsafe { eidos_ui_updates(&mut ui, &mut updates) }, 1);
+        let data = unsafe { std::slice::from_raw_parts(updates.data, updates.len) };
+        let style = data.iter().find(|c| c.op == 5).unwrap();
+        assert_eq!(style.appearance.mask, 3);
+        let calls = Cell::new(0);
+        let mut frames = Frames::default();
+        let context = &calls as *const _ as *mut c_void;
+        assert_eq!(
+            unsafe { eidos_ui_layout(&mut ui, 400., 300., Some(counting), context, &mut frames) },
+            1
+        );
+        let before = calls.get();
+        custom.set(false);
+        assert_eq!(unsafe { eidos_ui_updates(&mut ui, &mut updates) }, 1);
+        let data = unsafe { std::slice::from_raw_parts(updates.data, updates.len) };
+        assert_eq!(data.iter().find(|c| c.op == 5).unwrap().appearance.mask, 0);
+        assert_eq!(
+            unsafe { eidos_ui_layout(&mut ui, 400., 300., Some(counting), context, &mut frames) },
+            1
+        );
+        assert_eq!(calls.get(), before);
+        assert_eq!(frames.len, 0);
+    }
+    #[test]
+    fn validates_native_boundaries_and_disabled_ancestors() {
+        assert!(catch_unwind(|| Ui::new("Bad\0title", "dev.eidos.test", 400., 300.)).is_err());
+        assert!(catch_unwind(|| Ui::new("Bad", "dev.eidos.test", f32::NAN, 300.)).is_err());
+        assert!(catch_unwind(|| style! {opacity:2}.appearance()).is_err());
+        assert!(catch_unwind(|| style! {font_size:0}.appearance()).is_err());
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let called = Rc::new(Cell::new(false));
+        let action = called.clone();
+        let mut button_id = 0;
+        ui.column(style! {enabled:false}, |ui| {
+            button_id = ui.button("Disabled", move || action.set(true)).id;
+        });
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, button_id, 0, Bytes::default(), 0) },
+            0
+        );
+        assert!(!called.get());
+        unsafe extern "C" fn bad(_: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+            UiSize {
+                width: f32::NAN,
+                height: 20.,
+            }
+        }
+        let mut frames = Frames::default();
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout(
+                    &mut ui,
+                    400.,
+                    300.,
+                    Some(bad),
+                    std::ptr::null_mut(),
+                    &mut frames,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout(
+                    &mut ui,
+                    400.,
+                    300.,
+                    Some(measure),
+                    std::ptr::null_mut(),
+                    &mut frames,
+                )
+            },
+            1
+        );
+    }
+    unsafe extern "C" fn measure(_: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+        UiSize {
+            width: 80.,
+            height: 20.,
+        }
+    }
+    #[test]
+    fn layout_returns_changed_absolute_frames_and_caches_unchanged_layout() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        ui.column(
+            Style {
+                padding: 10.,
+                ..Style::default()
+            },
+            |ui| {
+                ui.text(|| "Hello".into());
+            },
+        );
+        let mut frames = Frames::default();
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout(
+                    &mut ui,
+                    400.,
+                    300.,
+                    Some(measure),
+                    std::ptr::null_mut(),
+                    &mut frames,
+                )
+            },
+            1
+        );
+        assert_eq!(frames.len, 3);
+        let values = unsafe { std::slice::from_raw_parts(frames.data, frames.len) };
+        assert_eq!(values[0].width, 400.);
+        assert_eq!(values[2].x, 10.);
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout(
+                    &mut ui,
+                    400.,
+                    300.,
+                    Some(measure),
+                    std::ptr::null_mut(),
+                    &mut frames,
+                )
+            },
+            1
+        );
+        assert_eq!(frames.len, 0);
+    }
+}

@@ -1,5 +1,20 @@
 [workspace]
-members = ["crates/eidos-runtime", "crates/eidos-compiler", "crates/eidos-cli"]
+members = [
+    "crates/eidos",
+    "crates/eidos-state",
+    "crates/eidos-cli",
+    "crates/eidos-compiler",
+    "examples/rust-task-manager",
+    "examples/rust-form",
+    "examples/rust-state-lab",
+    "examples/rust-dashboard",
+    "examples/rust-hello",
+    "examples/rust-layout",
+    "examples/rust-strings",
+    "examples/rust-appearance",
+    "examples/rust-showcase",
+    "examples/rust-performance-lab",
+]
 resolver = "2"
 
 [profile.release]

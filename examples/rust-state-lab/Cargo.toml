@@ -1,0 +1,14 @@
+[package]
+name = "eidos-state-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos State Lab"
+identifier = "dev.eidos.statelab"
+width = 780
+height = 760

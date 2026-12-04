@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile every declarative example and the showcase for one native target."""
+"""Compile every Rust application example for one native target."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -14,7 +14,7 @@ def main():
     parser.add_argument('target', choices=TARGETS)
     args = parser.parse_args()
     generation_target = args.target.removesuffix('-simulator')
-    examples = sorted((ROOT / 'examples').rglob('*.eidos')) + sorted((ROOT / 'showcase').rglob('*.eidos'))
+    examples = sorted((ROOT / 'examples').rglob('Cargo.toml'))
     if not examples:
         raise SystemExit('No examples found')
     subprocess.run(['cargo', 'build', '--manifest-path', str(ROOT / 'Cargo.toml'), '-p', 'eidos-cli'], check=True)

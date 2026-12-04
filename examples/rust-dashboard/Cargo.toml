@@ -1,0 +1,14 @@
+[package]
+name = "eidos-dashboard"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Accounts"
+identifier = "dev.eidos.dashboard"
+width = 920
+height = 760
