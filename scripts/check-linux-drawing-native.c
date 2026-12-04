@@ -98,6 +98,14 @@ int main(void) {
   pixel = (uint32_t *)cairo_image_surface_get_data(surface);
   g_assert_cmphex(pixel[10 * 100 + 10] & 0xffffff, ==, 0xffffff);
   g_assert_cmphex(pixel[30 * 100 + 30] & 0xffffff, ==, 0xff7f7f);
+  drawing_paint(&copied, cr, 0, 100);
+  g_assert_cmpint(cairo_status(cr), ==, CAIRO_STATUS_SUCCESS);
+  EidosDrawCommand empty = {
+      .op = EIDOS_DRAW_TEXT, .args = {0, 0, 14}, .text = {NULL, 0}};
+  EidosDrawing empty_source = {100, 100, &empty, 1};
+  drawing_set(&copied, &empty_source);
+  drawing_paint(&copied, cr, 100, 100);
+  g_assert_cmpint(cairo_status(cr), ==, CAIRO_STATUS_SUCCESS);
   drawing_clear(&copied);
   cairo_destroy(cr);
   cairo_surface_destroy(surface);

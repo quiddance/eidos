@@ -97,9 +97,18 @@ int wmain() {
     Gdiplus::Color a, b;
     bitmap.GetPixel(10, 10, &a);
     bitmap.GetPixel(30, 30, &b);
+    copy.paint(g, 0, 100);
+    assert(g.GetLastStatus() == Gdiplus::Ok);
+    EidosDrawCommand empty{};
+    empty.op = EIDOS_DRAW_TEXT;
+    empty.args[2] = 14;
+    copy.set(EidosDrawing{100, 100, &empty, 1});
+    copy.paint(g, 100, 100);
+    assert(g.GetLastStatus() == Gdiplus::Ok);
     assert(a.GetR() == 255 && a.GetG() == 255 && b.GetR() == 255 &&
            abs((int)b.GetG() - 127) <= 1);
   }
+  copy.set(EidosDrawing{});
   DestroyWindow(window);
   CoUninitialize();
   puts("PASS: Windows drawing button/pointer capture outside, canvas "

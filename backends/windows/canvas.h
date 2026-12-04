@@ -175,7 +175,8 @@ struct NativeDrawing {
         g.DrawLine(&pen, a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_TEXT: {
-
+        if (texts[i].empty())
+          break;
         Gdiplus::StringFormat format(
             Gdiplus::StringFormat::GenericTypographic());
         g.DrawString(texts[i].c_str(), (int)texts[i].size(),

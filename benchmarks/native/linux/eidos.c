@@ -69,7 +69,7 @@ static EidosHost *make(GtkApplication *app, unsigned kindValue, size_t count) {
   h->nodes =
       g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, node_free);
   activate(app, h);
-  gtk_window_set_decorated(gtk_application_get_windows(app)->data,FALSE);
+  gtk_window_set_decorated(gtk_application_get_windows(app)->data, FALSE);
   gint64 end = g_get_monotonic_time() + 100000;
   while (g_get_monotonic_time() < end) {
     while (g_main_context_iteration(NULL, FALSE)) {
@@ -79,8 +79,8 @@ static EidosHost *make(GtkApplication *app, unsigned kindValue, size_t count) {
   GtkWindow *window = gtk_application_get_windows(app)->data;
   int desired_height = kindValue ? 600 : 480,
       desired_width = kindValue ? 800 : 360;
-  gtk_widget_set_size_request(h->root,desired_width,desired_height);
-  gtk_window_set_default_size(window,desired_width,desired_height);
+  gtk_widget_set_size_request(h->root, desired_width, desired_height);
+  gtk_window_set_default_size(window, desired_width, desired_height);
   end = g_get_monotonic_time() + 100000;
   while (g_get_monotonic_time() < end) {
     while (g_main_context_iteration(NULL, FALSE)) {
@@ -128,7 +128,7 @@ int main(void) {
           samples[i - 20] = elapsed;
         maximum = MAX(maximum, g_hash_table_size(h->nodes));
       }
-      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.0f,%.0f],"
+      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.9g,%.9g],"
              "\"max_native_views\":%zu,\"raw\":",
              comma ? "," : "", counts[c], names[op], v->sent_width,
              v->sent_height, maximum);

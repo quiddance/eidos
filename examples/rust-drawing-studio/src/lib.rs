@@ -35,7 +35,7 @@ fn app() -> Ui {
         900.,
         800.,
     );
-    app.column(style! { padding: 12, gap: 8, grow: 1 }, |ui| {
+    app.column(style! { padding: 12, gap: 8, grow: 1, shrink: 1 }, |ui| {
         ui.text(|| "Retained drawing studio".into())
             .style(|| style! { font_size: 24 });
         ui.text(|| {

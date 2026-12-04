@@ -7,8 +7,18 @@
 #pragma comment(lib, "gdiplus.lib")
 struct WindowsBaseline {
   void environment() { ::environment(); }
-  int viewport_width(int width) {
-    return (int)(width - GetSystemMetrics(SM_CXVSCROLL) / scale);
+  int viewport_pixels(int width) {
+    RECT client, outer;
+    GetClientRect(viewport, &client);
+    GetWindowRect(viewport, &outer);
+    return (int)(width * scale) - (outer.right - outer.left - client.right);
+  }
+  float viewport_width(int width) {
+    RECT client;
+    GetClientRect(viewport, &client);
+    assert(client.right == viewport_pixels(width));
+    // Match the bridge's f32 conversion of the actual native client pixels.
+    return client.right / scale;
   }
   float scale = 1;
   struct Row {
@@ -79,8 +89,7 @@ struct WindowsBaseline {
     auto old = SelectObject(dc, font);
     wchar_t text[1024];
     int length = GetWindowTextW(r.label, text, 1024);
-    RECT bounds{
-        0, 0, (LONG)((width - 8) * scale) - GetSystemMetrics(SM_CXVSCROLL), 0};
+    RECT bounds{0, 0, viewport_pixels(width) - (LONG)(8 * scale), 0};
     DrawTextW(dc, text, length, &bounds,
               DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
     SelectObject(dc, old);
@@ -88,7 +97,7 @@ struct WindowsBaseline {
     return bounds.bottom / scale + 8;
   }
   void place(Row &r, double y, int width, double height) {
-    width = (int)(width * scale) - GetSystemMetrics(SM_CXVSCROLL);
+    width = viewport_pixels(width);
     MoveWindow(r.box, 0, (int)(y * scale), width, (int)(height * scale), FALSE);
     MoveWindow(r.padding, 0, 0, width, (int)(height * scale), FALSE);
     MoveWindow(r.label, (int)(4 * scale), (int)(4 * scale),

@@ -6,6 +6,60 @@ import Foundation
   import UIKit
 #endif
 func featureCheck(_ host: EidosHost) {
+  func validateRows() {
+    guard let listID = host.kinds.first(where: { $0.value == 7 })?.key else { return }
+    let rows = host.frames.values.filter { host.parents[$0.id] == Int32(listID) }.sorted {
+      $0.y < $1.y
+    }
+    var bottom: Float = -.greatestFiniteMagnitude
+    for row in rows {
+      precondition(row.y >= bottom - 1, "Adjacent virtual rows overlap: \(row.id)")
+      bottom = row.y + row.height
+      let native = host.views[row.id]!
+      precondition(
+        abs(native.bounds.height - CGFloat(row.height)) < 1, "Native row height differs from layout"
+      )
+      for child in host.frames.values.filter({ host.parents[$0.id] == Int32(row.id) }) {
+        let view = host.views[child.id]!
+        precondition(
+          view.frame.minY >= (-1) && view.frame.maxY <= native.bounds.height + 1,
+          "Native child exceeds measured row: \(child.id)")
+        #if os(macOS)
+          let required =
+            (view as? NSTextField)?.cell?.cellSize(
+              forBounds: CGRect(
+                x: 0, y: 0, width: view.bounds.width, height: .greatestFiniteMagnitude))
+            ?? view.fittingSize
+        #else
+          let required = view.sizeThatFits(
+            CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude))
+        #endif
+        precondition(
+          required.height <= view.bounds.height + 1,
+          "Native intrinsic height exceeds allocated frame: \(child.id)")
+      }
+    }
+  }
+  validateRows()
+
+  for (id, kind) in host.kinds where [3, 4, 5].contains(kind) {
+    var parent = host.parents[id] ?? -1
+    var insideScroll = false
+    while parent >= 0 {
+      if [6, 7].contains(host.kinds[UInt32(parent)] ?? 0) {
+        insideScroll = true
+        break
+      }
+      parent = host.parents[UInt32(parent)] ?? -1
+    }
+    if !insideScroll, let frame = host.frames[id] {
+      precondition(
+        frame.y >= (-1) && frame.y + frame.height <= Float(host.root.bounds.height) + 1,
+        "Native control exceeds vertical viewport: \(id), \(frame.y), \(frame.height), root \(host.root.bounds.height)"
+      )
+    }
+  }
+
   #if os(macOS)
     if let bitmap = host.root.bitmapImageRepForCachingDisplay(in: host.root.bounds) {
       host.root.cacheDisplay(in: host.root.bounds, to: bitmap)
@@ -19,7 +73,9 @@ func featureCheck(_ host: EidosHost) {
     let image = UIGraphicsImageRenderer(bounds: host.root.bounds).image {
       (host.root.superview?.backgroundColor ?? UIColor.systemBackground).setFill()
       $0.fill(host.root.bounds)
-      host.root.layer.render(in: $0.cgContext)
+      precondition(
+        host.root.drawHierarchy(in: host.root.bounds, afterScreenUpdates: true),
+        "Native view capture failed")
     }
     let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("eidos-feature.png")
@@ -77,6 +133,7 @@ func featureCheck(_ host: EidosHost) {
     host.layout()
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
     host.layout()
+    validateRows()
   }
   if let pair = host.kinds.first(where: { $0.value == 7 }) {
     let list = host.views[pair.key] as! NativeVirtualList
@@ -99,6 +156,15 @@ func featureCheck(_ host: EidosHost) {
     toggle("Narrow viewport (240 points)")
     settle()
     precondition(abs(list.bounds.width - 240) < 1 && oldWidth >= 240)
+    let savedHeight = host.root.frame.height
+    let oldListHeight = list.bounds.height
+    host.root.frame.size.height = max(400, savedHeight - 100)
+    host.layout()
+    precondition(
+      list.bounds.height < oldListHeight, "Scrolled virtual viewport did not shrink vertically")
+    precondition(host.views.count < 200)
+    host.root.frame.size.height = savedHeight
+    host.layout()
     let before = host.frames.values.filter { host.parents[$0.id] == Int32(pair.key) }.map(\.height)
       .max()!
     click("Expand / collapse record")

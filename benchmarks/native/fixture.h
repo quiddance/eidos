@@ -176,7 +176,7 @@ template <class Platform> void run(Platform &platform, const char *name) {
         if (i >= 20)
           samples[i - 20] = elapsed;
       }
-      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%d,480],"
+      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.9g,480],"
              "\"max_mounted_rows\":%zu,\"max_native_views\":%zu,\"raw\":",
              comma ? "," : "", count, names[op],
              platform.viewport_width(list.width), list.maxMounted,

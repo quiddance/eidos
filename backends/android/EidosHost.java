@@ -347,6 +347,7 @@ public final class EidosHost extends Activity {
     pumping = true;
     applying = true;
     try {
+      boolean needsLayout = true;
       for (int pass = 0; pass < 64; pass++) {
         int count = updates(app);
         if (enabledDirty) {
@@ -354,9 +355,14 @@ public final class EidosHost extends Activity {
           enabledDirty = false;
         }
         boolean viewportChanged = reportViewports();
-        if (count == 0 && pass > 0 && !viewportChanged)
+        if (viewportChanged) {
+          needsLayout = true;
+          continue;
+        }
+        if (count == 0 && !needsLayout)
           return;
         performLayout();
+        needsLayout = false;
       }
       root.post(() -> {
         if (app != 0)
@@ -412,12 +418,7 @@ public final class EidosHost extends Activity {
         n.view.layout(left, top, left + width, top + height);
     }
   }
-  private void arrange() {
-    if (pumping)
-      return;
-    performLayout();
-    flush();
-  }
+  private void arrange() { flush(); }
   private void performLayout() {
     if (app == 0 || root.getWidth() == 0)
       return;
@@ -431,18 +432,17 @@ public final class EidosHost extends Activity {
     }
   }
   private boolean reportViewports() {
-    boolean changed = false;
     for (java.util.Map.Entry<Integer, Node> entry : nodes.entrySet()) {
       Node n = entry.getValue();
       if (n.kind == 7 && n.width > 0 && n.height > 0 &&
           (n.reportedWidth != n.width || n.reportedHeight != n.height)) {
-        changed = true;
         n.reportedWidth = n.width;
         n.reportedHeight = n.height;
         scroll(app, entry.getKey(), ((NativeVirtualList)n.view).offset, n.width,
                n.height);
+        return true;
       }
     }
-    return changed;
+    return false;
   }
 }

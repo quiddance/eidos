@@ -157,7 +157,11 @@ impl Style {
             },
             min_size: Size {
                 width: Dimension::length(0.),
-                height: Dimension::auto(),
+                height: if kind == 8 || (matches!(kind, 0 | 1) && self.shrink > 0.) {
+                    Dimension::length(0.)
+                } else {
+                    Dimension::auto()
+                },
             },
             size: Size {
                 width: self

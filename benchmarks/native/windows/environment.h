@@ -5,9 +5,15 @@
 #ifndef EIDOS_BENCH_REVISION
 #define EIDOS_BENCH_REVISION "unknown"
 #endif
+#ifndef EIDOS_BENCH_RUST
+#define EIDOS_BENCH_RUST "unknown"
+#endif
 #ifndef EIDOS_BENCH_DIRTY
 #define EIDOS_BENCH_DIRTY 1
 #endif
+#define EIDOS_NATIVE_VIEW_SCOPE                                                \
+  "managed root, list viewport, row holders, padded columns, labels; "         \
+  "excludes toolkit-owned scroll document/chrome and outer window/EidosRoot"
 static void environment() {
   USHORT process_machine = 0, native_machine = 0;
   IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine);
@@ -31,11 +37,13 @@ static void environment() {
          "s\",\"execution_mode\":\"%s\",\"machine_context\":\"%s\",\"toolkit\":"
          "\"Win32 "
          "GDI+\",\"scale\":%.3f,\"bitmap_scale\":1,\"build_mode\":\"release\","
-         "\"compiler\":\"MSVC %d\",\"revision\":\"%s\",\"dirty\":%s},",
+         "\"compiler\":\"MSVC "
+         "%d\",\"rust_compiler\":\"%s\",\"native_view_scope\":\"%s\","
+         "\"revision\":\"%s\",\"dirty\":%s},",
          machine, version.dwMajorVersion, version.dwMinorVersion,
          version.dwBuildNumber, native_arch,
          process_machine ? "emulated" : "native",
          context ? context : "unreported", GetDpiForSystem() / 96.,
-         _MSC_FULL_VER, EIDOS_BENCH_REVISION,
-         EIDOS_BENCH_DIRTY ? "true" : "false");
+         _MSC_FULL_VER, EIDOS_BENCH_RUST, EIDOS_NATIVE_VIEW_SCOPE,
+         EIDOS_BENCH_REVISION, EIDOS_BENCH_DIRTY ? "true" : "false");
 }

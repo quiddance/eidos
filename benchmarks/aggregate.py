@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize native CPU/bitmap samples without inferring frame presentation."""
+"""Summarize native update/bitmap elapsed samples without inferring frame presentation."""
 import argparse
 import json
 import math
@@ -85,14 +85,14 @@ def aggregate(inputs):
                             "eidos_source": a["source"], "native_source": b["source"],
                             "eidos_over_native": ratios})
     return {"schema_version": 1, "unit": "ns", "percentile_method": "nearest_rank",
-            "measurement_scope": "CPU update/layout or offscreen bitmap replay; not frame presentation",
+            "measurement_scope": "Monotonic elapsed time around UI-thread update/layout or offscreen bitmap replay; includes scheduling delays, not frame presentation",
             "presentation_measured": False, "refresh_rate_verified": None,
             "results": results, "comparisons": comparisons}
 
 
 def markdown_report(report):
-    lines = ["# Native CPU and bitmap comparison", "",
-             "Durations cover CPU update/layout or offscreen bitmap replay. Frame presentation and refresh-rate guarantees are unverified.", "",
+    lines = ["# Native update and bitmap comparison", "",
+             "Durations measure elapsed time around UI-thread update/layout or offscreen bitmap replay, including scheduling delays. Frame presentation and refresh-rate guarantees are unverified.", "",
              "| Platform | Implementation | Workload / operation | Count | p50 ms | p95 ms | p99 ms |",
              "| --- | --- | --- | ---: | ---: | ---: | ---: |"]
     for row in report["results"]:

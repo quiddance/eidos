@@ -96,8 +96,11 @@ int wmain() {
   settle(*h);
   assert(v.virtualInfo.offset > previous &&
          v.virtualInfo.offset - previous < 150);
-  SetFocus(v.view);SendMessageW(v.view,WM_KEYDOWN,VK_HOME,0);settle(*h);assert(anchor(*h,v)==0);
-  SendMessageW(v.view,WM_KEYDOWN,VK_END,0);
+  SetFocus(v.view);
+  SendMessageW(v.view, WM_KEYDOWN, VK_HOME, 0);
+  settle(*h);
+  assert(anchor(*h, v) == 0);
+  SendMessageW(v.view, WM_KEYDOWN, VK_END, 0);
   settle(*h);
   assert(anchor(*h, v) > 999900 && h->nodes.size() < 500);
   DestroyWindow(window);

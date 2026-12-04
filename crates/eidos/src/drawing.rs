@@ -465,4 +465,64 @@ mod tests {
         })
         .is_err());
     }
+    #[test]
+    fn canvas_shrinks_to_leave_phone_controls_inside_viewport() {
+        unsafe extern "C" fn measure(_: *mut c_void, _: u32, width: f32, _: f32) -> UiSize {
+            UiSize {
+                width: width.max(0.),
+                height: 44.,
+            }
+        }
+        let mut ui = Ui::new("Canvas", "dev.eidos.canvas", 320., 480.);
+        ui.column(
+            Style {
+                grow: 1.,
+                shrink: 1.,
+                gap: 8.,
+                padding: 12.,
+                ..Default::default()
+            },
+            |ui| {
+                ui.text(|| "Drawing controls".into());
+                ui.canvas("Chart", || Drawing::new(800., 600.), |_| {})
+                    .style(|| Style {
+                        grow: 1.,
+                        shrink: 1.,
+                        ..Default::default()
+                    });
+                ui.button("Previous", || {});
+                ui.button("Next", || {});
+            },
+        );
+        let mut frames = Frames::default();
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout(
+                    &mut ui,
+                    320.,
+                    480.,
+                    Some(measure),
+                    std::ptr::null_mut(),
+                    &mut frames,
+                )
+            },
+            1
+        );
+        let inner = ui.inner.borrow();
+        let canvas = inner
+            .nodes
+            .iter()
+            .find(|(_, node)| node.kind == 8)
+            .unwrap()
+            .0;
+        assert!(
+            inner.previous[canvas].height > 0. && inner.previous[canvas].height < 600.,
+            "{:?}",
+            inner.previous
+        );
+        for frame in inner.previous.values() {
+            assert!(frame.x >= 0. && frame.x + frame.width <= 320.01);
+            assert!(frame.y >= 0. && frame.y + frame.height <= 480.01);
+        }
+    }
 }

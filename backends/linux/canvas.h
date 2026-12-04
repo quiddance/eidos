@@ -33,8 +33,9 @@ static void drawing_set(NativeDrawing *d, const EidosDrawing *source) {
         g_memdup2(source->commands[i].text.data, source->commands[i].text.len);
     if (d->commands[i].op == EIDOS_DRAW_TEXT) {
       EidosDrawCommand *c = &d->commands[i];
-      char *key = g_strdup_printf("%g:%.*s", c->args[2], (int)c->text.len,
-                                  c->text.data);
+      const char *text = c->text.data ? (const char *)c->text.data : "";
+      char *key =
+          g_strdup_printf("%a:%.*s", c->args[2], (int)c->text.len, text);
       PangoLayout *layout = g_hash_table_lookup(d->text_layouts, key);
       if (!layout) {
         PangoContext *context =
@@ -45,8 +46,7 @@ static void drawing_set(NativeDrawing *d, const EidosDrawing *source) {
         pango_font_description_set_absolute_size(font,
                                                  c->args[2] * PANGO_SCALE);
         pango_layout_set_font_description(layout, font);
-        pango_layout_set_text(layout, (const char *)c->text.data,
-                              (int)c->text.len);
+        pango_layout_set_text(layout, text, (int)c->text.len);
         pango_font_description_free(font);
         g_hash_table_insert(d->text_layouts, key, layout);
       } else

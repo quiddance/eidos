@@ -19,7 +19,8 @@ repository=Path(__file__).resolve().parents[3]
 revision=subprocess.check_output(['git','-C',str(repository),'rev-parse','HEAD'],text=True).strip()
 dirty=bool(subprocess.check_output(['git','-C',str(repository),'status','--porcelain'],text=True).strip())
 context=subprocess.run(['systemd-detect-virt'],capture_output=True,text=True).stdout.strip() or 'none'
-metadata=[f'-DEIDOS_BENCH_CONTEXT="{context}"',f'-DEIDOS_BENCH_REVISION="{revision}"',f'-DEIDOS_BENCH_DIRTY={int(dirty)}']
+rust=subprocess.check_output(['rustc','--version'],text=True).strip()
+metadata=[f'-DEIDOS_BENCH_RUST={json.dumps(rust)}',f'-DEIDOS_BENCH_CONTEXT="{context}"',f'-DEIDOS_BENCH_REVISION="{revision}"',f'-DEIDOS_BENCH_DIRTY={int(dirty)}']
 with tempfile.TemporaryDirectory(prefix='eidos-bench-') as directory:
  executable=Path(directory)/'benchmark'
  subprocess.run(['cc','-O2','-std=c11','-D_POSIX_C_SOURCE=200809L',*metadata,'-Wno-deprecated-declarations',f'-DEIDOS_LINUX_MAIN="{source / "main.c"}"','-I'+str(source),'-I'+str(root/'include'),str(Path(__file__).with_name('eidos.c')),str(library),*flags,'-ldl','-lpthread','-lm','-o',str(executable)],check=True)

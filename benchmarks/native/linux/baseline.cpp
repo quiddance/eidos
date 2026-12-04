@@ -4,7 +4,7 @@
 #include <gtk/gtk.h>
 struct GtkBaseline {
   void environment() { ::environment(); }
-  int viewport_width(int width) { return width; }
+  double viewport_width(int width) { return width; }
   struct Row {
     GtkWidget *box, *padding, *label;
   };

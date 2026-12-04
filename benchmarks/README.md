@@ -21,7 +21,7 @@ Measure native presentation with the platform profiler while running a generated
 
 The [native fixture](../examples/rust-native-bench) uses the production virtual-list and retained-canvas APIs. Independent platform fixtures use the same text, viewport dimensions, drawing primitives, and operation sequences. List cases cover 1,000, 100,000, and 1,000,000 variable-height records. Drawing cases contain 100, 1,000, or 10,000 groups.
 
-List durations include CPU work for updating the visible native views and measuring/layout. Drawing reports separate retained-list updates from offscreen bitmap replay. Neither measures compositor presentation. Reports include mounted rows, total native view counts, and bitmap comparison metrics. The independent baseline calls platform drawing APIs directly.
+List durations cover updating visible native views and measuring/layout. Drawing reports separate retained-list updates from offscreen bitmap replay. The runners time UI-thread work with a monotonic clock, including scheduling delays; they do not measure CPU utilization or compositor presentation. Reports include mounted rows, managed native view counts, and bitmap comparison metrics. View-count fields state whether they include toolkit-owned scroll documents and other helper views. The independent baseline calls platform drawing APIs directly.
 
 On macOS, prepare the fixture and run both implementations:
 

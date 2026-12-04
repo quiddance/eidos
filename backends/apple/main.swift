@@ -293,11 +293,17 @@ final class EidosHost: NSObject {
     guard !pumping else { return }
     pumping = true
     defer { pumping = false }
-    for pass in 0..<64 {
+    var needsLayout = true
+    for _ in 0..<64 {
       let count = applyUpdates()
       let viewportChanged = reportViewports()
-      if count == 0 && pass > 0 && !viewportChanged { return }
+      if viewportChanged {
+        needsLayout = true
+        continue
+      }
+      if count == 0 && !needsLayout { return }
       performLayout()
+      needsLayout = false
     }
     DispatchQueue.main.async { [weak self] in self?.flush() }
   }
@@ -366,11 +372,7 @@ final class EidosHost: NSObject {
     }
     return batch.len
   }
-  func layout() {
-    guard !pumping else { return }
-    performLayout()
-    flush()
-  }
+  func layout() { flush() }
   func performLayout() {
     let wasApplying = applying
     applying = true
@@ -422,7 +424,6 @@ final class EidosHost: NSObject {
     }
   }
   func reportViewports() -> Bool {
-    var changed = false
     for (id, view) in views where kinds[id] == 7 {
       let virtual = view as! NativeVirtualList
       #if os(macOS)
@@ -431,13 +432,13 @@ final class EidosHost: NSObject {
         let size = virtual.bounds.size
       #endif
       if size.width > 0 && size.height > 0 && reportedViewports[id] != size {
-        changed = true
         reportedViewports[id] = size
         check(
           eidos_ui_scroll(app, id, virtual.logicalOffset, Float(size.width), Float(size.height)))
+        return true
       }
     }
-    return changed
+    return false
   }
   func applyAppearance(_ id: UInt32, _ style: EidosAppearance) {
     guard let view = views[id] else { preconditionFailure("Missing appearance target") }
@@ -502,6 +503,9 @@ final class EidosHost: NSObject {
       view.layer.masksToBounds = has(5)
       view.alpha = has(6) ? CGFloat(style.opacity) : 1
       if let label = view as? UILabel {
+        // UILabel may retain an opaque backing when nil replaces its clear default.
+        label.isOpaque = false
+        label.backgroundColor = has(0) ? color(style.background_rgba) : .clear
         label.textColor = has(1) ? color(style.foreground_rgba) : .label
         if let base = defaultFonts[id] {
           label.font =

@@ -584,7 +584,7 @@ void EidosHost::scroll(uint32_t id, int code, int track) {
     float scale = GetDpiForWindow(root) / 96.f;
     double page = rect.bottom / scale,
            range = std::max(0., n.virtualInfo.extent - page),
-           next = n.virtualInfo.offset;
+           next = n.viewportPending ? n.requestedOffset : n.virtualInfo.offset;
     switch (code) {
     case SB_LINEUP:
       next -= 24;

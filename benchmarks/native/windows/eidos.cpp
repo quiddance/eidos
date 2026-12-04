@@ -108,7 +108,7 @@ int main() {
           samples[i - 20] = elapsed;
         maximum = std::max(maximum, h->nodes.size());
       }
-      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.0f,%.0f],"
+      printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.9g,%.9g],"
              "\"max_native_views\":%zu,\"raw\":",
              comma ? "," : "", count, names[op], v.sentWidth, v.sentHeight,
              maximum);

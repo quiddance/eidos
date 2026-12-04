@@ -201,4 +201,6 @@ Drawing supports filled and stroked rectangles, rounded rectangles, ellipses, li
 
 The native canvas fits the drawing's view box with centered Contain scaling. Pointer coordinates are converted back to that view box. Presses in the letterbox area are ignored; captured moves and releases can lie outside the box. Pointer events include phase, pointer ID, button bits, and modifier bits. Provide native controls for equivalent accessible interactions: individual drawn shapes are not separate accessibility elements.
 
+Set `shrink: 1` on the canvas and its containing row or column when they must fit a bounded viewport. The drawing keeps its logical dimensions while its native surface uses the available space.
+
 See the [records explorer](../../examples/rust-virtual-records) and [drawing studio](../../examples/rust-drawing-studio) for complete applications.

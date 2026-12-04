@@ -114,7 +114,7 @@ impl HeightIndex {
         let mut i = index + 1;
         while i <= self.len {
             *self.tree.entry(i).or_default() += delta;
-            i += i & i.wrapping_neg();
+            i += 1usize << i.trailing_zeros();
         }
     }
     fn at(&self, offset: f64) -> usize {
@@ -819,5 +819,114 @@ mod tests {
             .virtual_info
             .offset;
         assert!(offset < 20., "collapsed anchor offset {offset}");
+    }
+    #[test]
+    fn wrapped_text_and_button_rows_fit_and_do_not_overlap() {
+        unsafe extern "C" fn measure(
+            context: *mut c_void,
+            id: u32,
+            width: f32,
+            _height: f32,
+        ) -> UiSize {
+            let values = &*(context as *const BTreeMap<u32, (u32, usize)>);
+            let (kind, len) = values[&id];
+            UiSize {
+                width: width.max(1.),
+                height: if kind == 3 {
+                    34.
+                } else {
+                    ((len as f32 * 7.) / width.max(1.)).ceil() * 17.
+                },
+            }
+        }
+        fn check(ui: &mut Ui, width: f32) {
+            for _ in 0..30 {
+                let mut commands = Commands::default();
+                assert_eq!(unsafe { eidos_ui_updates(ui, &mut commands) }, 1);
+                let data: BTreeMap<_, _> = ui
+                    .inspect()
+                    .iter()
+                    .map(|n| (n.id, (n.kind, n.text.len())))
+                    .collect();
+                let mut frames = Frames::default();
+                assert_eq!(
+                    unsafe {
+                        eidos_ui_layout(
+                            ui,
+                            width,
+                            480.,
+                            Some(measure),
+                            &data as *const _ as *mut c_void,
+                            &mut frames,
+                        )
+                    },
+                    1
+                );
+                if ui.inner.borrow().pending.is_empty() {
+                    break;
+                }
+            }
+            assert!(
+                ui.inner.borrow().pending.is_empty(),
+                "row measurement did not settle"
+            );
+            let inner = ui.inner.borrow();
+            let mut rows: Vec<_> = inner
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.parent == Some(1))
+                .map(|(&id, _)| inner.previous[&id])
+                .collect();
+            rows.sort_by(|a, b| a.y.total_cmp(&b.y));
+            for pair in rows.windows(2) {
+                assert!(
+                    pair[0].y + pair[0].height <= pair[1].y + 0.01,
+                    "rows overlap: {:?}",
+                    pair
+                );
+            }
+            for (&id, node) in &inner.nodes {
+                if let Some(parent) = node.parent {
+                    if inner.nodes[&parent].parent == Some(1) {
+                        let child = inner.previous[&id];
+                        let row = inner.previous[&parent];
+                        assert!(
+                            child.y + child.height <= row.y + row.height + 0.01,
+                            "child {:?} exceeds row {:?}",
+                            child,
+                            row
+                        );
+                    }
+                }
+            }
+        }
+        let expanded = signal(false);
+        let e = expanded.clone();
+        let mut ui = Ui::new("rows", "dev.eidos.rows", 360., 480.);
+        ui.virtual_list(
+            Style {
+                grow: 1.,
+                ..Default::default()
+            },
+            VirtualOptions::default(),
+            VirtualSource::new(|| 1000, |i| i, |i| *i),
+            move |ui, item| {
+                let expanded = e.clone();
+                ui.text(move || {
+                    "Variable height native row. "
+                        .repeat(item.get() % 4 + 1 + if expanded.get() { 8 } else { 0 })
+                })
+                .style(|| Style {
+                    padding: 4.,
+                    font_size: Some(14.),
+                    ..Default::default()
+                });
+                ui.button("Expand / collapse record", || {});
+            },
+        );
+        check(&mut ui, 360.);
+        expanded.set(true);
+        check(&mut ui, 360.);
+        check(&mut ui, 240.);
     }
 }

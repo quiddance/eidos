@@ -13,7 +13,10 @@ try {
   }
   if (-not $revision) { $revision = 'unknown' }
   if ($env:EIDOS_BENCH_DIRTY) { $dirty = [int]$env:EIDOS_BENCH_DIRTY }
-  $prefix = "#define EIDOS_BENCH_REVISION `"$revision`"`n#define EIDOS_BENCH_DIRTY $dirty`n"
+  $rust = (& rustc --version)
+  if ($LASTEXITCODE) { throw 'Cannot identify Rust compiler' }
+  $rustLiteral = $rust.Replace('\', '\\').Replace('"', '\"')
+  $prefix = "#define EIDOS_BENCH_REVISION `"$revision`"`n#define EIDOS_BENCH_DIRTY $dirty`n#define EIDOS_BENCH_RUST `"$rustLiteral`"`n"
   $libraries = @('user32.lib','gdi32.lib')
   if ($Source) {
     $Source = (Resolve-Path $Source).Path.Replace('\','/')

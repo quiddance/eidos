@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and run the independent GTK/Cairo baseline on the desktop UI thread."""
+import json
 import os
 from pathlib import Path
 import shlex
@@ -16,7 +17,8 @@ repository=Path(__file__).resolve().parents[3]
 revision=subprocess.check_output(['git','-C',str(repository),'rev-parse','HEAD'],text=True).strip()
 dirty=bool(subprocess.check_output(['git','-C',str(repository),'status','--porcelain'],text=True).strip())
 context=subprocess.run(['systemd-detect-virt'],capture_output=True,text=True).stdout.strip() or 'none'
-metadata=[f'-DEIDOS_BENCH_CONTEXT="{context}"',f'-DEIDOS_BENCH_REVISION="{revision}"',f'-DEIDOS_BENCH_DIRTY={int(dirty)}']
+rust=subprocess.check_output(['rustc','--version'],text=True).strip()
+metadata=[f'-DEIDOS_BENCH_RUST={json.dumps(rust)}',f'-DEIDOS_BENCH_CONTEXT="{context}"',f'-DEIDOS_BENCH_REVISION="{revision}"',f'-DEIDOS_BENCH_DIRTY={int(dirty)}']
 with tempfile.TemporaryDirectory(prefix='native-baseline-') as directory:
     executable = Path(directory) / 'baseline'
     subprocess.run(['c++', '-O2', '-std=c++17', *metadata, str(source), *flags, '-o', str(executable)], check=True)
