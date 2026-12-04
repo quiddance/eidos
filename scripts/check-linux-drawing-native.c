@@ -1,6 +1,7 @@
 #define main eidos_native_main
 #include EIDOS_LINUX_MAIN
 #undef main
+#include "check-linux-text-replay.h"
 static void settle(void) {
   gint64 end = g_get_monotonic_time() + 300000;
   while (g_get_monotonic_time() < end) {
@@ -30,6 +31,7 @@ static Node *find(EidosHost *h, uint32_t kind, const char *value) {
 }
 int main(void) {
   gtk_init();
+  verify_text_replay();
   EidosHost *h = g_new0(EidosHost, 1);
   h->app = eidos_app_create();
   h->nodes =

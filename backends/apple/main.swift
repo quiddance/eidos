@@ -13,6 +13,7 @@ import Foundation
   typealias NativeView = NSView
 #else
   import UIKit
+  import CoreText
   final class NativeToggle: UIView {
     let control = UISwitch()
     let label = UILabel()
@@ -71,6 +72,10 @@ final class EidosHost: NSObject {
   var enabledDirty = false
   var applying = false
   var pumping = false
+  #if !os(macOS)
+    let measurements = LabelMeasurements()
+    var fontObserver: NSObjectProtocol?
+  #endif
   var pendingScroll: [UInt32: (Double, CGFloat, CGFloat)] = [:]
   var scrollScheduled = false
   var reportedViewports: [UInt32: CGSize] = [:]
@@ -78,9 +83,22 @@ final class EidosHost: NSObject {
     guard let created = eidos_app_create() else { fatalError("Could not create Eidos application") }
     app = created
     super.init()
+    #if !os(macOS)
+      fontObserver = NotificationCenter.default.addObserver(
+        forName: Notification.Name(kCTFontManagerRegisteredFontsChangedNotification as String),
+        object: nil, queue: .main
+      ) { [weak self] _ in
+        DispatchQueue.main.async { [weak self] in self?.invalidate() }
+      }
+    #endif
     flush()
   }
-  deinit { eidos_ui_destroy(app) }
+  deinit {
+    #if !os(macOS)
+      if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
+    #endif
+    eidos_ui_destroy(app)
+  }
   func check(_ status: Int32) { precondition(status == 1, string(eidos_ui_last_error(app))) }
   func create(_ command: EidosCommand) {
     let text = string(command.text)
@@ -386,17 +404,24 @@ final class EidosHost: NSObject {
           let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
           guard let view = host.views[id] else { return EidosUiSize(width: 0, height: 0) }
           #if os(macOS)
-            var size = view.fittingSize
+            let size: NSSize
             if let field = view as? NSTextField, !field.isEditable, width >= 0 {
               size = field.cell!.cellSize(
                 forBounds: NSRect(
                   x: 0, y: 0, width: CGFloat(width), height: .greatestFiniteMagnitude))
+            } else {
+              size = view.fittingSize
             }
           #else
-            let size = view.sizeThatFits(
-              CGSize(
-                width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
-                height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height)))
+            let proposal = CGSize(
+              width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
+              height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height))
+            let size: CGSize
+            if host.kinds[id] == 2, let label = view as? UILabel {
+              size = host.measurements.size(ofPlainLabel: label, fitting: proposal)
+            } else {
+              size = view.sizeThatFits(proposal)
+            }
           #endif
           return EidosUiSize(width: Float(size.width), height: Float(size.height))
         }, Unmanaged.passUnretained(self).toOpaque(), &frames))
@@ -603,6 +628,9 @@ final class EidosHost: NSObject {
     }
   #endif
   func invalidate() {
+    #if !os(macOS)
+      measurements.clear()
+    #endif
     check(eidos_ui_invalidate_measurements(app))
     layout()
   }

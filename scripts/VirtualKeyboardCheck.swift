@@ -1,8 +1,87 @@
 #if !os(macOS)
   import UIKit
+  import CoreText
+
+  @MainActor func verifyLabelMeasurements() {
+    func precondition(_ condition: Bool, line: Int = #line) {
+      if !condition {
+        print("Measurement check failed at line \(line)")
+        fflush(stdout)
+        fatalError()
+      }
+    }
+    let cache = LabelMeasurements()
+    let label = UILabel()
+    label.numberOfLines = 0
+    label.text = "Variable native text repeated for width-dependent sizing."
+    label.font = UIFont.systemFont(ofSize: 14)
+    func check(_ size: CGSize) {
+      precondition(cache.size(ofPlainLabel: label, fitting: size) == label.sizeThatFits(size))
+    }
+    let proposal = CGSize(width: 120, height: 480)
+    check(proposal)
+    let count = cache.values.count
+    check(proposal)
+    precondition(cache.values.count == count && count == 1)
+    let remounted = UILabel()
+    remounted.numberOfLines = label.numberOfLines
+    remounted.text = label.text
+    remounted.font = label.font
+    precondition(
+      cache.size(ofPlainLabel: remounted, fitting: proposal) == label.sizeThatFits(proposal))
+    precondition(cache.values.count == count)
+    check(CGSize(width: 60, height: 480))
+    check(CGSize(width: 120, height: 20))
+    label.text = "Changed content"
+    check(proposal)
+    for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+      label.font = UIFontMetrics.default.scaledFont(
+        for: UIFont.systemFont(ofSize: 14),
+        compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+      check(proposal)
+    }
+    label.numberOfLines = 1
+    check(proposal)
+    label.semanticContentAttribute = .forceRightToLeft
+    label.preferredMaxLayoutWidth = 90
+    check(proposal)
+    cache.clear()
+    precondition(cache.values.isEmpty && cache.textBytes == 0)
+    for index in 0..<300 {
+      label.text = String(index)
+      check(proposal)
+    }
+    precondition(cache.values.count <= 256 && cache.textBytes <= 65_536)
+    cache.clear()
+    for index in 0..<12 {
+      label.text = String(index) + String(repeating: "a", count: 4000)
+      check(proposal)
+      precondition(cache.textBytes <= 65_536 && cache.values.count < 256)
+    }
+    let before = cache.values.count
+    label.text = String(repeating: "long", count: 20_000)
+    check(proposal)
+    precondition(cache.values.count == before)
+  }
 
   // Uses real main-queue suspension so queued native scroll events reach Rust.
   @MainActor func virtualKeyboardCheck(_ host: EidosHost, _ list: NativeVirtualList) async {
+    verifyLabelMeasurements()
+    host.measurements.clear()
+    host.invalidate()
+    precondition(
+      !host.measurements.values.isEmpty, "Host did not route plain text through measurement reuse")
+    let fontProbe = UILabel()
+    fontProbe.text = "Font registry invalidation sentinel"
+    _ = host.measurements.size(ofPlainLabel: fontProbe, fitting: CGSize(width: 120, height: 40))
+    precondition(host.measurements.values.keys.contains { $0.text == fontProbe.text })
+    NotificationCenter.default.post(
+      name: Notification.Name(kCTFontManagerRegisteredFontsChangedNotification as String),
+      object: nil)
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    precondition(
+      !host.measurements.values.keys.contains { $0.text == fontProbe.text },
+      "Font registry change retained stale measurement")
     precondition(list.becomeFirstResponder(), "Virtual list cannot become first responder")
     if #available(iOS 17.0, *) {
       precondition(!list.allowsKeyboardScrolling, "Default physical keyboard scrolling is enabled")

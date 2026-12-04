@@ -217,6 +217,67 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
         action == MotionEvent.ACTION_UP ? 0 : MotionEvent.BUTTON_PRIMARY, 1, 1,
         0, 0, InputDevice.SOURCE_MOUSE, 0);
   }
+  void descendantAllocation(Activity app) {
+    runOnMainSync(() -> {
+      try {
+        ScrollView viewport = list(app);
+        ViewGroup document = (ViewGroup)viewport.getChildAt(0);
+        document.measure(
+            View.MeasureSpec.makeMeasureSpec(document.getWidth(),
+                                             View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        require(document.getMeasuredHeight() ==
+                    document.getLayoutParams().height,
+                "ScrollView intrinsic measurement collapsed the virtual " +
+                "document extent");
+        ViewGroup row = (ViewGroup)document.getChildAt(0);
+        View first = row.getChildAt(0), second = row.getChildAt(1);
+        java.lang.reflect.Field field =
+            app.getClass().getDeclaredField("nodes");
+        field.setAccessible(true);
+        java.util.Map<?, ?> nodes = (java.util.Map<?, ?>)field.get(app);
+        int[] ids = new int[2];
+        float[] original = new float[8];
+        for (java.util.Map.Entry<?, ?> entry : nodes.entrySet()) {
+          Object node = entry.getValue();
+          java.lang.reflect.Field nativeView =
+              node.getClass().getDeclaredField("view");
+          nativeView.setAccessible(true);
+          Object view = nativeView.get(node);
+          int index = view == first ? 0 : view == second ? 1 : -1;
+          if (index < 0)
+            continue;
+          ids[index] = (Integer)entry.getKey();
+          String[] names = {"x", "y", "width", "height"};
+          for (int i = 0; i < 4; i++) {
+            java.lang.reflect.Field coordinate =
+                node.getClass().getDeclaredField(names[i]);
+            coordinate.setAccessible(true);
+            original[index * 4 + i] = coordinate.getFloat(node);
+          }
+        }
+        float[] changed = original.clone();
+        changed[3] += 1;
+        changed[5] += 1;
+        changed[7] -= 1;
+        int rowHeight = row.getHeight();
+        java.lang.reflect.Method frames =
+            app.getClass().getMethod("frames", int[].class, float[].class);
+        frames.invoke(app, ids, changed);
+        float density = app.getResources().getDisplayMetrics().density;
+        require(first.getHeight() == Math.round(changed[3] * density) &&
+                    second.getHeight() == Math.round(changed[7] * density),
+                "Descendant-only frame batch did not allocate native " +
+                "children synchronously");
+        require(row.getHeight() == rowHeight,
+                "Descendant allocation changed fixed row bounds");
+        frames.invoke(app, ids, original);
+      } catch (Exception error) {
+        throw new AssertionError(error);
+      }
+    });
+    waitForIdleSync();
+  }
   void mouseChildReveal(Activity app) {
     runOnMainSync(() -> {
       ScrollView view = list(app);
@@ -379,6 +440,7 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
                                      "Bounded controls after native scroll"));
         pan(app);
         runOnMainSync(() -> validateRows(app));
+        descendantAllocation(app);
         mouseChildReveal(app);
         dragNativeThumb(app);
       } else {

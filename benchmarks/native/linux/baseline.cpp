@@ -1,4 +1,5 @@
 #include "../fixture.h"
+#include "allocation.h"
 #include "environment.h"
 #include <cassert>
 #include <gtk/gtk.h>
@@ -16,13 +17,13 @@ struct GtkBaseline {
     gtk_init();
     window = gtk_window_new();
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
-    fixed = gtk_fixed_new();
+    fixed = box();
     viewport = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(viewport),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(viewport), fixed);
-    container = gtk_fixed_new();
-    gtk_fixed_put(GTK_FIXED(container), viewport, 0, 0);
+    container = box();
+    gtk_widget_set_parent(viewport, container);
     gtk_window_set_child(GTK_WINDOW(window), container);
     gtk_window_set_default_size(GTK_WINDOW(window), 360, 480);
     gtk_window_present(GTK_WINDOW(window));
@@ -34,8 +35,8 @@ struct GtkBaseline {
       }
       g_usleep(1000);
     }
-    gtk_widget_set_size_request(container, 360, 480);
-    gtk_widget_set_size_request(viewport, 360, 480);
+    assign(container, 0, 0, 360, 480);
+    assign(viewport, 0, 0, 360, 480);
     gtk_window_set_default_size(GTK_WINDOW(window), 360, 480);
     end = g_get_monotonic_time() + 100000;
     while (g_get_monotonic_time() < end) {
@@ -53,33 +54,31 @@ struct GtkBaseline {
     gtk_window_destroy(GTK_WINDOW(window));
   }
   Row create(const std::string &caption) {
-    Row r{gtk_fixed_new(), gtk_fixed_new(), gtk_label_new(caption.c_str())};
+    Row r{box(), box(), gtk_label_new(caption.c_str())};
     gtk_label_set_wrap(GTK_LABEL(r.label), TRUE);
     PangoAttrList *a = pango_attr_list_new();
     pango_attr_list_insert(a, pango_attr_size_new_absolute(14 * PANGO_SCALE));
     gtk_label_set_attributes(GTK_LABEL(r.label), a);
     pango_attr_list_unref(a);
-    gtk_fixed_put(GTK_FIXED(r.padding), r.label, 4, 4);
-    gtk_fixed_put(GTK_FIXED(r.box), r.padding, 0, 0);
-    gtk_fixed_put(GTK_FIXED(fixed), r.box, 0, 0);
+    gtk_widget_set_parent(r.label, r.padding);
+    gtk_widget_set_parent(r.padding, r.box);
+    gtk_widget_set_parent(r.box, fixed);
     return r;
   }
-  void remove(Row &r) { gtk_fixed_remove(GTK_FIXED(fixed), r.box); }
+  void remove(Row &r) { gtk_widget_unparent(r.box); }
   void text(Row &r, const std::string &caption) {
     gtk_label_set_text(GTK_LABEL(r.label), caption.c_str());
   }
   double measure(Row &r, int width) {
-    gtk_widget_set_size_request(r.label, -1, -1);
     int min, natural;
     gtk_widget_measure(r.label, GTK_ORIENTATION_VERTICAL, width - 8, &min,
                        &natural, nullptr, nullptr);
     return natural + 8;
   }
   void place(Row &r, double y, int width, double height) {
-    gtk_fixed_move(GTK_FIXED(fixed), r.box, 0, y + physical);
-    gtk_widget_set_size_request(r.box, width, (int)height);
-    gtk_widget_set_size_request(r.padding, width, (int)height);
-    gtk_widget_set_size_request(r.label, width - 8, (int)height - 8);
+    assign(r.box, 0, y + physical, width, (int)height);
+    assign(r.padding, 0, 0, width, (int)height);
+    assign(r.label, 4, 4, width - 8, (int)height - 8);
   }
   void begin_layout(int width, int height, double extent, double offset) {
     double track = std::max((double)height, std::min(1000000., extent));
@@ -91,7 +90,7 @@ struct GtkBaseline {
         physical, 0, track, 40, height * .9, height);
   }
   void layout(int width, int height) {
-    gtk_widget_set_size_request(viewport, width, height);
+    assign(viewport, 0, 0, width, height);
     gtk_widget_allocate(container, 360, 480, -1, nullptr);
     gtk_widget_allocate(viewport, width, height, -1, nullptr);
   }

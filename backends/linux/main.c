@@ -1,5 +1,6 @@
 #include "canvas.h"
 #include "host.h"
+#include "layout.h"
 #include <stdlib.h>
 typedef struct EidosHost EidosHost;
 typedef struct {
@@ -45,20 +46,21 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
                            float height) {
   EidosHost *h = context;
   GtkWidget *widget = lookup(h, id)->widget;
-  int min, minw, minh, w, v, rw, rh;
-  gtk_widget_get_size_request(widget, &rw, &rh);
-  gtk_widget_set_size_request(widget, -1, -1);
-  gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minw, &w, NULL,
-                     NULL);
-  gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, &minh, &v, NULL,
-                     NULL);
-  gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL,
-                     height < 0 ? -1 : MAX((int)height, minh), &min, &w, NULL,
-                     NULL);
-  gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL,
-                     width < 0 ? -1 : MAX((int)width, minw), &min, &v, NULL,
-                     NULL);
-  gtk_widget_set_size_request(widget, rw, rh);
+  int minimum, w, v;
+  if (gtk_widget_get_request_mode(widget) ==
+      GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT) {
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, &minimum, &v, NULL,
+                       NULL);
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL,
+                       height < 0 ? -1 : MAX((int)height, minimum), &minimum,
+                       &w, NULL, NULL);
+  } else {
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &w,
+                       NULL, NULL);
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL,
+                       width < 0 ? -1 : MAX((int)width, minimum), &minimum, &v,
+                       NULL, NULL);
+  }
   return (EidosUiSize){w, v};
 }
 static void schedule(EidosHost *h);
@@ -83,12 +85,13 @@ static void layout(EidosHost *h) {
                 ? gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(
                       GTK_SCROLLED_WINDOW(p->widget)))
                 : 0;
-        gtk_fixed_move(GTK_FIXED(p->document ? p->document : p->widget),
-                       n->widget, r->x - p->frame.x,
-                       r->y - p->frame.y + offset);
+        native_place(n->widget, r->x - p->frame.x, r->y - p->frame.y + offset,
+                     (int)r->width, (int)r->height);
       }
     }
-    gtk_widget_set_size_request(n->widget, (int)r->width, (int)r->height);
+    NativeRect *assigned = native_rect(n->widget);
+    native_place(n->widget, assigned->x, assigned->y, (int)r->width,
+                 (int)r->height);
   }
   GHashTableIter it;
   gpointer item;
@@ -245,7 +248,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(n->widget),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     if (c->kind == EIDOS_UI_VIRTUAL_LIST) {
-      n->document = gtk_fixed_new();
+      n->document = native_fixed_new();
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(n->widget),
                                     n->document);
       g_signal_connect(
@@ -278,7 +281,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
     break;
   }
   default:
-    n->widget = gtk_fixed_new();
+    n->widget = native_fixed_new();
   }
   n->overflow = gtk_widget_get_overflow(n->widget);
   g_free(value);
@@ -296,9 +299,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(parent->widget),
                                     n->widget);
     else
-      gtk_fixed_put(
-          GTK_FIXED(parent->document ? parent->document : parent->widget),
-          n->widget, 0, 0);
+      gtk_widget_set_parent(n->widget, parent->document ? parent->document
+                                                        : parent->widget);
   }
   if (c->kind >= EIDOS_UI_BUTTON && c->kind <= EIDOS_UI_TOGGLE)
     g_signal_connect(n->widget,
@@ -328,8 +330,7 @@ static void remove_node(EidosHost *h, uint32_t id) {
     if (p->kind == EIDOS_UI_SCROLL)
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(p->widget), NULL);
     else
-      gtk_fixed_remove(GTK_FIXED(p->document ? p->document : p->widget),
-                       n->widget);
+      gtk_widget_unparent(n->widget);
   }
   g_hash_table_remove(h->nodes, GUINT_TO_POINTER(id));
 }
@@ -512,9 +513,9 @@ static void virtual_sync(Node *n) {
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *child = item;
     if (child->parent == (int32_t)n->id)
-      gtk_fixed_move(GTK_FIXED(n->document), child->widget,
-                     child->frame.x - n->frame.x,
-                     child->frame.y - n->frame.y + physical);
+      native_place(child->widget, child->frame.x - n->frame.x,
+                   child->frame.y - n->frame.y + physical,
+                   (int)child->frame.width, (int)child->frame.height);
   }
   h->applying = old;
   if (n->sent_width != n->frame.width || n->sent_height != n->frame.height) {
@@ -632,6 +633,10 @@ static void activate(GtkApplication *application, gpointer context) {
   g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
                    h->root);
   GtkSettings *settings = gtk_widget_get_settings(h->root);
+  g_signal_connect_object(settings, "notify::gtk-application-prefer-dark-theme",
+                          G_CALLBACK(metrics_changed), h->root, 0);
+  g_signal_connect_object(settings, "notify::gtk-theme-name",
+                          G_CALLBACK(metrics_changed), h->root, 0);
   g_signal_connect_object(settings, "notify::gtk-font-name",
                           G_CALLBACK(metrics_changed), h->root, 0);
   g_signal_connect_object(settings, "notify::gtk-xft-dpi",

@@ -3,6 +3,8 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <unordered_set>
 #include <initguid.h>
 #include <oleacc.h>
 #include <shobjidl.h>
@@ -64,8 +66,7 @@ COLORREF EidosHost::backgroundColor(const Node &node) const {
                                        : base;
 }
 void EidosHost::release(Node &node) {
-  if (node.customFont)
-    DeleteObject(node.customFont);
+  node.fontOwner.reset();
   if (node.background)
     DeleteObject(node.background);
   node.customFont = nullptr;
@@ -86,8 +87,9 @@ void EidosHost::clip(Node &node) {
     SetWindowRgn(node.view, nullptr, TRUE);
 }
 void EidosHost::appearance(Node &node, EidosAppearance value) {
+  auto before = node.appearance;
   node.appearance = value;
-  HFONT previous = node.customFont;
+  auto previous = std::move(node.fontOwner);
   node.customFont = nullptr;
   if (value.mask & (1u << 3)) {
     LOGFONTW description{};
@@ -95,42 +97,53 @@ void EidosHost::appearance(Node &node, EidosAppearance value) {
       std::abort();
     description.lfHeight =
         -(int)std::lround(value.font_size * GetDpiForWindow(root) / 96.f);
-    node.customFont = CreateFontIndirectW(&description);
-    if (!node.customFont)
-      std::abort();
+    if (!recentFont || recentFontHeight != description.lfHeight) {
+      HFONT created = CreateFontIndirectW(&description);
+      if (!created)
+        std::abort();
+      recentFont = std::shared_ptr<void>(
+          created, [](void *handle) { DeleteObject((HFONT)handle); });
+      recentFontHeight = description.lfHeight;
+    }
+    node.fontOwner = recentFont;
+    node.customFont = (HFONT)node.fontOwner.get();
   }
   SendMessageW(node.view, WM_SETFONT,
                (WPARAM)(node.customFont ? node.customFont : font), TRUE);
-  if (previous)
-    DeleteObject(previous);
-  if (node.background)
+  bool backgroundChanged = (before.mask & 1) != (value.mask & 1) ||
+                           before.background_rgba != value.background_rgba;
+  if (backgroundChanged && node.background) {
     DeleteObject(node.background);
-  node.background = CreateSolidBrush(backgroundColor(node));
-  if (!node.background)
-    std::abort();
-  EnableWindow(node.view, !(value.mask & (1u << 7)) || value.enabled);
+    node.background = nullptr;
+  }
+  bool enabled = !(value.mask & (1u << 7)) || value.enabled;
+  if (enabled != (!(before.mask & (1u << 7)) || before.enabled))
+    EnableWindow(node.view, enabled);
   LONG_PTR extended = GetWindowLongPtrW(node.view, GWL_EXSTYLE);
   if ((value.mask & (1u << 6)) && value.opacity < 1.f) {
     SetWindowLongPtrW(node.view, GWL_EXSTYLE, extended | WS_EX_LAYERED);
     if (!SetLayeredWindowAttributes(
             node.view, 0, (BYTE)std::lround(value.opacity * 255.f), LWA_ALPHA))
       std::abort();
-  } else {
+  } else if (extended & WS_EX_LAYERED) {
     SetWindowLongPtrW(node.view, GWL_EXSTYLE, extended & ~WS_EX_LAYERED);
   }
   if (node.kind == EIDOS_UI_INPUT) {
     LONG_PTR style = GetWindowLongPtrW(node.view, GWL_STYLE);
     bool customBorder = value.mask & ((1u << 2) | (1u << 4) | (1u << 5));
-    SetWindowLongPtrW(node.view, GWL_STYLE,
-                      customBorder ? style & ~WS_BORDER : style | WS_BORDER);
-    SetWindowPos(node.view, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                     SWP_FRAMECHANGED);
+    LONG_PTR next = customBorder ? style & ~WS_BORDER : style | WS_BORDER;
+    if (next != style) {
+      SetWindowLongPtrW(node.view, GWL_STYLE, next);
+      SetWindowPos(node.view, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+    }
   }
-  clip(node);
+  if ((before.mask | value.mask) & (1u << 5))
+    clip(node);
   // Descendants without a background inherit the updated native parent color.
   for (auto &entry : nodes)
-    if (entry.second.parent == (int32_t)node.id) {
+    if (backgroundChanged && entry.second.parent == (int32_t)node.id) {
       if (entry.second.background) {
         DeleteObject(entry.second.background);
         entry.second.background = nullptr;
@@ -244,6 +257,8 @@ static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam,
   if (!host || !token)
     return DefWindowProcW(window, message, wparam, lparam);
   auto &node = host->lookup((uint32_t)(token - 1));
+  if (message == WM_SETTEXT || message == WM_SETFONT)
+    node.measurementValid = false;
   WNDPROC original = node.original;
   if ((message == WM_PAINT || message == WM_PRINTCLIENT) &&
       (node.kind == EIDOS_UI_BUTTON || node.kind == EIDOS_UI_TOGGLE) &&
@@ -464,23 +479,58 @@ void EidosHost::create(const EidosCommand &c) {
   if (c.parent >= 0 && lookup(c.parent).kind == EIDOS_UI_SCROLL)
     lookup(c.parent).content = c.id;
 }
-void EidosHost::remove(uint32_t id) {
-  auto &n = lookup(id);
-  if (n.parent >= 0 && lookup(n.parent).kind == EIDOS_UI_SCROLL)
-    lookup(n.parent).content = -1;
-  DestroyWindow(n.view);
-  release(n);
-  nodes.erase(id);
+void EidosHost::remove(const EidosCommand *commands, size_t count) {
+  std::unordered_set<uint32_t> removed;
+  for (size_t i = 0; i < count; i++)
+    removed.insert(commands[i].id);
+  for (size_t i = 0; i < count; i++) {
+    auto &n = lookup(commands[i].id);
+    if (n.parent >= 0 && removed.count((uint32_t)n.parent))
+      continue;
+    if (n.parent >= 0 && lookup(n.parent).kind == EIDOS_UI_SCROLL)
+      lookup(n.parent).content = -1;
+    // Win32 destroys the subtree. Keep every Node alive until its native
+    // destruction callbacks have completed, then release owned resources.
+    DestroyWindow(n.view);
+  }
+  for (size_t i = 0; i < count; i++) {
+    auto &n = lookup(commands[i].id);
+    release(n);
+    nodes.erase(commands[i].id);
+  }
 }
 static EidosUiSize measure(void *context, uint32_t id, float width,
                            float height) {
   (void)height;
   auto *host = (EidosHost *)context;
   auto &n = host->lookup(id);
-  HDC dc = GetDC(n.view);
-  HGDIOBJ old = SelectObject(dc, n.customFont ? n.customFont : host->font);
-  auto text = readText(n.view);
   float scale = GetDpiForWindow(host->root) / 96.f;
+  // Native text wrapping depends on width, not Taffy's height probes.
+  LONG constraint =
+      n.kind == EIDOS_UI_TEXT && width >= 0 ? (LONG)(width * scale) : -1;
+  if (n.measurementValid && n.measuredWidth == constraint)
+    return n.measuredSize;
+  auto text = readText(n.view);
+  HFONT effectiveFont = n.customFont ? n.customFont : host->font;
+  EidosHost::TextMeasureKey key;
+  bool cacheText = n.kind == EIDOS_UI_TEXT &&
+                   (text.capacity() + 1) * sizeof(wchar_t) <= 65536;
+  if (cacheText) {
+    LOGFONTW description{};
+    if (!GetObjectW(effectiveFont, sizeof(description), &description))
+      std::abort();
+    std::get<0>(key) = text;
+    std::get<1>(key) = constraint;
+    std::memcpy(std::get<2>(key).data(), &description, sizeof(description));
+    auto found = host->textMeasures.find(key);
+    if (found != host->textMeasures.end()) {
+      n.measuredWidth = constraint;
+      n.measurementValid = true;
+      return n.measuredSize = found->second;
+    }
+  }
+  HDC dc = GetDC(n.view);
+  HGDIOBJ old = SelectObject(dc, effectiveFont);
   RECT rect = {0, 0, width < 0 ? 0 : (LONG)(width * scale), 0};
   UINT flags = DT_CALCRECT | DT_NOPREFIX;
   if (n.kind == EIDOS_UI_TEXT && width >= 0)
@@ -493,12 +543,32 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
   SelectObject(dc, old);
   ReleaseDC(n.view, dc);
   float padding = n.kind == EIDOS_UI_TEXT ? 0 : 24;
-  return {(rect.right - rect.left) / scale + padding,
-          std::max((float)(rect.bottom - rect.top), (float)metrics.tmHeight) /
-                  scale +
-              (n.kind == EIDOS_UI_TEXT ? 0 : 12)};
+  n.measuredSize = {
+      (rect.right - rect.left) / scale + padding,
+      std::max((float)(rect.bottom - rect.top), (float)metrics.tmHeight) /
+              scale +
+          (n.kind == EIDOS_UI_TEXT ? 0 : 12)};
+  n.measuredWidth = constraint;
+  n.measurementValid = true;
+  if (cacheText) {
+    size_t bytes = (std::get<0>(key).capacity() + 1) * sizeof(wchar_t);
+    if (bytes <= 65536) {
+      // Bound both entry overhead and retained UTF-16 text. A full cache starts
+      // fresh; nodes still keep their own most recent measurement.
+      if (host->textMeasures.size() >= 128 ||
+          host->textMeasureBytes + bytes > 65536) {
+        host->textMeasures.clear();
+        host->textMeasureBytes = 0;
+      }
+      host->textMeasures.emplace(std::move(key), n.measuredSize);
+      host->textMeasureBytes += bytes;
+    }
+  }
+  return n.measuredSize;
 }
 void EidosHost::refreshMetrics() {
+  textMeasures.clear();
+  textMeasureBytes = 0;
   NONCLIENTMETRICSW metrics = {};
   metrics.cbSize = sizeof(metrics);
   if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics),
@@ -509,6 +579,7 @@ void EidosHost::refreshMetrics() {
     std::abort();
   HFONT previous = font;
   font = next;
+  recentFont.reset();
   for (auto &entry : nodes)
     appearance(entry.second, entry.second.appearance);
   if (previous)
@@ -696,7 +767,11 @@ void EidosHost::flush() {
         continue;
       }
       if (c.op == EIDOS_REMOVE) {
-        remove(c.id);
+        size_t end = i + 1;
+        while (end < batch.len && batch.data[end].op == EIDOS_REMOVE)
+          end++;
+        remove(batch.data + i, end - i);
+        i = end - 1;
         continue;
       }
       auto &n = lookup(c.id);
@@ -841,6 +916,8 @@ void EidosHost::changed(HWND view, int notification) {
   if (n.kind == EIDOS_UI_INPUT ? notification != EN_CHANGE
                                : notification != BN_CLICKED)
     return;
+  if (n.kind == EIDOS_UI_INPUT)
+    n.measurementValid = false;
   auto text = n.kind == EIDOS_UI_INPUT ? narrow(readText(view)) : std::string();
   uint8_t checked = n.kind == EIDOS_UI_TOGGLE &&
                     SendMessageW(view, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -873,7 +950,7 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
     host->layout();
     return 0;
   }
-  if (message == WM_SETTINGCHANGE && host) {
+  if ((message == WM_SETTINGCHANGE || message == WM_FONTCHANGE) && host) {
     host->refreshMetrics();
     host->layout();
   }

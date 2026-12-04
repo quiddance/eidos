@@ -7,10 +7,18 @@ import Foundation
   import UIKit
 #endif
 
+struct NativeDrawArguments {
+  let values: SIMD8<Float>
+  subscript(_ index: Int) -> CGFloat { CGFloat(values[index]) }
+}
+struct NativeTextStyle: Hashable {
+  let color: UInt32
+  let fontSize: Float
+}
 struct NativeDrawCommand {
   let op: UInt32
   let color: CGColor
-  let args: [CGFloat]
+  let args: NativeDrawArguments
   let text: String
   let attributes: [NSAttributedString.Key: Any]?
 }
@@ -19,37 +27,53 @@ final class NativeDrawing {
   var commands: [NativeDrawCommand] = []
   func replace(_ drawing: EidosDrawing) {
     size = CGSize(width: CGFloat(drawing.width), height: CGFloat(drawing.height))
+    var colors: [UInt32: CGColor] = [:]
+    var textStyles: [NativeTextStyle: [NSAttributedString.Key: Any]] = [:]
     commands =
       drawing.commands.map { pointer in
         UnsafeBufferPointer(start: pointer, count: drawing.len).map { source in
           var values = source.args
-          let args = withUnsafeBytes(of: &values) {
-            $0.bindMemory(to: Float.self).map(CGFloat.init)
-          }
+          let args = NativeDrawArguments(
+            values: withUnsafeBytes(of: &values) {
+              $0.loadUnaligned(as: SIMD8<Float>.self)
+            })
           let color = source.color
-          let cgColor = CGColor(
-            red: CGFloat(color >> 24 & 255) / 255, green: CGFloat(color >> 16 & 255) / 255,
-            blue: CGFloat(color >> 8 & 255) / 255, alpha: CGFloat(color & 255) / 255)
+          let cgColor: CGColor
+          if let cached = colors[color] {
+            cgColor = cached
+          } else {
+            cgColor = CGColor(
+              red: CGFloat(color >> 24 & 255) / 255, green: CGFloat(color >> 16 & 255) / 255,
+              blue: CGFloat(color >> 8 & 255) / 255, alpha: CGFloat(color & 255) / 255)
+            colors[color] = cgColor
+          }
           var attributes: [NSAttributedString.Key: Any]?
           if source.op == 19 {
-            #if os(macOS)
-              attributes = [
-                .font: NSFont.systemFont(ofSize: args[2]),
-                .foregroundColor: NSColor(cgColor: cgColor)!,
-              ]
-            #else
-              attributes = [
-                .font: UIFont.systemFont(ofSize: args[2]),
-                .foregroundColor: UIColor(cgColor: cgColor),
-              ]
-            #endif
+            let key = NativeTextStyle(color: color, fontSize: values.2)
+            if let cached = textStyles[key] {
+              attributes = cached
+            } else {
+              #if os(macOS)
+                attributes = [
+                  .font: NSFont.systemFont(ofSize: args[2]),
+                  .foregroundColor: NSColor(cgColor: cgColor)!,
+                ]
+              #else
+                attributes = [
+                  .font: UIFont.systemFont(ofSize: args[2]),
+                  .foregroundColor: UIColor(cgColor: cgColor),
+                ]
+              #endif
+              textStyles[key] = attributes
+            }
           }
           return NativeDrawCommand(
-            op: source.op,
-            color: cgColor, args: args, text: string(source.text), attributes: attributes)
+            op: source.op, color: cgColor, args: args, text: string(source.text),
+            attributes: attributes)
         }
       } ?? []
   }
+
   func paint(_ context: CGContext, bounds: CGRect) {
     guard size.width > 0, size.height > 0 else { return }
     context.saveGState()

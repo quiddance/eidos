@@ -2,6 +2,7 @@
 #include "eidos_ui.h"
 #include <gtk/gtk.h>
 #include <math.h>
+#include <string.h>
 typedef struct {
   float width, height;
   EidosDrawCommand *commands;
@@ -80,10 +81,14 @@ static void drawing_paint(const NativeDrawing *d, cairo_t *cr, double width,
   cairo_translate(cr, (width - d->width * scale) / 2,
                   (height - d->height * scale) / 2);
   cairo_scale(cr, scale, scale);
+  PangoLayout *last_layout = NULL;
+  cairo_matrix_t last_matrix = {0};
   for (size_t i = 0; i < d->len; i++) {
     const EidosDrawCommand *c = &d->commands[i];
     const float *a = c->args;
-    drawing_color(cr, c->color);
+    if ((c->op >= EIDOS_DRAW_FILL_RECT && c->op <= EIDOS_DRAW_STROKE_ELLIPSE) ||
+        (c->op >= EIDOS_DRAW_PATH_FILL && c->op <= EIDOS_DRAW_TEXT))
+      drawing_color(cr, c->color);
     switch (c->op) {
     case EIDOS_DRAW_SAVE:
       cairo_save(cr);
@@ -177,7 +182,15 @@ static void drawing_paint(const NativeDrawing *d, cairo_t *cr, double width,
       break;
     case EIDOS_DRAW_TEXT: {
       PangoLayout *layout = d->layouts[i];
-      pango_cairo_update_layout(cr, layout);
+      cairo_matrix_t matrix;
+      cairo_get_matrix(cr, &matrix);
+      // Font options and target are stable within one retained-list replay.
+      if (layout != last_layout ||
+          memcmp(&matrix, &last_matrix, sizeof(matrix))) {
+        pango_cairo_update_layout(cr, layout);
+        last_layout = layout;
+        last_matrix = matrix;
+      }
       cairo_move_to(cr, a[0], a[1]);
       pango_cairo_show_layout(cr, layout);
       break;

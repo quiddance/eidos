@@ -17,7 +17,7 @@ final class NativeVirtualList extends ScrollView {
   private boolean mouseDispatch, touchDispatch;
   NativeVirtualList(Context context) {
     super(context);
-    rows = new EidosHost.NativeContainer(context);
+    rows = new EidosHost.NativeContainer(context, true);
     addView(rows, new ScrollView.LayoutParams(0, 0));
     setFillViewport(false);
   }
@@ -110,16 +110,21 @@ final class NativeVirtualList extends ScrollView {
                    Math.round((float)Math.min(extent, 1_000_000) * density));
       FrameLayout.LayoutParams params =
           (FrameLayout.LayoutParams)rows.getLayoutParams();
-      params.width = getWidth();
-      params.height = height;
-      rows.setLayoutParams(params);
-      // ScrollView clamps against actual child geometry, which must precede
-      // scrollTo.
-      rows.measure(
-          View.MeasureSpec.makeMeasureSpec(getWidth(),
-                                           View.MeasureSpec.EXACTLY),
-          View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-      rows.layout(0, 0, getWidth(), height);
+      if (params.width != getWidth() || params.height != height) {
+        params.width = getWidth();
+        params.height = height;
+        rows.setLayoutParams(params);
+      }
+      // ScrollView clamps against actual document bounds. Offset-only updates
+      // must not remeasure every newly mounted row before its final frame
+      // arrives.
+      if (rows.getWidth() != getWidth() || rows.getHeight() != height) {
+        rows.measure(
+            View.MeasureSpec.makeMeasureSpec(getWidth(),
+                                             View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        rows.layout(0, 0, getWidth(), height);
+      }
       double range = Math.max(0, extent - getHeight() / density);
       int physical = range > 0
                          ? (int)Math.round(offset / range *

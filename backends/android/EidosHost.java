@@ -21,7 +21,22 @@ public final class EidosHost extends Activity {
   private long app;
   private NativeContainer root;
   static final class NativeContainer extends FrameLayout {
-    NativeContainer(android.content.Context context) { super(context); }
+    final boolean fixedExtent;
+    NativeContainer(android.content.Context context) { this(context, false); }
+    NativeContainer(android.content.Context context, boolean fixedExtent) {
+      super(context);
+      this.fixedExtent = fixedExtent;
+    }
+    @Override
+    protected void onMeasure(int width, int height) {
+      if (fixedExtent && getLayoutParams() != null) {
+        width = MeasureSpec.makeMeasureSpec(
+            Math.max(0, getLayoutParams().width), MeasureSpec.EXACTLY);
+        height = MeasureSpec.makeMeasureSpec(
+            Math.max(0, getLayoutParams().height), MeasureSpec.EXACTLY);
+      }
+      super.onMeasure(width, height);
+    }
     void move(View child, int index) {
       detachViewFromParent(child);
       attachViewToParent(child, Math.min(index, getChildCount()),
@@ -415,23 +430,30 @@ public final class EidosHost extends Activity {
       p.topMargin = top;
       n.view.setLayoutParams(p);
     }
-    // Allocate virtual viewports and rows after every descendant has new
-    // params.
+    // A descendant may change without changing its row's outer dimensions.
+    java.util.LinkedHashSet<Node> allocations = new java.util.LinkedHashSet<>();
     for (int id : ids) {
-      Node n = nodes.get(id), parent = nodes.get(n.parent);
-      if (n.view instanceof NativeVirtualList ||
-          (parent != null && parent.view instanceof NativeVirtualList)) {
-        FrameLayout.LayoutParams p =
-            (FrameLayout.LayoutParams)n.view.getLayoutParams();
-        int width = p.width, height = p.height, left = p.leftMargin,
-            top = p.topMargin;
-        n.view.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        n.view.layout(left, top, left + width, top + height);
+      Node n = nodes.get(id);
+      if (n.view instanceof NativeVirtualList)
+        allocations.add(n);
+      while (n != null) {
+        Node parent = nodes.get(n.parent);
+        if (parent != null && parent.view instanceof NativeVirtualList)
+          allocations.add(n);
+        n = parent;
       }
     }
+    for (Node n : allocations) {
+      FrameLayout.LayoutParams p =
+          (FrameLayout.LayoutParams)n.view.getLayoutParams();
+      n.view.measure(
+          View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY));
+      n.view.layout(p.leftMargin, p.topMargin, p.leftMargin + p.width,
+                    p.topMargin + p.height);
+    }
   }
+
   private void arrange() { flush(); }
   private void performLayout() {
     if (app == 0 || root.getWidth() == 0)
