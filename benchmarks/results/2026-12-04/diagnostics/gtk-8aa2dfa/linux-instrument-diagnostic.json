@@ -1,0 +1,53 @@
+{
+  "revision": "8aa2dfa87a0cba5f5c9911721b235ed258b15fbb",
+  "platform": "linux",
+  "workload": {
+    "records": 1000000,
+    "operation": "resize",
+    "widths": [
+      240,
+      360
+    ],
+    "height": 480,
+    "warmup": 20,
+    "measured_updates": 200
+  },
+  "method": {
+    "timer": "g_get_monotonic_time",
+    "unit": "microseconds",
+    "clock": "elapsed monotonic wall time on UI thread",
+    "build": "C -O2; original release Rust static library",
+    "scope": "Temporary instrumented copy of production GTK host and benchmark runner; separate diagnostic run, not canonical samples",
+    "bridge_includes_native_measure": true,
+    "overhead": "Timer calls and counters add overhead; microsecond resolution; not independently sampled per-section p95"
+  },
+  "raw_totals_us": {
+    "layout_bridge_including_native_measure": 1642848,
+    "native_measure_callbacks": 1633692,
+    "native_frame_apply_sync_allocate": 156816,
+    "native_command_apply": 6093,
+    "rust_updates_queue": 131
+  },
+  "counts": {
+    "native_measure_callbacks": 10800,
+    "layout_bridge_calls": 1100
+  },
+  "derived": {
+    "layout_bridge_excluding_native_measure_total_us": 9156,
+    "layout_bridge_excluding_native_measure_mean_us_per_update": 45.78,
+    "native_measure_mean_us_per_update": 8168.46,
+    "calculation": "1642848 - 1633692 = 9156; means divide total by200, not a p95 subtraction"
+  },
+  "perf_attempt": {
+    "result": "denied",
+    "perf_event_paranoid": 4,
+    "event": "armv8_pmuv3_0/cycles/Pu",
+    "system_settings_changed": false
+  },
+  "artifacts": {
+    "script": "instrument-linux.py",
+    "raw_instrumented_update_timings": "linux-instrument-raw.txt",
+    "original_totals": "linux-instrument-summary.txt"
+  },
+  "reproduction": "Generate /tmp/eidos-bench-final and build libeidos_native_bench.a for aarch64-unknown-linux-gnu from recorded revision with CARGO_TARGET_DIR=/tmp/eidos-rust-target, then python3 build/instrument-linux.py in the Ubuntu VM. Script reads benchmark source from the recorded git revision and asserts generated main.c matches that revision."
+}

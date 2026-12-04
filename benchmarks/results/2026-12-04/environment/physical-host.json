@@ -1,0 +1,23 @@
+{
+  "processor": "Apple M5 Max",
+  "cpu_cores": 18,
+  "gpu_cores": 40,
+  "memory_bytes": 137438953472,
+  "power_source": "AC",
+  "power_mode": 0,
+  "display": {
+    "physical_pixels": [
+      3456,
+      2234
+    ],
+    "logical_size": [
+      1728,
+      1117
+    ],
+    "scale": 2,
+    "reported_refresh_hz": 120
+  },
+  "thermal_status": null,
+  "thermal_note": "Thermal warning/status was unavailable; no status recorded",
+  "presentation_measured": false
+}

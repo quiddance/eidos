@@ -1,0 +1,55 @@
+{
+    "cpu":  [
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                }
+            ],
+    "display":  {
+                    "Name":  "Parallels Display Adapter (WDDM)",
+                    "CurrentHorizontalResolution":  3424,
+                    "CurrentVerticalResolution":  2026,
+                    "CurrentRefreshRate":  120
+                },
+    "system":  {
+                   "Manufacturer":  "Parallels International GmbH.",
+                   "Model":  "Parallels ARM Virtual Machine",
+                   "TotalPhysicalMemory":  34353119232
+               }
+}

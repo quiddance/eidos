@@ -1,0 +1,1 @@
+200 resize samples us: bridge=1642848 native_measure=1633692 native_layout=156816 command_apply=6093 updates=131 measure_calls=10800 layout_calls=1100

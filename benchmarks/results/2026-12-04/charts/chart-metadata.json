@@ -1,0 +1,27 @@
+{
+  "input": "benchmarks/results/2026-12-04/comparison.json",
+  "platform_labels": {
+    "macos": "macOS \u00b7 physical host",
+    "ios": "iOS \u00b7 simulator",
+    "ipados": "iPadOS \u00b7 simulator",
+    "android": "Android \u00b7 emulator",
+    "linux": "Linux ARM64 \u00b7 Parallels VM",
+    "windows": "Windows ARM64 VM \u00b7 x64 emulation"
+  },
+  "list_records": 1000000,
+  "list_operations": [
+    "forward",
+    "jump",
+    "expand",
+    "resize"
+  ],
+  "drawing_groups": [
+    100,
+    1000,
+    10000
+  ],
+  "statistic": "p95 nearest_rank",
+  "unit": "ms",
+  "omitted_requested_cases": [],
+  "presentation_measured": false
+}

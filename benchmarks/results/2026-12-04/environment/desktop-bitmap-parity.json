@@ -1,0 +1,37 @@
+{
+  "revision": "14c28d5198bb985ff2d803c6bd046003ff7b2382",
+  "bitmap": [
+    800,
+    600
+  ],
+  "scale": 1,
+  "cases": [
+    {
+      "groups": 100,
+      "max_channel_error": 0,
+      "mean_channel_error": 0,
+      "different_channels": 0
+    },
+    {
+      "groups": 1000,
+      "max_channel_error": 0,
+      "mean_channel_error": 0,
+      "different_channels": 0
+    },
+    {
+      "groups": 10000,
+      "max_channel_error": 0,
+      "mean_channel_error": 0,
+      "different_channels": 0
+    }
+  ],
+  "windows_note": "Identical opaque white backing before painting. Initial transparent production backing versus baseline opaque clear caused boundary-alpha differences; matched backing produces exact parity. Canonical timings unchanged.",
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "conditions": {
+    "linux": "Cairo native and production scenes at identical800x600 scale1",
+    "windows": "Both GDI+ bitmaps initialized with opaque white backing before painting; otherwise initial transparency differs at antialiased boundary pixels."
+  }
+}

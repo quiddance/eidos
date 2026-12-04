@@ -1,0 +1,23 @@
+{
+  "revision": "14c28d5198bb985ff2d803c6bd046003ff7b2382",
+  "sdk": "/Users/nick/Library/Android/sdk",
+  "resolution_evidence": "Final command explicitly set ANDROID_HOME to this SDK; scripts/build.py selects the highest numeric installed NDK/build-tools. Only NDK30.0.16248370 and build-tools35.0.0/36.0.0 are installed. Same tool session; no SDK changes during runs. Logs do not record Java executable resolution.",
+  "ndk": {
+    "path": "/Users/nick/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android26-clang",
+    "version": "Android (16134705, +pgo, -bolt, +lto, -mlgo, based on r574158c) clang version 21.0.0 (https://android.googlesource.com/toolchain/llvm-project 9f872551d3c681d06fd303b36f16ed5c274735eb)\nTarget: aarch64-unknown-linux-android26\nThread model: posix\nInstalledDir: /Users/nick/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin",
+    "source_properties": "Pkg.Desc = Android NDK\nPkg.Revision = 30.0.16248370\nPkg.BaseRevision = 30.0.16248370\nPkg.ReleaseName = r30\n"
+  },
+  "d8": {
+    "path": "/Users/nick/Library/Android/sdk/build-tools/36.0.0/d8",
+    "version": "D8 8.10.9-dev (build a7ad18a70460b799d0482e497c109a75bf7f91de from go/r8bot (luci-r8-custom-ci-archive-0-mt8s))"
+  },
+  "java": {
+    "build_jvm_path": null,
+    "build_jvm_version": null,
+    "status": "Unknown: final build logs do not record the JVM selected by macOS /usr/bin/java or /usr/bin/javac launchers. Current launcher output is supplemental observation, not proven build JVM identity.",
+    "script_command": "javac (PATH resolved); d8 launcher selects Java",
+    "current_javac_launcher": "/usr/bin/javac",
+    "current_javac_version": "javac 21.0.13",
+    "current_java_version": "openjdk version \"21.0.13\" 2026-10-20 LTS\nOpenJDK Runtime Environment Temurin-21.0.13+9 (build 21.0.13+9-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13+9 (build 21.0.13+9-LTS, mixed mode, sharing)"
+  }
+}
