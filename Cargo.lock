@@ -47,6 +47,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-drawing-studio"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-hello"
 version = "0.1.0"
 dependencies = [
@@ -55,6 +62,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-layout"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-native-bench"
 version = "0.1.0"
 dependencies = [
  "eidos",
@@ -101,6 +115,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-task-manager"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-virtual-records"
 version = "0.1.0"
 dependencies = [
  "eidos",

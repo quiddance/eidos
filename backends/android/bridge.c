@@ -72,25 +72,108 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_event(JNIEnv *env, jobject self,
                        checked));
   (*env)->ReleaseByteArrayElements(env, text, data, JNI_ABORT);
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
+JNIEXPORT jint JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
                                                         jobject self,
                                                         jlong value) {
   jclass cls = (*env)->GetObjectClass(env, self);
   if (!cls)
-    return;
+    return 0;
   jmethodID apply = (*env)->GetMethodID(env, cls, "apply", "(IIII[B[BZI)V");
   if (!apply)
-    return;
+    return 0;
   jmethodID appearance =
       (*env)->GetMethodID(env, cls, "appearance", "(IIIIIFFFFZF)V");
   if (!appearance)
-    return;
+    return 0;
+  jmethodID virtual_metrics =
+      (*env)->GetMethodID(env, cls, "virtualMetrics", "(IDD)V");
+  jmethodID drawing =
+      (*env)->GetMethodID(env, cls, "drawing", "(IFF[I[I[F[[B)V");
+  if (!virtual_metrics || !drawing)
+    return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
-    return;
+    return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == EIDOS_SET_VIRTUAL) {
+      (*env)->CallVoidMethod(env, self, virtual_metrics, (jint)c->id,
+                             c->virtual_info.extent, c->virtual_info.offset);
+      if ((*env)->ExceptionCheck(env))
+        return 0;
+      continue;
+    }
+    if (c->op == EIDOS_SET_DRAWING) {
+      const EidosDrawing *d = &c->drawing;
+      if (d->len > INT32_MAX / 8) {
+        fail(env, "Drawing too large");
+        return 0;
+      }
+      if ((*env)->PushLocalFrame(env, 16) < 0)
+        return 0;
+      jsize count = (jsize)d->len;
+      jintArray ops = (*env)->NewIntArray(env, count),
+                colors = (*env)->NewIntArray(env, count);
+      jfloatArray args = (*env)->NewFloatArray(env, count * 8);
+      jclass byte_array = (*env)->FindClass(env, "[B");
+      jobjectArray texts =
+          byte_array ? (*env)->NewObjectArray(env, count, byte_array, NULL)
+                     : NULL;
+      if (!ops || !colors || !args || !texts) {
+        (*env)->PopLocalFrame(env, NULL);
+        return 0;
+      }
+      if (count == 0) {
+        (*env)->CallVoidMethod(env, self, drawing, (jint)c->id, d->width,
+                               d->height, ops, colors, args, texts);
+        (*env)->PopLocalFrame(env, NULL);
+        if ((*env)->ExceptionCheck(env))
+          return 0;
+        continue;
+      }
+      jint *op_data = (*env)->GetIntArrayElements(env, ops, NULL);
+      jint *color_data = (*env)->GetIntArrayElements(env, colors, NULL);
+      jfloat *arg_data = (*env)->GetFloatArrayElements(env, args, NULL);
+      if (!op_data || !color_data || !arg_data) {
+        if (op_data)
+          (*env)->ReleaseIntArrayElements(env, ops, op_data, JNI_ABORT);
+        if (color_data)
+          (*env)->ReleaseIntArrayElements(env, colors, color_data, JNI_ABORT);
+        if (arg_data)
+          (*env)->ReleaseFloatArrayElements(env, args, arg_data, JNI_ABORT);
+        (*env)->PopLocalFrame(env, NULL);
+        return 0;
+      }
+      for (jsize j = 0; j < count; j++) {
+        const EidosDrawCommand *draw = &d->commands[j];
+        op_data[j] = (jint)draw->op;
+        color_data[j] = (jint)draw->color;
+        memcpy(arg_data + j * 8, draw->args, sizeof(draw->args));
+        if (draw->text.len) {
+          jbyteArray text = bytes(env, draw->text);
+          if (text) {
+            (*env)->SetObjectArrayElement(env, texts, j, text);
+            (*env)->DeleteLocalRef(env, text);
+          }
+        }
+        if ((*env)->ExceptionCheck(env))
+          break;
+      }
+      (*env)->ReleaseIntArrayElements(env, ops, op_data, 0);
+      (*env)->ReleaseIntArrayElements(env, colors, color_data, 0);
+      (*env)->ReleaseFloatArrayElements(env, args, arg_data, 0);
+      if ((*env)->ExceptionCheck(env)) {
+        (*env)->PopLocalFrame(env, NULL);
+        return 0;
+      }
+      (*env)->CallVoidMethod(env, self, drawing, (jint)c->id, d->width,
+                             d->height, ops, colors, args, texts);
+      (*env)->PopLocalFrame(env, NULL);
+      if ((*env)->ExceptionCheck(env))
+        return 0;
+      continue;
+    }
     if (c->op == EIDOS_SET_APPEARANCE) {
       const EidosAppearance *a = &c->appearance;
       (*env)->CallVoidMethod(env, self, appearance, (jint)c->id, (jint)a->mask,
@@ -99,17 +182,17 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
                              a->border_width, a->corner_radius, a->opacity,
                              (jboolean)a->enabled, a->android_elevation);
       if ((*env)->ExceptionCheck(env))
-        return;
+        return 0;
       continue;
     }
     jbyteArray text = bytes(env, c->text);
     if ((*env)->ExceptionCheck(env))
-      return;
+      return 0;
     jbyteArray label = bytes(env, c->label);
     if ((*env)->ExceptionCheck(env)) {
       if (text)
         (*env)->DeleteLocalRef(env, text);
-      return;
+      return 0;
     }
     (*env)->CallVoidMethod(env, self, apply, (jint)c->op, (jint)c->id,
                            (jint)c->parent, (jint)c->kind, text, label,
@@ -119,8 +202,9 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_updates(JNIEnv *env,
     if (label)
       (*env)->DeleteLocalRef(env, label);
     if ((*env)->ExceptionCheck(env))
-      return;
+      return 0;
   }
+  return (jint)batch.len;
 }
 typedef struct {
   JNIEnv *env;
@@ -191,4 +275,21 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_layout(
   (*env)->ReleaseIntArrayElements(env, ids, iddata, 0);
   (*env)->ReleaseFloatArrayElements(env, frames, data, 0);
   (*env)->CallVoidMethod(env, self, apply, ids, frames);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_eidos_EidosHost_scroll(JNIEnv *env, jobject self, jlong value, jint id,
+                                jdouble offset, jfloat width, jfloat height) {
+  (void)self;
+  check(env, app(value),
+        eidos_ui_scroll(app(value), (uint32_t)id, offset, width, height));
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosHost_pointer(
+    JNIEnv *env, jobject self, jlong value, jint id, jint phase, jlong pointer,
+    jfloat x, jfloat y, jint buttons, jint modifiers) {
+  (void)self;
+  check(env, app(value),
+        eidos_ui_pointer(app(value), (uint32_t)id, (uint32_t)phase,
+                         (uint64_t)pointer, x, y, (uint32_t)buttons,
+                         (uint32_t)modifiers));
 }

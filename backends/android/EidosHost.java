@@ -20,7 +20,7 @@ public final class EidosHost extends Activity {
   static { System.loadLibrary("eidos_app"); }
   private long app;
   private NativeContainer root;
-  private static final class NativeContainer extends FrameLayout {
+  static final class NativeContainer extends FrameLayout {
     NativeContainer(android.content.Context context) { super(context); }
     void move(View child, int index) {
       detachViewFromParent(child);
@@ -29,11 +29,12 @@ public final class EidosHost extends Activity {
       invalidate();
     }
   }
-  private boolean applying, enabledDirty;
+  private boolean applying, enabledDirty, pumping, scrollScheduled;
+  private final HashMap<Integer, double[]> pendingScroll = new HashMap<>();
   private static final class Node {
     View view;
     int parent, kind;
-    float x, y, width, height;
+    float x, y, width, height, reportedWidth = -1, reportedHeight = -1;
     TextWatcher watcher;
     Drawable background;
     ColorStateList textColors, thumbTint, trackTint;
@@ -47,7 +48,11 @@ public final class EidosHost extends Activity {
   private native void destroy(long app);
   private native void event(long app, int id, int kind, byte[] text,
                             boolean checked);
-  private native void updates(long app);
+  private native int updates(long app);
+  private native void scroll(long app, int id, double offset, float width,
+                             float height);
+  private native void pointer(long app, int id, int phase, long pointer,
+                              float x, float y, int buttons, int modifiers);
   private native void layout(long app, float width, float height);
   private static String decode(byte[] text) {
     return text == null ? "" : new String(text, StandardCharsets.UTF_8);
@@ -89,6 +94,10 @@ public final class EidosHost extends Activity {
     if (node.view instanceof Switch)
       ((Switch)node.view).setOnCheckedChangeListener(null);
     node.view.setOnClickListener(null);
+    if (node.view instanceof NativeVirtualList)
+      ((NativeVirtualList)node.view).changed = null;
+    if (node.view instanceof NativeCanvas)
+      ((NativeCanvas)node.view).pointer = null;
   }
   // The C shim consumes one typed Rust command batch synchronously on the UI
   // thread.
@@ -126,6 +135,23 @@ public final class EidosHost extends Activity {
         toggle.setChecked(checked);
         node.view = toggle;
         break;
+      case 7:
+        NativeVirtualList virtual = new NativeVirtualList(this);
+        virtual.changed = (offset, width,
+                           height) -> queueScroll(id, offset, width, height);
+        node.view = virtual;
+        break;
+      case 8:
+        NativeCanvas canvas = new NativeCanvas(this);
+        canvas.setContentDescription(label.isEmpty() ? text : label);
+        canvas.pointer = (phase, pointerId, x, y, buttons, modifiers) -> {
+          if (applying || app == 0 || !nodes.containsKey(id))
+            return;
+          pointer(app, id, phase, pointerId, x, y, buttons, modifiers);
+          flush();
+        };
+        node.view = canvas;
+        break;
       case 6:
         node.view = new ScrollView(this);
         break;
@@ -153,6 +179,8 @@ public final class EidosHost extends Activity {
       nodes.put(id, node);
       ViewGroup container =
           parent < 0 ? root : (ViewGroup)nodes.get(parent).view;
+      if (container instanceof NativeVirtualList)
+        container = ((NativeVirtualList)container).rows;
       ViewGroup.LayoutParams params = container instanceof ScrollView
                                           ? new ScrollView.LayoutParams(0, 0)
                                           : new FrameLayout.LayoutParams(0, 0);
@@ -184,6 +212,7 @@ public final class EidosHost extends Activity {
         disconnect(node);
         ((ViewGroup)node.view.getParent()).removeView(node.view);
         nodes.remove(id);
+        pendingScroll.remove(id);
       } else if (op == 2 && node.view instanceof TextView) {
         TextView field = (TextView)node.view;
         if (!field.getText().toString().equals(text))
@@ -283,17 +312,59 @@ public final class EidosHost extends Activity {
         node.view.setEnabled(enabled);
     }
   }
+  private void queueScroll(int id, double offset, float width, float height) {
+    if (applying)
+      return;
+    pendingScroll.put(id, new double[] {offset, width, height});
+    if (scrollScheduled)
+      return;
+    scrollScheduled = true;
+    root.post(() -> {
+      scrollScheduled = false;
+      HashMap<Integer, double[]> pending = new HashMap<>(pendingScroll);
+      pendingScroll.clear();
+      if (app == 0)
+        return;
+      for (java.util.Map.Entry<Integer, double[]> entry : pending.entrySet())
+        if (nodes.containsKey(entry.getKey())) {
+          double[] v = entry.getValue();
+          scroll(app, entry.getKey(), v[0], (float)v[1], (float)v[2]);
+          flush();
+        }
+    });
+  }
+  public void virtualMetrics(int id, double extent, double offset) {
+    ((NativeVirtualList)nodes.get(id).view).metrics(extent, offset);
+  }
+  public void drawing(int id, float width, float height, int[] ops,
+                      int[] colors, float[] args, byte[][] texts) {
+    ((NativeCanvas)nodes.get(id).view)
+        .replace(width, height, ops, colors, args, texts);
+  }
   private void flush() {
+    if (pumping)
+      return;
+    pumping = true;
     applying = true;
     try {
-      updates(app);
-      if (enabledDirty) {
-        updateEnabled();
-        enabledDirty = false;
+      for (int pass = 0; pass < 64; pass++) {
+        int count = updates(app);
+        if (enabledDirty) {
+          updateEnabled();
+          enabledDirty = false;
+        }
+        boolean viewportChanged = reportViewports();
+        if (count == 0 && pass > 0 && !viewportChanged)
+          return;
+        performLayout();
       }
-      arrange();
+      root.post(() -> {
+        if (app != 0)
+          flush();
+      });
     } finally {
       applying = false;
+      pumping = false;
     }
   }
   public float[] measure(int id, float width, float height) {
@@ -325,6 +396,8 @@ public final class EidosHost extends Activity {
           height = Math.round(n.height * density);
       int left = Math.round((n.x - (parent == null ? 0 : parent.x)) * density),
           top = Math.round((n.y - (parent == null ? 0 : parent.y)) * density);
+      if (parent != null && parent.view instanceof NativeVirtualList)
+        top += parent.view.getScrollY();
       FrameLayout.LayoutParams p =
           (FrameLayout.LayoutParams)n.view.getLayoutParams();
       if (p.width == width && p.height == height && p.leftMargin == left &&
@@ -335,12 +408,41 @@ public final class EidosHost extends Activity {
       p.leftMargin = left;
       p.topMargin = top;
       n.view.setLayoutParams(p);
+      if (n.view instanceof NativeVirtualList)
+        n.view.layout(left, top, left + width, top + height);
     }
   }
   private void arrange() {
+    if (pumping)
+      return;
+    performLayout();
+    flush();
+  }
+  private void performLayout() {
     if (app == 0 || root.getWidth() == 0)
       return;
     float density = getResources().getDisplayMetrics().density;
-    layout(app, root.getWidth() / density, root.getHeight() / density);
+    boolean wasApplying = applying;
+    applying = true;
+    try {
+      layout(app, root.getWidth() / density, root.getHeight() / density);
+    } finally {
+      applying = wasApplying;
+    }
+  }
+  private boolean reportViewports() {
+    boolean changed = false;
+    for (java.util.Map.Entry<Integer, Node> entry : nodes.entrySet()) {
+      Node n = entry.getValue();
+      if (n.kind == 7 && n.width > 0 && n.height > 0 &&
+          (n.reportedWidth != n.width || n.reportedHeight != n.height)) {
+        changed = true;
+        n.reportedWidth = n.width;
+        n.reportedHeight = n.height;
+        scroll(app, entry.getKey(), ((NativeVirtualList)n.view).offset, n.width,
+               n.height);
+      }
+    }
+    return changed;
   }
 }

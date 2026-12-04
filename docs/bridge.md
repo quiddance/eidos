@@ -20,6 +20,22 @@ Native button, text-edit, and toggle events call `eidos_ui_event`. Rust validate
 
 The host invalidates measurements when system font metrics or scale change. An unchanged layout returns an empty frame batch. Idle applications do not need to poll the bridge each frame.
 
+## Virtual lists
+
+`EIDOS_UI_VIRTUAL_LIST` owns the currently mounted row views. The host sends its logical scroll offset and viewport size through `eidos_ui_scroll`. `EIDOS_SET_VIRTUAL` supplies the estimated content extent and any offset correction after native row measurement. Offsets and extents use 64-bit floating-point values; row frames stay close to the viewport even for large collections.
+
+Rows do not need declared heights. Layout measures the mounted rows, updates the height index, and may enqueue another batch to fill the viewport or preserve the visible anchor. Apply the returned frames before draining that batch. Continue applying updates and layout until they settle. Defer scroll callbacks produced by native geometry changes so they cannot reenter Rust.
+
+The native scroll surface can use a bounded physical track. Convert scrollbar positions to logical offsets, and add the current physical offset when placing a direct row child. Pointer and wheel movement should retain the platform's logical distance. Native hosts clip rows to the viewport.
+
+## Retained drawings
+
+`EIDOS_UI_CANVAS` receives `EIDOS_SET_DRAWING` commands. Each drawing has a logical width and height, an array of numeric drawing operations, and borrowed UTF-8 text. Copy the operations and text before another mutating bridge call. Replay the copy during native painting; painting does not call into Rust.
+
+Fit the drawing proportionally inside the canvas and center it in the available space. Colors use packed RGBA. Text positions refer to the top-left of the text box. Paths use nonzero winding and are consumed by fill, stroke, or clip. Save and restore scope transforms and clipping.
+
+Send local native pointer coordinates through `eidos_ui_pointer`. Rust maps them to drawing coordinates and tracks presses through release or cancellation. Disconnect native callbacks when removing a canvas. An accessible canvas label describes the surface; application controls provide access to the content and actions within it.
+
 ## Ownership and failures
 
 Create, update, and destroy an application on the same UI thread. Callbacks cannot reenter that application while a bridge call is active. Signals and UI handles stay on that thread; background work must deliver its result there before changing state.

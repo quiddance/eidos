@@ -12,6 +12,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: python3 scripts/test_build.py
+      - run: python3 benchmarks/test_aggregate.py
   apple:
     runs-on: macos-latest
     strategy:

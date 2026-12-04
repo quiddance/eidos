@@ -2,7 +2,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "canvas.h"
 #include "eidos_ui.h"
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 #include <windows.h>
@@ -18,11 +20,21 @@ struct EidosHost {
     HFONT customFont = nullptr;
     HBRUSH background = nullptr;
     WNDPROC original = nullptr;
+    EidosVirtual virtualInfo{};
+    NativeDrawing drawing;
+    float sentWidth = -1, sentHeight = -1;
+    bool viewportPending = false;
+    bool pointerActive = false;
+    double requestedOffset = 0;
+    double wheelRemainder = 0;
   };
   EidosUi *app;
   HWND root;
   HFONT font = nullptr;
   bool applying = false;
+  bool settling = false;
+  bool pending = false;
+  ULONG_PTR graphicsToken = 0;
   std::unordered_map<uint32_t, Node> nodes;
   EidosHost(HWND, EidosUi *);
   ~EidosHost();
@@ -42,4 +54,7 @@ struct EidosHost {
   HBRUSH color(HWND, HDC);
   void paint(Node &, HDC, bool);
   void release(Node &);
+  void schedule();
+  void pump();
+  void pointer(Node &, UINT, WPARAM, LPARAM);
 };

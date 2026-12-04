@@ -39,7 +39,7 @@ def apple(source, target):
     library = rust(source, triple)
     sdk_path = capture('xcrun', '--sdk', sdk, '--show-sdk-path')
     build = source / 'build'; build.mkdir(exist_ok=True)
-    native_sources = [source / 'main.swift']
+    native_sources = sorted(source.glob('*.swift'))
     bridge_header = source / 'eidos_ui.h'
     bundle = build / 'Eidos.app'; bundle.mkdir(exist_ok=True)
     executable = bundle / 'Eidos'
@@ -84,7 +84,7 @@ def android(source):
     tools = latest(sdk / 'build-tools')
     android_jar = latest(sdk / 'platforms') / 'android.jar'
     classes = build / 'classes'; classes.mkdir(exist_ok=True)
-    run('javac', '-source', '8', '-target', '8', '-classpath', android_jar, '-d', classes, source / 'EidosHost.java')
+    run('javac', '-source', '8', '-target', '8', '-classpath', android_jar, '-d', classes, *sorted(source.glob('*.java')))
     run(tools / 'd8', '--lib', android_jar, '--min-api', '26', '--output', build, *classes.rglob('*.class'))
     apk = build / 'Eidos.apk'
     resources = build / 'resources.zip'

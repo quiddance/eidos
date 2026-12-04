@@ -145,3 +145,60 @@ Taffy calculates layout from native intrinsic measurements. Layout and appearanc
 `Ui::inspect()` returns an explicit snapshot with control IDs, parent IDs, text, and Rust source locations. It is separate from the update path and does not expose a reactive graph to application code.
 
 The [task manager](../../examples/rust-task-manager), [profile form](../../examples/rust-form), and [appearance app](../../examples/rust-appearance) show these APIs together.
+
+## Variable-height virtual lists
+
+`virtual_list` mounts the visible rows plus an overscan margin. Native text and control measurements determine each row's height. An estimate reserves space for rows that have not been measured; it is not a fixed item height.
+
+```rust
+use eidos::{signal, style, Ui, VirtualOptions, VirtualSource};
+let records = signal((0..1000usize).collect::<Vec<_>>());
+let source = VirtualSource::signal(records.clone(), |id| *id);
+let mut ui = Ui::new("Records", "dev.example.records", 400., 600.);
+let list = ui.virtual_list(
+    style! { grow: 1 },
+    VirtualOptions::default(),
+    source,
+    |ui, record| {
+        ui.text(move || format!("Record {}", record.get()));
+    },
+);
+list.scroll_to_index(500);
+```
+
+`VirtualSource::signal` and `VirtualSource::memo` automatically observe collection changes. They clone only the rows needed for the current window. A model change may scan the collection to find the previous visible key; scrolling does not scan it. Keys must be unique. A retained visible key keeps its native views, subscriptions, and local state when items move or change.
+
+For generated or externally indexed datasets, use `VirtualSource::new(count, item_at, key)`. Read a reactive revision signal in `count` when the provider changes without changing length. Add `with_locator` to map a retained key back to its new index after filtering or reordering. Without a locator, data changes preserve the visible index instead. The records explorer generates up to a million rows this way without allocating a million records.
+
+Rows that leave the overscan window are removed and their scopes are disposed. Store durable edits and selection in application signals or the source model. A field in an offscreen row loses native focus when that row unmounts. Mounted rows keep native keyboard and accessibility behavior.
+
+Measured heights have a one-logical-pixel minimum in the scroll index. The default estimate is 48 points and overscan is two rows; configure these through `VirtualOptions`. Width changes remeasure the visible window while preserving its first visible row and offset within that row. Unmeasured destinations use estimated offsets and refine after mounting. Native scroll tracks remain bounded while the shared index uses double-precision offsets, so million-row lists do not require enormous native views.
+
+## Retained drawing
+
+`canvas` accepts an accessible label, a reactive drawing closure, and a pointer handler. The closure builds a retained display list when its signals change. Native hosts copy that list and paint it without calling Rust during painting.
+
+```rust
+use eidos::{Color, Drawing, PointerPhase};
+let canvas = ui.canvas(
+    "Sales chart; use the adjacent month controls for keyboard navigation",
+    || {
+        let mut drawing = Drawing::new(800., 600.);
+        drawing.fill_round_rect([20., 20., 240., 120.], 12., Color(0x2659b3ff));
+        drawing.text([36., 40.], 24., Color(0xffffffff), "Sales");
+        drawing
+    },
+    |event| {
+        if event.phase == PointerPhase::Down {
+            println!("Chart position: {}, {}", event.x, event.y);
+        }
+    },
+);
+canvas.style(|| style! { grow: 1, shrink: 1 });
+```
+
+Drawing supports filled and stroked rectangles, rounded rectangles, ellipses, lines, text, and paths with line, quadratic, or cubic segments. Use `save`/`restore` around transforms and clipping. Start each path with `begin_path` and `move_to`, then consume it with `fill_path`, `stroke_path`, or `clip_path` before another drawing operation. Save/restore calls must balance. Colors use the same packed RGBA format as widget styles; text uses the native system font with a top-left position. Drawing text is single-line and rejects CR, LF, and NUL; use native text widgets for wrapped paragraphs. Stroke widths must be positive.
+
+The native canvas fits the drawing's view box with centered Contain scaling. Pointer coordinates are converted back to that view box. Presses in the letterbox area are ignored; captured moves and releases can lie outside the box. Pointer events include phase, pointer ID, button bits, and modifier bits. Provide native controls for equivalent accessible interactions: individual drawn shapes are not separate accessibility elements.
+
+See the [records explorer](../../examples/rust-virtual-records) and [drawing studio](../../examples/rust-drawing-studio) for complete applications.

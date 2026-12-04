@@ -70,6 +70,10 @@ final class EidosHost: NSObject {
   #endif
   var enabledDirty = false
   var applying = false
+  var pumping = false
+  var pendingScroll: [UInt32: (Double, CGFloat, CGFloat)] = [:]
+  var scrollScheduled = false
+  var reportedViewports: [UInt32: CGSize] = [:]
   override init() {
     guard let created = eidos_app_create() else { fatalError("Could not create Eidos application") }
     app = created
@@ -105,6 +109,8 @@ final class EidosHost: NSObject {
         field.tag = Int(command.id)
         field.delegate = self
         view = field
+      case 7: view = NativeVirtualList(frame: .zero)
+      case 8: view = NativeCanvas(frame: .zero)
       case 6:
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -146,12 +152,35 @@ final class EidosHost: NSObject {
         toggle.control.isOn = command.checked != 0
         toggle.control.addTarget(self, action: #selector(changed(_:)), for: .valueChanged)
         view = toggle
+      case 7: view = NativeVirtualList(frame: .zero)
+      case 8: view = NativeCanvas(frame: .zero)
       case 6: view = UIScrollView()
       default: view = UIView()
       }
       view.tag = Int(command.id)
       view.accessibilityIdentifier = view is NativeToggle ? nil : "eidos-\(command.id)"
     #endif
+    if let canvas = view as? NativeCanvas {
+      #if os(macOS)
+        canvas.setAccessibilityElement(true)
+        canvas.setAccessibilityLabel(label.isEmpty ? text : label)
+      #else
+        canvas.accessibilityLabel = label.isEmpty ? text : label
+      #endif
+      canvas.pointer = { [weak self] phase, pointer, point, buttons, modifiers in
+        guard let self, !self.applying, self.views[command.id] != nil else { return }
+        self.check(
+          eidos_ui_pointer(
+            self.app, command.id, phase, pointer, Float(point.x), Float(point.y), buttons, modifiers
+          ))
+        self.flush()
+      }
+    }
+    if let virtual = view as? NativeVirtualList {
+      virtual.changed = { [weak self] offset, width, height in
+        self?.queueScroll(command.id, offset, width, height)
+      }
+    }
     precondition(views[command.id] == nil, "Duplicate native node")
     views[command.id] = view
     kinds[command.id] = command.kind
@@ -174,7 +203,9 @@ final class EidosHost: NSObject {
     parents[command.id] = command.parent
     let parent = command.parent < 0 ? root : views[UInt32(command.parent)]!
     #if os(macOS)
-      if let scroll = parent as? NSScrollView {
+      if let virtual = parent as? NativeVirtualList {
+        virtual.rows.addSubview(view)
+      } else if let scroll = parent as? NSScrollView {
         scroll.documentView = view
       } else {
         parent.addSubview(view)
@@ -201,6 +232,10 @@ final class EidosHost: NSObject {
         control.removeTarget(self, action: nil, for: .allEvents)
       }
     #endif
+    (view as? NativeVirtualList)?.changed = nil
+    (view as? NativeCanvas)?.pointer = nil
+    reportedViewports.removeValue(forKey: id)
+    pendingScroll.removeValue(forKey: id)
     view.removeFromSuperview()
     kinds.removeValue(forKey: id)
     parents.removeValue(forKey: id)
@@ -238,7 +273,35 @@ final class EidosHost: NSObject {
     }
     flush()
   }
+  func queueScroll(_ id: UInt32, _ offset: Double, _ width: CGFloat, _ height: CGFloat) {
+    guard !applying else { return }
+    pendingScroll[id] = (offset, width, height)
+    guard !scrollScheduled else { return }
+    scrollScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scrollScheduled = false
+      let pending = self.pendingScroll
+      self.pendingScroll.removeAll()
+      for (id, value) in pending where self.views[id] != nil {
+        self.check(eidos_ui_scroll(self.app, id, value.0, Float(value.1), Float(value.2)))
+        self.flush()
+      }
+    }
+  }
   func flush() {
+    guard !pumping else { return }
+    pumping = true
+    defer { pumping = false }
+    for pass in 0..<64 {
+      let count = applyUpdates()
+      let viewportChanged = reportViewports()
+      if count == 0 && pass > 0 && !viewportChanged { return }
+      performLayout()
+    }
+    DispatchQueue.main.async { [weak self] in self?.flush() }
+  }
+  @discardableResult func applyUpdates() -> Int {
     applying = true
     defer { applying = false }
     var batch = EidosCommands()
@@ -261,6 +324,15 @@ final class EidosHost: NSObject {
             }
             if let label = views[command.id] as? UILabel { label.text = text }
             if let button = views[command.id] as? UIButton { button.setTitle(text, for: .normal) }
+          #endif
+        case 6: (views[command.id] as! NativeVirtualList).setMetrics(command.virtual_info)
+        case 7:
+          let canvas = views[command.id] as! NativeCanvas
+          canvas.drawing.replace(command.drawing)
+          #if os(macOS)
+            canvas.needsDisplay = true
+          #else
+            canvas.setNeedsDisplay()
           #endif
         case 5: applyAppearance(command.id, command.appearance)
         case 4:
@@ -292,9 +364,17 @@ final class EidosHost: NSObject {
       updateEnabled()
       enabledDirty = false
     }
-    layout()
+    return batch.len
   }
   func layout() {
+    guard !pumping else { return }
+    performLayout()
+    flush()
+  }
+  func performLayout() {
+    let wasApplying = applying
+    applying = true
+    defer { applying = wasApplying }
     guard root.bounds.width > 0 else { return }
     var frames = EidosFrames()
     check(
@@ -324,17 +404,40 @@ final class EidosHost: NSObject {
       for frame in changes {
         let parentID = parents[frame.id] ?? -1
         let parentFrame = parentID < 0 ? nil : self.frames[UInt32(parentID)]
-        let rect = CGRect(
+        var rect = CGRect(
           x: CGFloat(frame.x - (parentFrame?.x ?? 0)), y: CGFloat(frame.y - (parentFrame?.y ?? 0)),
           width: CGFloat(frame.width), height: CGFloat(frame.height))
+        if parentID >= 0, let virtual = views[UInt32(parentID)] as? NativeVirtualList {
+          rect.origin.y += virtual.physicalOffset
+        }
         views[frame.id]?.frame = rect
         #if !os(macOS)
-          if parentID >= 0, let scroll = views[UInt32(parentID)] as? UIScrollView {
+          if parentID >= 0, kinds[UInt32(parentID)] != 7,
+            let scroll = views[UInt32(parentID)] as? UIScrollView
+          {
             scroll.contentSize = CGSize(width: rect.maxX, height: rect.maxY)
           }
         #endif
       }
     }
+  }
+  func reportViewports() -> Bool {
+    var changed = false
+    for (id, view) in views where kinds[id] == 7 {
+      let virtual = view as! NativeVirtualList
+      #if os(macOS)
+        let size = virtual.contentView.bounds.size
+      #else
+        let size = virtual.bounds.size
+      #endif
+      if size.width > 0 && size.height > 0 && reportedViewports[id] != size {
+        changed = true
+        reportedViewports[id] = size
+        check(
+          eidos_ui_scroll(app, id, virtual.logicalOffset, Float(size.width), Float(size.height)))
+      }
+    }
+    return changed
   }
   func applyAppearance(_ id: UInt32, _ style: EidosAppearance) {
     guard let view = views[id] else { preconditionFailure("Missing appearance target") }
@@ -454,6 +557,7 @@ final class EidosHost: NSObject {
         current = parents[UInt32(current)] ?? -1
       }
       #if os(macOS)
+        (view as? NativeCanvas)?.enabled = enabled
         if let control = view as? NSControl, control.isEnabled != enabled {
           control.isEnabled = enabled
         }

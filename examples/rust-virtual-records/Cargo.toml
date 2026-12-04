@@ -1,0 +1,14 @@
+[package]
+name = "eidos-virtual-records"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Virtual Records"
+identifier = "dev.eidos.virtualrecords"
+width = 420
+height = 800

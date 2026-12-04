@@ -1,0 +1,14 @@
+[package]
+name = "eidos-drawing-studio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Drawing Studio"
+identifier = "dev.eidos.drawingstudio"
+width = 900
+height = 800

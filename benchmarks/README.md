@@ -16,3 +16,57 @@ The layout suite alternates the viewport width of a Taffy tree with fixed-size l
 Each JSON report contains workload parameters, raw sample durations in nanoseconds, mean and percentile summaries, the OS and architecture, compiler information, and Git revision metadata. The report marks frame presentation and native baselines as unverified. These measurements exclude native drawing, compositor presentation, input latency, and dropped frames; they cannot establish a refresh-rate guarantee.
 
 Measure native presentation with the platform profiler while running a generated app. The [native performance lab](../examples/rust-performance-lab) lets you create 100, 1,000, or 10,000 native rows, update one or all of them, reorder them, and mount or remove the collection. Windows limits this unvirtualized workload to 1,000 rows because each row consumes native window handles. Its displayed timings cover Rust propagation and command queuing; native application of those commands and frame presentation happen afterward. Keep the same hardware, display refresh rate, build configuration, and workload when comparing results.
+
+## Native comparisons
+
+The [native fixture](../examples/rust-native-bench) uses the production virtual-list and retained-canvas APIs. Independent platform fixtures use the same text, viewport dimensions, drawing primitives, and operation sequences. List cases cover 1,000, 100,000, and 1,000,000 variable-height records. Drawing cases contain 100, 1,000, or 10,000 groups.
+
+List durations include CPU work for updating the visible native views and measuring/layout. Drawing reports separate retained-list updates from offscreen bitmap replay. Neither measures compositor presentation. Reports include mounted rows, total native view counts, and bitmap comparison metrics. The independent baseline calls platform drawing APIs directly.
+
+On macOS, prepare the fixture and run both implementations:
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-native-bench/Cargo.toml --target macos --out /tmp/eidos-native-bench
+python3 benchmarks/native/apple/run.py /tmp/eidos-native-bench /tmp/macos-comparison.json
+```
+
+For an iOS or iPadOS simulator, prepare and build the fixture for that target, then pass its simulator identifier with `--udid` to the Apple runner. The runner restores the normal application after the comparison.
+
+On a Linux desktop with GTK 4 development packages:
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-native-bench/Cargo.toml --target linux --out /tmp/eidos-native-bench
+python3 scripts/build.py linux /tmp/eidos-native-bench
+python3 benchmarks/native/linux/run.py > /tmp/linux-native.json
+python3 benchmarks/native/linux/run-eidos.py /tmp/eidos-native-bench > /tmp/linux-eidos.json
+```
+
+On Windows, use a Visual Studio Developer PowerShell with Rust and Python available:
+
+```powershell
+cargo run -p eidos-cli -- build examples/rust-native-bench/Cargo.toml --target windows --out C:/eidos-native-bench
+python scripts/build.py windows C:/eidos-native-bench
+./benchmarks/native/windows/run.ps1 -Output C:/windows-native.json
+./benchmarks/native/windows/run.ps1 -Source C:/eidos-native-bench -Output C:/windows-eidos.json
+```
+
+For Android, set up the SDK and NDK as described in the [platform guide](../docs/platforms.md). Replace `DEVICE_SERIAL` with the identifier from `adb devices`:
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-native-bench/Cargo.toml --target android --out /tmp/eidos-native-bench
+python3 scripts/build.py android /tmp/eidos-native-bench
+python3 benchmarks/native/android/run.py /tmp/eidos-native-bench DEVICE_SERIAL /tmp/android-comparison.json
+```
+
+The Android runner installs the comparison app, collects its report, and restores the normal fixture APK. Keep the device available until it finishes.
+
+Combine reports into raw JSON and a compact table:
+
+```sh
+python3 benchmarks/aggregate.py \
+  macos=/tmp/macos-comparison.json \
+  linux=/tmp/linux-native.json linux=/tmp/linux-eidos.json \
+  --output /tmp/eidos-comparison.json --markdown /tmp/eidos-comparison.md
+```
+
+Input labels are explicit: `macos`, `ios`, `ipados`, `windows`, `linux`, or `android`. The aggregator accepts individual reports and paired `{baseline, eidos}` reports. It preserves raw samples and case metadata, calculates nearest-rank p50/p95/p99, and compares only matching workload dimensions and environment metadata. Missing or different device/build environments produce summaries without a ratio. A ratio above 1 means Eidos took longer than the native baseline for that measurement.

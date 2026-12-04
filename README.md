@@ -64,6 +64,8 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 | [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
 | [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
+| [Virtual records](examples/rust-virtual-records) | Browse a million records, expand wrapped rows, filter, reverse, and jump to an item |
+| [Drawing studio](examples/rust-drawing-studio) | Select chart data with a pointer or native controls and change a retained drawing |
 
 Each app runs without an account or remote service. Data lives in memory and resets when the app closes.
 
@@ -73,6 +75,10 @@ The generated project contains native host source, an ABI header, and packaging 
 
 `Ui::inspect()` returns an explicit snapshot for inspection tools, including source locations. See the [bridge guide](docs/bridge.md) for ownership and update ordering.
 
-Eidos currently provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. Collections instantiate all their rows. Use bounded data sets until native virtualization is available. Navigation, asynchronous dispatch, persistence, rich text, and additional controls need application code or further framework APIs.
+Use `virtual_list` for large collections. It mounts the visible rows plus an overscan margin and measures their content through the native toolkit. Rows can wrap or expand without a declared item height. `VirtualSource::signal` and `VirtualSource::memo` work with reactive collections; indexed providers can generate records on demand. Keep edits and selection in application state so they survive a row leaving the viewport.
+
+Use `canvas` for custom drawing alongside native controls. A reactive closure builds a retained `Drawing` with shapes, paths, text, transforms, and clipping. Native paint callbacks replay it without calling Rust. Pointer events use the drawing's logical coordinates. Supply an accessible label and native controls or text for interactions and information within the drawing.
+
+Eidos also provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. `for_each_keyed` instantiates every row; choose it for bounded collections that need to stay mounted. Navigation, asynchronous dispatch, persistence, rich text, and additional controls need application code or further framework APIs.
 
 The [performance guide](benchmarks/README.md) explains how to measure framework work. Display presentation also depends on the native toolkit and compositor; a fast layout calculation alone cannot establish a frame-rate guarantee.

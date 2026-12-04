@@ -14,6 +14,9 @@ members = [
     "examples/rust-appearance",
     "examples/rust-showcase",
     "examples/rust-performance-lab",
+    "examples/rust-virtual-records",
+    "examples/rust-drawing-studio",
+    "examples/rust-native-bench",
 ]
 resolver = "2"
 

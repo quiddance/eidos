@@ -9,8 +9,8 @@ typedef struct EidosUi EidosUi;
 typedef struct { const uint8_t *data; size_t len; } EidosBytes;
 typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
-enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6 };
-enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5 };
+enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8 };
+enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
@@ -23,6 +23,44 @@ typedef struct {
   float android_elevation;
   uint32_t macos_bezel_style;
 } EidosAppearance;
+/* A logical scroll range; native hosts keep their physical scroll track bounded.
+ * Virtual rows are direct children of the viewport, with rebased frame positions:
+ * row_y - viewport_y is prefix_height(index) - logical_offset. A native scroll
+ * document adds its own physical scroll offset when positioning these children. */
+typedef struct {
+  double extent, offset;
+  float viewport_height;
+  uint64_t item_count;
+} EidosVirtual;
+enum {
+  EIDOS_DRAW_SAVE=0, EIDOS_DRAW_RESTORE=1, EIDOS_DRAW_TRANSFORM=2,
+  EIDOS_DRAW_CLIP_RECT=3, EIDOS_DRAW_FILL_RECT=4, EIDOS_DRAW_STROKE_RECT=5,
+  EIDOS_DRAW_FILL_ROUND_RECT=6, EIDOS_DRAW_STROKE_ROUND_RECT=7,
+  EIDOS_DRAW_FILL_ELLIPSE=8, EIDOS_DRAW_STROKE_ELLIPSE=9,
+  EIDOS_DRAW_PATH_BEGIN=10, EIDOS_DRAW_PATH_MOVE=11, EIDOS_DRAW_PATH_LINE=12,
+  EIDOS_DRAW_PATH_QUAD=13, EIDOS_DRAW_PATH_CUBIC=14, EIDOS_DRAW_PATH_CLOSE=15,
+  EIDOS_DRAW_PATH_FILL=16, EIDOS_DRAW_PATH_STROKE=17,
+  EIDOS_DRAW_LINE=18, EIDOS_DRAW_TEXT=19, EIDOS_DRAW_PATH_CLIP=20
+};
+/* args by operation:
+ * transform: a,b,c,d,tx,ty (concat affine); rect/ellipse: x,y,width,height;
+ * stroked rect/ellipse: x,y,width,height,stroke_width;
+ * round rect: x,y,width,height,radius[,stroke_width];
+ * path move/line: x,y; quad: cx,cy,x,y; cubic: c1x,c1y,c2x,c2y,x,y;
+ * path stroke: stroke_width; line: x1,y1,x2,y2,stroke_width;
+ * text: x,y,font_size, with y at the TOP of the text box, native system font.
+ * Text is single-line (no CR/LF/NUL); stroke widths are strictly positive.
+ * Colors are packed 0xRRGGBBAA. Paths use nonzero winding. Path fill/stroke/clip
+ * consume the current path. Drawing is retained; no Rust call occurs while painting.
+ * Save/restore scopes transform and clipping. Lists have balanced save/restore. */
+typedef struct { uint32_t op, color; float args[8]; EidosBytes text; } EidosDrawCommand;
+typedef struct {
+  float width, height;
+  const EidosDrawCommand *commands;
+  size_t len;
+} EidosDrawing;
+enum { EIDOS_POINTER_DOWN=0, EIDOS_POINTER_MOVE=1, EIDOS_POINTER_UP=2,
+       EIDOS_POINTER_CANCEL=3, EIDOS_POINTER_HOVER=4, EIDOS_POINTER_LEAVE=5 };
 typedef struct {
   uint32_t op, id;
   int32_t parent;
@@ -32,6 +70,8 @@ typedef struct {
   uint8_t checked;
   uint32_t index;
   EidosAppearance appearance;
+  EidosVirtual virtual_info;
+  EidosDrawing drawing;
 } EidosCommand;
 typedef struct { const EidosCommand *data; size_t len; } EidosCommands;
 typedef struct { const EidosFrame *data; size_t len; } EidosFrames;
@@ -55,6 +95,17 @@ int32_t eidos_ui_updates(EidosUi *app, EidosCommands *out);
 int32_t eidos_ui_event(EidosUi *app, uint32_t id, uint32_t kind, EidosBytes text, uint8_t checked);
 int32_t eidos_ui_layout(EidosUi *app, float width, float height, EidosUiMeasure measure, void *context, EidosFrames *out);
 int32_t eidos_ui_invalidate_measurements(EidosUi *app);
+/* Scroll offsets are logical f64 values, not the bounded native scrollbar offset.
+ * Report actual viewport width/height. Layout can enqueue new rows and corrected
+ * offsets after native measurement; apply updates and repeat layout until settled.
+ * SET_DRAWING is a borrowed snapshot: copy commands AND text before the next call.
+ * Canvas fitting is centered Contain of its logical viewBox. Pointer x/y are local
+ * native-view logical units; Rust converts them to viewBox coordinates. Capture a
+ * pressed pointer through up/cancel; buttons bits primary=1, secondary=2, middle=4;
+ * modifier bits shift=1, control=2, alt=4, meta=8. */
+int32_t eidos_ui_scroll(EidosUi *app, uint32_t id, double offset, float width, float height);
+int32_t eidos_ui_pointer(EidosUi *app, uint32_t id, uint32_t phase, uint64_t pointer_id,
+                        float x, float y, uint32_t buttons, uint32_t modifiers);
 #ifdef __cplusplus
 }
 #endif

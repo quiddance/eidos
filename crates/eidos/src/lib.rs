@@ -1,4 +1,7 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod drawing;
+mod virtual_list;
+pub use drawing::*;
 pub use eidos_state::{
     batch, effect, memo, on_cleanup, signal, untrack, Effect, Memo, Scope, Signal,
 };
@@ -15,6 +18,7 @@ use taffy::prelude::{
     TaffyTree,
 };
 use taffy::Overflow;
+pub use virtual_list::*;
 
 /// Packed RGBA color, with alpha in the least significant byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +150,7 @@ impl Style {
                 bottom: LengthPercentage::length(self.padding),
             },
             flex_grow: self.grow,
-            flex_shrink: if kind == 6 {
+            flex_shrink: if matches!(kind, 6 | 7) {
                 self.shrink.max(1.)
             } else {
                 self.shrink
@@ -165,7 +169,7 @@ impl Style {
                     .map(Dimension::length)
                     .unwrap_or(Dimension::auto()),
             },
-            overflow: if kind == 6 {
+            overflow: if matches!(kind, 6 | 7) {
                 taffy::Point {
                     x: Overflow::Hidden,
                     y: Overflow::Scroll,
@@ -218,6 +222,8 @@ pub struct Command {
     pub checked: u8,
     pub index: u32,
     pub appearance: Appearance,
+    pub virtual_info: VirtualInfo,
+    pub drawing: DrawingView,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -232,6 +238,7 @@ pub struct Frames {
     pub len: usize,
 }
 pub type Measure = unsafe extern "C" fn(*mut c_void, u32, f32, f32) -> UiSize;
+#[derive(Default)]
 struct OwnedCommand {
     op: u32,
     id: u32,
@@ -242,6 +249,8 @@ struct OwnedCommand {
     checked: bool,
     index: u32,
     appearance: Appearance,
+    virtual_info: VirtualInfo,
+    drawing: Option<Rc<Drawing>>,
 }
 impl OwnedCommand {
     fn view(&self) -> Command {
@@ -255,6 +264,8 @@ impl OwnedCommand {
             checked: self.checked as u8,
             index: self.index,
             appearance: self.appearance,
+            virtual_info: self.virtual_info,
+            drawing: self.drawing.as_ref().map(|d| d.view()).unwrap_or_default(),
         }
     }
 }
@@ -275,6 +286,8 @@ struct Node {
     effects: Vec<Effect>,
     origin: &'static Location<'static>,
     appearance: Appearance,
+    canvas: Option<drawing::CanvasState>,
+    virtual_state: Option<Rc<dyn virtual_list::VirtualDriver>>,
 }
 impl Drop for Node {
     fn drop(&mut self) {
@@ -325,6 +338,7 @@ impl Inner {
                 checked: false,
                 index: 0,
                 appearance: Appearance::default(),
+                ..OwnedCommand::default()
             });
             removed.push(node);
         }
@@ -346,6 +360,7 @@ impl Inner {
                     checked: false,
                     index: 0,
                     appearance: Appearance::default(),
+                    ..OwnedCommand::default()
                 });
             }
         }
@@ -364,6 +379,7 @@ impl Inner {
                     checked: value,
                     index: 0,
                     appearance: Appearance::default(),
+                    ..OwnedCommand::default()
                 });
             }
         }
@@ -516,6 +532,8 @@ impl Ui {
                 effects: Vec::new(),
                 origin: Location::caller(),
                 appearance,
+                canvas: None,
+                virtual_state: None,
             },
         );
         inner.pending.push(OwnedCommand {
@@ -528,6 +546,7 @@ impl Ui {
             checked,
             index: 0,
             appearance: Appearance::default(),
+            ..OwnedCommand::default()
         });
         if appearance.mask != 0 {
             inner.pending.push(OwnedCommand {
@@ -540,6 +559,7 @@ impl Ui {
                 checked: false,
                 index: 0,
                 appearance,
+                ..OwnedCommand::default()
             });
         }
         Element {
@@ -760,6 +780,7 @@ impl Ui {
                             checked: false,
                             index: index as u32,
                             appearance: Appearance::default(),
+                            ..OwnedCommand::default()
                         });
                     }
                     previous_order = ordered;
@@ -843,6 +864,7 @@ impl Element {
                             checked: false,
                             index: 0,
                             appearance,
+                            ..OwnedCommand::default()
                         });
                     }
                 }
@@ -1102,6 +1124,21 @@ pub unsafe extern "C" fn eidos_ui_layout(
             };
             return Ok(());
         }
+        let canvas_sizes: BTreeMap<_, _> = inner
+            .nodes
+            .iter()
+            .filter_map(|(&id, n)| {
+                n.canvas.as_ref().map(|c| {
+                    (
+                        id,
+                        UiSize {
+                            width: c.drawing.view().width,
+                            height: c.drawing.view().height,
+                        },
+                    )
+                })
+            })
+            .collect();
         let invalid_measurement = Cell::new(false);
         inner
             .tree
@@ -1126,6 +1163,9 @@ pub unsafe extern "C" fn eidos_ui_layout(
                             constraint(known.width, available.width),
                             constraint(known.height, available.height),
                         ),
+                        (_, Some(node)) if node.1 == 8 => {
+                            canvas_sizes.get(&node.0).copied().unwrap_or_default()
+                        }
                         _ => UiSize::default(),
                     };
                     if !measured.width.is_finite()
@@ -1186,12 +1226,28 @@ pub unsafe extern "C" fn eidos_ui_layout(
             }
             absolute.insert(id, frame);
         }
+        let virtual_drivers: Vec<_> = inner
+            .nodes
+            .values()
+            .filter_map(|n| n.virtual_state.clone())
+            .collect();
+        let virtual_frames = if virtual_drivers.is_empty() {
+            None
+        } else {
+            Some(absolute.clone())
+        };
         inner.previous = absolute;
         inner.frames = changed;
         *out = Frames {
             data: inner.frames.as_ptr(),
             len: inner.frames.len(),
         };
+        drop(inner);
+        if let Some(frames) = virtual_frames {
+            for driver in virtual_drivers {
+                driver.measured(&frames);
+            }
+        }
         Ok(())
     })
 }
