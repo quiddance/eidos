@@ -1,0 +1,1 @@
+PASS: native drawing selection/button, captured outside drag, retained-copy, clip and alpha pixels

@@ -1,0 +1,37 @@
+{
+  "source_revision": "a6f499f112dbacf80b304d58e8b547dde8a5e671",
+  "dirty": false,
+  "candidate": false,
+  "raw_file": "current-production.json",
+  "warmup": 20,
+  "samples": 200,
+  "counts": [
+    1000,
+    100000,
+    1000000
+  ],
+  "unit": "ns",
+  "process_architecture": "x86_64",
+  "guest_architecture": "arm64",
+  "execution_mode": "emulated",
+  "method": "Independent native and production Eidos windows in one process; alternate which implementation runs first each iteration. Exact quarter/three-quarter index jumps;20warmup pairs then200 measured pairs per count. steady_clock elapsed update/apply/layout; no paint or presentation.",
+  "reproduction": "Run run.ps1 from an x64 MSVC developer shell with -Root pointing to this revision and -Library pointing to its release eidos_native_bench.lib.",
+  "interpretation": "Supplemental ordering diagnostic, not canonical replacement. Absolute native timings drifted substantially from earlier runs. Current p95 ratios vary by count; this does not prove the residual overhead disappeared.",
+  "repository_file_sha256": {
+    "backends/windows/host.h": "307315744f94c0fe033f4e2c202e7724864e08e09b949de3eccf0f658909d94c",
+    "include/eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+    "backends/windows/eidos.manifest": "1f3543bcc792dde20ec1a3548fe7f505fa91b42577fff2b47c7c57c98e862970",
+    "backends/windows/canvas.h": "0e16288dacf77e8641be3bd807ae240a963f426527cc1c01450794dedff57451",
+    "backends/windows/main.cpp": "e72a38b90ed72df2c0ed4335c1067e1b1ae534abb1a2d67bbd9dee7234789ccc"
+  },
+  "executed_launcher": {
+    "name": "run.cmd",
+    "sha256": "6b29992809ce1670d4725ed0e0a8947f67e9990cf71e42aaf8009d74aa4c931d",
+    "archived": false,
+    "note": "Original execution launcher; the published run.ps1 is a portable reproduction replacement, not the launcher used for the recorded samples."
+  },
+  "published_helper_sha256": {
+    "paired.cpp": "a65038258ab0d7f95a6e5af3f44be3386cbde7dd744dd9e0683af866e35bf4d2",
+    "run.ps1": "1adeeb93fc339357224627d90e561dce8f33495cb54f4de1bc5ec22dd2942114"
+  }
+}

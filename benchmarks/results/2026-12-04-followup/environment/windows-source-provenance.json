@@ -1,0 +1,33 @@
+{
+  "revision": "a6f499f112dbacf80b304d58e8b547dde8a5e671",
+  "dirty": false,
+  "tracked_files": 191,
+  "manifest_sha256": "a64c054227a2c628c55782aa43ce0a7610f2c66fcc5fda894953719f0d8a73ec",
+  "verification": "All tracked-file SHA256 hashes matched fresh guest source copy before build. Generated main.cpp, host.h, canvas.h, eidos.manifest and eidos_ui.h matched source bytes before timing.",
+  "generator": "Package-specific cargo clean and fresh CLI rebuild to avoid stale embedded repository path.",
+  "process_architecture": "x86_64",
+  "guest_architecture": "arm64",
+  "execution_mode": "emulated",
+  "generated_files": [
+    {
+      "path": "backends/windows/canvas.h",
+      "sha256": "0e16288dacf77e8641be3bd807ae240a963f426527cc1c01450794dedff57451"
+    },
+    {
+      "path": "backends/windows/eidos.manifest",
+      "sha256": "1f3543bcc792dde20ec1a3548fe7f505fa91b42577fff2b47c7c57c98e862970"
+    },
+    {
+      "path": "backends/windows/host.h",
+      "sha256": "307315744f94c0fe033f4e2c202e7724864e08e09b949de3eccf0f658909d94c"
+    },
+    {
+      "path": "backends/windows/main.cpp",
+      "sha256": "e72a38b90ed72df2c0ed4335c1067e1b1ae534abb1a2d67bbd9dee7234789ccc"
+    },
+    {
+      "path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+    }
+  ]
+}

@@ -1,0 +1,374 @@
+{
+  "revision": "a6f499f112dbacf80b304d58e8b547dde8a5e671",
+  "audit": "On-disk generated sources compared before build; not an independent compiler-input trace. iPad uses the same universal UIKit normal bundle as iPhone.",
+  "benchmark_policy": "Apple runner copies current backend *.swift; Android copies current *.java and bridge.c into temporary project. Raw environment source_fingerprint is a tree fingerprint, not a compiler-input manifest.",
+  "normal_projects": [
+    {
+      "app": "virtual-records",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-virtual-records-macos/Drawing.swift",
+      "repository_path": "backends/apple/Drawing.swift",
+      "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-virtual-records-macos/Measurement.swift",
+      "repository_path": "backends/apple/Measurement.swift",
+      "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-virtual-records-macos/VirtualList.swift",
+      "repository_path": "backends/apple/VirtualList.swift",
+      "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-virtual-records-macos/main.swift",
+      "repository_path": "backends/apple/main.swift",
+      "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-virtual-records-macos/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-virtual-records-ios/Drawing.swift",
+      "repository_path": "backends/apple/Drawing.swift",
+      "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-virtual-records-ios/Measurement.swift",
+      "repository_path": "backends/apple/Measurement.swift",
+      "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-virtual-records-ios/VirtualList.swift",
+      "repository_path": "backends/apple/VirtualList.swift",
+      "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-virtual-records-ios/main.swift",
+      "repository_path": "backends/apple/main.swift",
+      "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-virtual-records-ios/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/AndroidManifest.xml",
+      "repository_path": "backends/android/AndroidManifest.xml",
+      "sha256": "8a1d5a79dc002c413d9fb2fd700f6629f1f3eaa8a723405356220c951d53fb79",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": "Compiler package, absolute activity and title-resource substitutions"
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/EidosHost.java",
+      "repository_path": "backends/android/EidosHost.java",
+      "sha256": "779341009cc8777602df379e44380e106466080c5bed66fb44b0c1b1733ae999",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/NativeCanvas.java",
+      "repository_path": "backends/android/NativeCanvas.java",
+      "sha256": "9e2b730b819c388c6c002978c775c2dfa49b099cc3b0983ce155cfdfba338ccf",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/NativeVirtualList.java",
+      "repository_path": "backends/android/NativeVirtualList.java",
+      "sha256": "75ca76aca6de446c481723451c56941564e927a791d1906b934f24226c2dd616",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/bridge.c",
+      "repository_path": "backends/android/bridge.c",
+      "sha256": "8b575f4e237eea8fe42026180c6e28fe387bdb8e84afdb93aad60b6ab15e80bb",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "virtual-records",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-virtual-records-android/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-drawing-studio-macos/Drawing.swift",
+      "repository_path": "backends/apple/Drawing.swift",
+      "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-drawing-studio-macos/Measurement.swift",
+      "repository_path": "backends/apple/Measurement.swift",
+      "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-drawing-studio-macos/VirtualList.swift",
+      "repository_path": "backends/apple/VirtualList.swift",
+      "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-drawing-studio-macos/main.swift",
+      "repository_path": "backends/apple/main.swift",
+      "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-drawing-studio-macos/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-drawing-studio-ios/Drawing.swift",
+      "repository_path": "backends/apple/Drawing.swift",
+      "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-drawing-studio-ios/Measurement.swift",
+      "repository_path": "backends/apple/Measurement.swift",
+      "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-drawing-studio-ios/VirtualList.swift",
+      "repository_path": "backends/apple/VirtualList.swift",
+      "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-drawing-studio-ios/main.swift",
+      "repository_path": "backends/apple/main.swift",
+      "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-drawing-studio-ios/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/AndroidManifest.xml",
+      "repository_path": "backends/android/AndroidManifest.xml",
+      "sha256": "904d8206f641d41bd185c541b5e7dfa1e956025be5dab1898630e26a65276811",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": "Compiler package, absolute activity and title-resource substitutions"
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/EidosHost.java",
+      "repository_path": "backends/android/EidosHost.java",
+      "sha256": "779341009cc8777602df379e44380e106466080c5bed66fb44b0c1b1733ae999",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/NativeCanvas.java",
+      "repository_path": "backends/android/NativeCanvas.java",
+      "sha256": "9e2b730b819c388c6c002978c775c2dfa49b099cc3b0983ce155cfdfba338ccf",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/NativeVirtualList.java",
+      "repository_path": "backends/android/NativeVirtualList.java",
+      "sha256": "75ca76aca6de446c481723451c56941564e927a791d1906b934f24226c2dd616",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/bridge.c",
+      "repository_path": "backends/android/bridge.c",
+      "sha256": "8b575f4e237eea8fe42026180c6e28fe387bdb8e84afdb93aad60b6ab15e80bb",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "drawing-studio",
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-drawing-studio-android/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "appearance",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-appearance-ios/Drawing.swift",
+      "repository_path": "backends/apple/Drawing.swift",
+      "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "appearance",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-appearance-ios/Measurement.swift",
+      "repository_path": "backends/apple/Measurement.swift",
+      "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "appearance",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-appearance-ios/VirtualList.swift",
+      "repository_path": "backends/apple/VirtualList.swift",
+      "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "appearance",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-appearance-ios/main.swift",
+      "repository_path": "backends/apple/main.swift",
+      "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    },
+    {
+      "app": "appearance",
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-appearance-ios/eidos_ui.h",
+      "repository_path": "include/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_source_or_expected_transform": true,
+      "transformation": null
+    }
+  ],
+  "benchmark_headers": [
+    {
+      "target": "macos",
+      "path": "/private/tmp/eidos-a6-bench-macos/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_header": true,
+      "raw_source_fingerprint": "07c1aef06bf41e15eafb19e35961888480af63f209716bb949ee66c6d1ebebea"
+    },
+    {
+      "target": "ios",
+      "path": "/private/tmp/eidos-a6-bench-ios/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_header": true,
+      "raw_source_fingerprint": "07c1aef06bf41e15eafb19e35961888480af63f209716bb949ee66c6d1ebebea"
+    },
+    {
+      "target": "ipados",
+      "path": "/private/tmp/eidos-a6-bench-ipados/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_header": true,
+      "raw_source_fingerprint": "07c1aef06bf41e15eafb19e35961888480af63f209716bb949ee66c6d1ebebea"
+    },
+    {
+      "target": "android",
+      "path": "/private/tmp/eidos-a6-bench-android/eidos_ui.h",
+      "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+      "matches_committed_header": true,
+      "raw_source_fingerprint": "07c1aef06bf41e15eafb19e35961888480af63f209716bb949ee66c6d1ebebea"
+    }
+  ],
+  "runner_sha256": {
+    "apple": "8924543daa2eb4ce051495efa5091ea8dfae62563edaf7a9ec98e60f35e874ff",
+    "android": "87f510c5fd47686d1a22dde54bd16d0a7169a53ff632d92857378e62696dbcb4"
+  }
+}

@@ -19,7 +19,7 @@ Measure native presentation with the platform profiler while running a generated
 
 ## Native comparisons
 
-See the [latest six-platform measurements](results/2026-12-04-optimized/) for raw samples, native-baseline ratios, charts, hardware details, and workload limits. The [earlier capture](results/2026-12-04/) remains available with its original measurement scope.
+See the [latest six-platform measurements](results/2026-12-04-followup/) for raw samples, native-baseline ratios, charts, hardware details, and workload limits. The [preceding capture](results/2026-12-04-optimized/) and [first capture](results/2026-12-04/) remain available with their original measurement scopes.
 
 The [native fixture](../examples/rust-native-bench) uses the production virtual-list and retained-canvas APIs. Independent platform fixtures use the same text, viewport dimensions, drawing primitives, and operation sequences. List cases cover 1,000, 100,000, and 1,000,000 variable-height records. Drawing cases contain 100, 1,000, or 10,000 groups.
 
