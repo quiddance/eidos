@@ -153,6 +153,12 @@ int wmain() {
   h->create(parent);
   h->create(child);
   auto &replacement = h->lookup(child.id);
+  auto *stableNode = &replacement;
+  h->nodes.rehash(h->nodes.bucket_count() * 4);
+  assert(&h->lookup(child.id) == stableNode);
+  assert((EidosHost::Node *)GetWindowLongPtrW(replacement.view,
+                                              GWLP_USERDATA) == stableNode);
+  SendMessageW(replacement.view, WM_NULL, 0, 0);
   SetWindowTextW(replacement.view, L"A cached native text measurement");
   auto replacementSize = measure(h, child.id, 150, -1);
   assert(originalSize.width == replacementSize.width &&

@@ -207,6 +207,31 @@ int main(void) {
   settle();
   g_assert_cmpuint(anchor(h, v), >, 999900);
   g_assert_cmpuint(g_hash_table_size(h->nodes), <, 500);
+  click(h, "First");
+  g_assert_cmpuint(anchor(h, v), ==, 0);
+  gtk_editable_set_text(
+      GTK_EDITABLE(
+          find(h, EIDOS_UI_INPUT, "Variable height native row. ")->widget),
+      "Live edited text with enough words to change wrapped row heights. ");
+  settle();
+  allocations(h);
+  g_assert_cmpuint(anchor(h, v), ==, 0);
+  gboolean edited = FALSE;
+  GHashTableIter iter;
+  gpointer item;
+  g_hash_table_iter_init(&iter, h->nodes);
+  while (g_hash_table_iter_next(&iter, NULL, &item)) {
+    Node *node = item;
+    if (node->kind == EIDOS_UI_TEXT &&
+        strstr(gtk_label_get_text(GTK_LABEL(node->widget)),
+               "Row 0: Live edited"))
+      edited = TRUE;
+  }
+  g_assert_true(edited);
+  click(h, "Last");
+  g_assert_cmpuint(anchor(h, v), >, 999900);
+  allocations(h);
+  g_assert_cmpuint(g_hash_table_size(h->nodes), <, 500);
   GtkWindow *w = gtk_application_get_windows(app)->data;
   gtk_window_destroy(w);
   settle();

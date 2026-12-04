@@ -14,6 +14,7 @@ fn app() -> Ui {
     let count = signal(100_000usize);
     let requested = signal("100000".to_string());
     let jump = signal("99999".to_string());
+    let row_text = signal("Variable height native row. ".to_string());
     let even = signal(false);
     let reversed = signal(false);
     let narrow = signal(false);
@@ -30,25 +31,29 @@ fn app() -> Ui {
         ui! { ui,
             text("Virtual records explorer").style(|| style! { font_size: 22 });
             text("Variable native row heights · stable keys · bounded native views");
-            input("Record count: 1000, 100000 or 1000000", requested.clone());
         }
-        let (request, apply_count, apply_status) =
-            (requested.clone(), count.clone(), status.clone());
-        ui.button("Apply count", move || {
-            match request.get().parse::<usize>() {
-                Ok(value @ (1000 | 100_000 | 1_000_000)) => {
-                    apply_count.set(value);
-                    apply_status.set(format!(
-                        "{value} records available; only visible rows are mounted."
-                    ));
+        ui.row(style! { gap: 8 }, |ui| {
+            ui.input("Record count: 1000, 100000 or 1000000", requested.clone())
+                .style(|| style! { grow: 1, shrink: 1 });
+            let (request, apply_count, apply_status) =
+                (requested.clone(), count.clone(), status.clone());
+            ui.button("Apply count", move || {
+                match request.get().parse::<usize>() {
+                    Ok(value @ (1000 | 100_000 | 1_000_000)) => {
+                        apply_count.set(value);
+                        apply_status.set(format!(
+                            "{value} records available; only visible rows are mounted."
+                        ));
+                    }
+                    _ => apply_status.set("Choose 1000, 100000 or 1000000 records.".into()),
                 }
-                _ => apply_status.set("Choose 1000, 100000 or 1000000 records.".into()),
-            }
+            });
         });
         ui.toggle("Even records only", even.clone());
         ui.toggle("Reverse records", reversed.clone());
         ui.toggle("Narrow viewport (240 points)", narrow.clone());
         ui.input("Jump to visible index", jump.clone());
+        ui.input("Row text", row_text.clone());
         let (c, e, r) = (count.clone(), even.clone(), reversed.clone());
         let (ci, ei, ri) = (count.clone(), even.clone(), reversed.clone());
         let (cl, el, rl) = (count.clone(), even.clone(), reversed.clone());
@@ -85,6 +90,7 @@ fn app() -> Ui {
             move |ui, item: Signal<usize>| {
                 let expanded = expanded_rows.clone();
                 let text_item = item.clone();
+                let row_text = row_text.clone();
                 ui.text(move || {
                     let id = text_item.get();
                     let repeats = id % 4
@@ -94,10 +100,7 @@ fn app() -> Ui {
                         } else {
                             0
                         };
-                    format!(
-                        "Row {id}: {}",
-                        "Variable height native row. ".repeat(repeats)
-                    )
+                    format!("Row {id}: {}", row_text.get().repeat(repeats))
                 })
                 .style(|| style! { font_size: 14, padding: 4 });
                 let expanded = expanded_rows.clone();
@@ -122,9 +125,22 @@ fn app() -> Ui {
             }
         });
         let report = status.clone();
-        ui.button("Jump", move || match jump.get().parse::<usize>() {
-            Ok(index) => list.scroll_to_index(index),
-            Err(_) => report.set("Enter a nonnegative visible index.".into()),
+        ui.row(style! { gap: 8 }, |ui| {
+            let first = list.clone();
+            ui.button("First", move || first.scroll_to_index(0));
+            let target = list.clone();
+            ui.button("Jump", move || match jump.get().parse::<usize>() {
+                Ok(index) => target.scroll_to_index(index),
+                Err(_) => report.set("Enter a nonnegative visible index.".into()),
+            });
+            ui.button("Last", move || {
+                let visible = if even.get() {
+                    count.get().div_ceil(2)
+                } else {
+                    count.get()
+                };
+                list.scroll_to_index(visible.saturating_sub(1));
+            });
         });
         ui.text(move || selected.get());
         ui.text(move || status.get());

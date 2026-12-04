@@ -388,6 +388,22 @@ public final class VirtualDrawingInstrumentation extends Instrumentation {
         runOnMainSync(() -> {
           require(prefix(app, "Row 999999:"), "Million-record jump");
           require(all(app).size() < 250, "Bounded native controls");
+          input(app, "Row text", "Live row text 🦀 wraps at the native viewport. ");
+        });
+        waitForIdleSync();
+        runOnMainSync(() -> {
+          require(prefix(app, "Row 999999: Live row text 🦀"), "Live row edit");
+          button(app, "First").performClick();
+        });
+        waitForIdleSync();
+        runOnMainSync(() -> {
+          require(prefix(app, "Row 0: Live row text 🦀"), "First retains row text");
+          button(app, "Last").performClick();
+        });
+        waitForIdleSync();
+        runOnMainSync(() -> {
+          require(prefix(app, "Row 999999: Live row text 🦀"), "Last retains row text");
+          input(app, "Row text", "Variable height native row. ");
           input(app, "Jump to visible index", "100");
           button(app, "Jump").performClick();
           toggle(app, "Narrow viewport (240 points)").performClick();

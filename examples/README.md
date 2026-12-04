@@ -1,0 +1,63 @@
+# Interactive apps
+
+The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and Android. Each app has its own identifier and keeps its state in memory until it closes.
+
+| App | Try it | Identifier |
+| --- | --- | --- |
+| Eidos Virtual Records | Choose a million records, jump to Last, expand a row, edit Row text, filter even records, reverse the order and narrow the viewport. Row heights follow the native text measurement. | `dev.eidos.virtualrecords` |
+| Eidos Drawing Studio | Select a chart bar by pointer or Previous/Next. Turn off Interactive chart, choose 100, 1,000 or 10,000 drawing groups, then shift the retained scene. | `dev.eidos.drawingstudio` |
+| Eidos State Lab | Change independent counters, switch the observed counter, batch a name change, reorder keyed counters and unmount/remount the local panel. | `dev.eidos.statelab` |
+| Eidos Tasks | Add tasks, edit text, filter, reorder, complete and remove them. | `dev.eidos.tasks` |
+| Eidos Profile | Enter a name and email, accept the terms, reveal optional notes, submit and reset. Submission is local; it sends no network request. | `dev.eidos.profile` |
+| Eidos Accounts | Change account data and inspect the derived dashboard totals. | `dev.eidos.dashboard` |
+| Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
+
+## Build and open
+
+Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds all seven apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.
+
+```sh
+python3 scripts/review-apps.py macos
+open 'build/review-apps/macos/Eidos Virtual Records.app'
+```
+
+Select individual apps with repeated `--app` arguments:
+
+```sh
+python3 scripts/review-apps.py macos --app virtual-records --app drawing-studio
+```
+
+For iPhone or iPad, use a booted simulator UDID from `xcrun simctl list devices booted`. Installation preserves the app's identifier.
+
+```sh
+python3 scripts/review-apps.py ios-simulator --device IPHONE_UDID
+python3 scripts/review-apps.py ipados-simulator --device IPAD_UDID
+xcrun simctl launch IPHONE_UDID dev.eidos.virtualrecords
+```
+
+For Android, put the SDK's `platform-tools` on `PATH` and use a serial from `adb devices`:
+
+```sh
+python3 scripts/review-apps.py android --device ANDROID_SERIAL
+adb -s ANDROID_SERIAL shell am start -n dev.eidos.virtualrecords/dev.eidos.EidosHost
+```
+
+Build Linux apps on Linux with GTK 4 development packages installed. Build Windows apps in a Visual Studio developer shell with the Rust MSVC toolchain available.
+
+```sh
+python3 scripts/review-apps.py linux
+'build/review-apps/linux/Eidos Virtual Records'
+```
+
+```powershell
+python scripts/review-apps.py windows
+& 'build/review-apps/windows/Eidos Virtual Records.exe'
+```
+
+Replace the app name or identifier to open another app. On mobile, installed apps also appear in the launcher. Windows and Linux binaries can be opened from their output directory.
+
+## Virtual records behavior
+
+Jump uses a zero-based index in the current filtered order. First and Last navigate to its endpoints. Row text updates every mounted row and is also used when another row scrolls into view. Longer text and expanded rows change the measured height; there is no per-record height table in the app.
+
+Expansion belongs to a stable record ID, so it survives scrolling away and returning. Filtering or reversal preserves the visible record when it still exists. Only visible rows and a small overscan margin have native controls. Unmeasured rows use an estimate until they are mounted.

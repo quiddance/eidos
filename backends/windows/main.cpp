@@ -252,11 +252,10 @@ void EidosHost::paint(Node &node, HDC dc, bool surface) {
 }
 static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam,
                                     LPARAM lparam) {
-  auto *host = (EidosHost *)GetPropW(window, L"EidosHost");
-  UINT_PTR token = (UINT_PTR)GetPropW(window, L"EidosNode");
-  if (!host || !token)
+  auto *pointer = (EidosHost::Node *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (!pointer)
     return DefWindowProcW(window, message, wparam, lparam);
-  auto &node = host->lookup((uint32_t)(token - 1));
+  auto &node = *pointer;
   if (message == WM_SETTEXT || message == WM_SETFONT)
     node.measurementValid = false;
   WNDPROC original = node.original;
@@ -264,6 +263,7 @@ static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam,
       (node.kind == EIDOS_UI_BUTTON || node.kind == EIDOS_UI_TOGGLE) &&
       (node.appearance.mask &
        ((1u << 0) | (1u << 1) | (1u << 2) | (1u << 4) | (1u << 5)))) {
+    auto *host = (EidosHost *)GetPropW(window, L"EidosHost");
     if (message == WM_PRINTCLIENT) {
       host->paint(node, (HDC)wparam, true);
       return 0;
@@ -277,6 +277,7 @@ static LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam,
   LRESULT result = CallWindowProcW(original, window, message, wparam, lparam);
   if ((message == WM_PAINT || message == WM_PRINTCLIENT) &&
       (node.appearance.mask & ((1u << 2) | (1u << 4)))) {
+    auto *host = (EidosHost *)GetPropW(window, L"EidosHost");
     HDC dc = message == WM_PRINTCLIENT ? (HDC)wparam : GetDC(window);
     host->paint(node, dc, false);
     if (message == WM_PAINT)
@@ -473,6 +474,8 @@ void EidosHost::create(const EidosCommand &c) {
     std::abort();
   if (c.kind >= EIDOS_UI_TEXT && c.kind <= EIDOS_UI_TOGGLE) {
     SetPropW(view, L"EidosHost", this);
+    // Nodes remain alive through synchronous HWND destruction.
+    SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)&lookup(c.id));
     lookup(c.id).original =
         (WNDPROC)SetWindowLongPtrW(view, GWLP_WNDPROC, (LONG_PTR)controlProc);
   }
