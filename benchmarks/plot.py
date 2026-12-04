@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export complete six-platform native/Eidos p95 comparisons from aggregate JSON."""
+"""Export native/Eidos p95 comparisons from aggregate JSON."""
 import argparse
 import json
 from pathlib import Path
@@ -38,13 +38,17 @@ def main():
     report = json.loads(args.aggregate.read_text())
     if report['schema_version'] != 1 or report['unit'] != 'ns':
         raise ValueError('Expected aggregate schema 1 with nanoseconds')
+    present = {row['platform'] for row in report['results']}
+    platforms = tuple(p for p in PLATFORMS if p in present)
+    if not platforms or present - set(PLATFORMS):
+        raise ValueError('Expected known native platforms')
     # Validate every requested case before producing any partial visual report.
     cases = {
         'list': [(op, 1_000_000) for op in ('forward', 'jump', 'expand', 'resize')],
         'drawing': [('replay', count) for count in (100, 1000, 10000)]}
     data = {(workload, platform): [pair(report, platform, workload, op, size)
             for op, size in entries] for workload, entries in cases.items()
-            for platform in PLATFORMS}
+            for platform in platforms}
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -54,10 +58,14 @@ def main():
                          'axes.spines.right': False})
     args.out.mkdir(parents=True, exist_ok=True)
     for workload, entries in cases.items():
-        fig, axes = plt.subplots(2, 3, figsize=(16, 9))
+        columns = min(3, len(platforms))
+        rows = (len(platforms) + columns - 1) // columns
+        fig, axes = plt.subplots(rows, columns, figsize=(16, 5 if rows == 1 else 9), squeeze=False)
+        for ax in list(axes.flat)[len(platforms):]:
+            ax.set_visible(False)
         title = ('Variable-height list · 1,000,000 records' if workload == 'list'
                  else 'Retained drawing · offscreen bitmap replay')
-        for platform, ax in zip(PLATFORMS, axes.flat):
+        for platform, ax in zip(platforms, axes.flat):
             pairs = data[workload, platform]
             maximum = max(r['statistics']['p95_ns'] / 1e6 for p in pairs for r in p)
             for role, label in enumerate(('Handwritten native', 'Eidos')):
@@ -86,7 +94,7 @@ def main():
         for extension in ('svg', 'png'):
             fig.savefig(args.out / f'{workload}-p95.{extension}', dpi=180, facecolor='white')
         plt.close(fig)
-    manifest = {'input': args.aggregate.as_posix(), 'platform_labels': LABELS,
+    manifest = {'input': args.aggregate.as_posix(), 'platform_labels': {p: LABELS[p] for p in platforms},
                 'list_records': 1000000, 'list_operations': [x[0] for x in cases['list']],
                 'drawing_groups': [x[1] for x in cases['drawing']], 'statistic': 'p95 nearest_rank',
                 'unit': 'ms', 'omitted_requested_cases': [], 'presentation_measured': False}

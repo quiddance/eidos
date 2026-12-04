@@ -1,0 +1,15 @@
+{
+  "base_revision": "b81b2a6f3f7e0913ac12d33bcf15c2bcec123313",
+  "status": "rejected",
+  "reason": "Required GTK size invalidation removes native shaping reuse; measurement remains dominant",
+  "raw_directories": [
+    "linux-pool-ab",
+    "linux-pool-measure"
+  ],
+  "scripts": [
+    "linux-pool-ab.py",
+    "linux-pool-measure.py",
+    "linux-pool-hits.py",
+    "linux-pool-css-probe.py"
+  ]
+}

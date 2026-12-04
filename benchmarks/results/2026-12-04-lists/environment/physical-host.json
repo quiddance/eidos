@@ -1,0 +1,11 @@
+{
+  "revision": "b71fd18af34e37c19ae6973472bfb38bb63bafea",
+  "captured_utc": "2026-12-04T16:32:20.458252+00:00",
+  "cpu": "Apple M5 Max",
+  "cpu_cores": 18,
+  "memory_bytes": 137438953472,
+  "os": "26.5",
+  "power_source": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22282339)\t80%; AC attached; not charging present: true",
+  "thermal_status": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "frame_presentation_measured": false
+}

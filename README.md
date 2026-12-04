@@ -52,6 +52,8 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 
 ## Explore the apps
 
+Use the [interactive app guide](examples/README.md) to build the seven-app review set, install it on simulators, and open the apps on each platform.
+
 | App | What to try |
 | --- | --- |
 | [Hello](examples/rust-hello) | Build a small app with a native label and button |
@@ -64,7 +66,7 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 | [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
 | [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
-| [Virtual records](examples/rust-virtual-records) | Browse a million records, expand wrapped rows, filter, reverse, and jump to an item |
+| [Virtual records](examples/rust-virtual-records) | Browse a million records, edit row text, expand wrapped rows, filter, reverse, and navigate with First, Last, or Jump |
 | [Drawing studio](examples/rust-drawing-studio) | Select chart data with a pointer or native controls and change a retained drawing |
 
 Each app runs without an account or remote service. Data lives in memory and resets when the app closes.

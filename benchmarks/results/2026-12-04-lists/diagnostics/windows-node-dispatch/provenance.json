@@ -1,0 +1,45 @@
+{
+  "base_revision": "b81b2a6f3f7e0913ac12d33bcf15c2bcec123313",
+  "candidate": "Leaf native-control dispatch reads stable Node* from GWLP_USERDATA instead of two GetPropW calls plus unordered_map lookup; host lookup occurs only for custom painting.",
+  "scope": "Same native widgets, lifetimes, counts, row scopes and workload. No pooling.",
+  "method": "Both A/B arms run independent native and Eidos windows in one process, alternate invocation order each sample,20warmup+200samples at1k/100k/1m. First run old then new; repeat new then old.",
+  "measurement": "steady_clock elapsed nanoseconds, not presentation. Profiles record nested inclusive/exclusive totals and call counts; native callbacks are subtracted from parent exclusive values.",
+  "limits": [
+    "Unrelated host Chromium build caused contention and substantial wall-time drift. Compare paired overhead and repeated directions; canonical idle-source captures still required.",
+    "Profiles include timer overhead and are attribution evidence, not canonical performance."
+  ],
+  "stages": {
+    "0": "Eidos create",
+    "1": "Eidos remove",
+    "2": "appearance",
+    "3": "frame placement",
+    "4": "scroll metadata",
+    "5": "native measure",
+    "6": "Rust layout excluding measure",
+    "7": "Rust updates drain",
+    "8": "flush excluding nested stages",
+    "9": "Rust action",
+    "10": "native create3HWND",
+    "11": "native destroy subtree",
+    "12": "native measure",
+    "13": "native frame placement3HWND",
+    "14": "native scroll metadata",
+    "20": "controlProc exclusive",
+    "21": "CallWindowProc exclusive",
+    "22": "containerProc exclusive",
+    "23": "DefWindowProc exclusive"
+  },
+  "checks": [
+    "forced unordered_map rehash pointer stability",
+    "native messages after rehash",
+    "subtree destruction and remount",
+    "font/text/width/WM_FONTCHANGE invalidation",
+    "million-row dynamic heights/resize/End",
+    "appearance/AX role/resources",
+    "drawing/pointer/alpha/clip"
+  ],
+  "source_sha256": {
+    "backends/windows/main.cpp": "d3024fa85ad241ed87b5513e1cbb57c0181bc5c139bbce6df176f4984c40ade3",
+    "scripts/check-windows-virtual.cpp": "cb9d6eb275019b00dc524b615a02dd6da146a2bf1b33b768d7b323f6aa2ab2d1"
+  }
+}

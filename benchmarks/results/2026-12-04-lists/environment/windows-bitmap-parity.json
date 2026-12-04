@@ -1,0 +1,37 @@
+{
+  "platform": "windows",
+  "backing": "opaque white",
+  "bitmap_scale": 1,
+  "results": [
+    {
+      "bitmap": [
+        800,
+        600
+      ],
+      "groups": 100,
+      "max_channel_error": 0,
+      "mean_channel_error": 0.0,
+      "different_channels": 0
+    },
+    {
+      "bitmap": [
+        800,
+        600
+      ],
+      "groups": 1000,
+      "max_channel_error": 0,
+      "mean_channel_error": 0.0,
+      "different_channels": 0
+    },
+    {
+      "bitmap": [
+        800,
+        600
+      ],
+      "groups": 10000,
+      "max_channel_error": 0,
+      "mean_channel_error": 0.0,
+      "different_channels": 0
+    }
+  ]
+}

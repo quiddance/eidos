@@ -1,0 +1,39 @@
+{
+  "source_revision": "b71fd18af34e37c19ae6973472bfb38bb63bafea",
+  "product_source_dirty": false,
+  "supplemental_untracked_harness": true,
+  "raw_file": "current-production.json",
+  "unit": "ns",
+  "warmup": 20,
+  "samples": 200,
+  "counts": [
+    1000,
+    100000,
+    1000000
+  ],
+  "method": "Same-process independent native and Eidos windows; exact quarter/three-quarter jumps, alternate which implementation executes first each pair. steady_clock elapsed update/apply/layout; no presentation.",
+  "environment": {
+    "machine": "NICK51BD",
+    "os": "Windows 10.0 build 26300",
+    "architecture": "x86_64",
+    "guest_native_architecture": "arm64",
+    "execution_mode": "emulated",
+    "machine_context": "Parallels International GmbH. Parallels ARM Virtual Machine",
+    "toolkit": "Win32 GDI+",
+    "scale": 2.0,
+    "bitmap_scale": 1,
+    "build_mode": "release",
+    "compiler": "MSVC 195237029",
+    "rust_compiler": "rustc 1.101.0-nightly (4d020d894 2099-01-01) (8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79 chromium)",
+    "native_view_scope": "managed root, list viewport, row holders, padded columns, labels; excludes toolkit-owned scroll document/chrome and outer window/EidosRoot",
+    "revision": "b71fd18af34e37c19ae6973472bfb38bb63bafea",
+    "dirty": false
+  },
+  "helper_sha256": {
+    "paired.cpp": "a65038258ab0d7f95a6e5af3f44be3386cbde7dd744dd9e0683af866e35bf4d2",
+    "run.ps1": "6e13e78f6ba9499d44ae42cc36ac2198065870bf974f97403cc3069fad6667d8"
+  },
+  "reproduction": "Run run.ps1 from x64 MSVC developer shell with -Root source revision and -Library its release eidos_native_bench.lib.",
+  "limits": "Supplemental ordering diagnostic; canonical separately run matrices are preserved. Host snapshots still show ordinary system/background activity after browser compiler build ended.",
+  "runner_note": "Added /wd4716 for renamed unused baseline main before execution. After successful complete output, executable cleanup encountered transient Windows handle lock; helper now retries cleanup. Timed data unchanged."
+}

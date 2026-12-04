@@ -76,3 +76,5 @@ python3 benchmarks/aggregate.py \
 ```
 
 Input labels are explicit: `macos`, `ios`, `ipados`, `windows`, `linux`, or `android`. The aggregator accepts individual reports and paired `{baseline, eidos}` reports. It preserves raw samples and case metadata, calculates nearest-rank p50/p95/p99, and compares only matching workload dimensions and environment metadata. Missing or different device/build environments produce summaries without a ratio. A ratio above 1 means Eidos took longer than the native baseline for that measurement.
+
+The [desktop list follow-up](results/2026-12-04-lists/) contains newer Linux and Windows measurements and the rejected GTK label-reuse diagnostic. The [six-platform capture](results/2026-12-04-followup/) remains the latest comprehensive comparison.

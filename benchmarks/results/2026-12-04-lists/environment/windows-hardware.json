@@ -1,0 +1,67 @@
+{
+    "display":  [
+                    {
+                        "Name":  "Parallels Display Adapter (WDDM)",
+                        "CurrentHorizontalResolution":  3424,
+                        "CurrentVerticalResolution":  2026,
+                        "CurrentRefreshRate":  120
+                    }
+                ],
+    "process_architecture":  "x86_64",
+    "os":  {
+               "Caption":  "Microsoft Windows 11 Pro",
+               "Version":  "10.0.26300",
+               "OSArchitecture":  "ARM 64-bit Processor"
+           },
+    "cpu":  [
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                },
+                {
+                    "Name":  "Apple Silicon",
+                    "NumberOfCores":  1,
+                    "NumberOfLogicalProcessors":  1
+                }
+            ],
+    "captured_utc":  "2026-12-04T16:36:09.5380548Z",
+    "guest_architecture":  "arm64",
+    "execution_mode":  "emulated",
+    "computer":  {
+                     "Manufacturer":  "Parallels International GmbH.",
+                     "Model":  "Parallels ARM Virtual Machine",
+                     "TotalPhysicalMemory":  34353119232,
+                     "NumberOfLogicalProcessors":  8
+                 }
+}

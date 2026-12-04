@@ -1,0 +1,256 @@
+diff --git a/backends/linux/main.c b/backends/linux/main.c
+index 5bd6368..e212330 100644
+--- a/backends/linux/main.c
++++ b/backends/linux/main.c
+@@ -1,5 +1,6 @@
+ #include "canvas.h"
+ #include "host.h"
++#include "labels.h"
+ #include "layout.h"
+ #include <stdlib.h>
+ typedef struct EidosHost EidosHost;
+@@ -10,6 +11,8 @@ typedef struct {
+   EidosFrame frame;
+   EidosHost *host;
+   GtkCssProvider *css;
++  EidosAppearance appearance;
++  gboolean styled;
+   GtkOverflow overflow;
+   GtkWidget *document;
+   EidosVirtual virtual_info;
+@@ -27,6 +30,8 @@ struct EidosHost {
+   int applying;
+   guint pending;
+   gboolean settling;
++  LabelPool labels;
++  size_t native_peak;
+ };
+ static char *text(EidosBytes bytes) {
+   return g_strndup((const char *)bytes.data, bytes.len);
+@@ -216,19 +221,36 @@ static gboolean wheel(GtkEventControllerScroll *c, double dx, double dy,
+   schedule(n->host);
+   return TRUE;
+ }
+-static void create(EidosHost *h, const EidosCommand *c) {
++static void create(EidosHost *h, const EidosCommand *c,
++                   const LabelInitial *initial) {
+   g_assert(!g_hash_table_contains(h->nodes, GUINT_TO_POINTER(c->id)));
+   Node *n = g_new0(Node, 1);
+   n->id = c->id;
+   n->kind = c->kind;
+   n->parent = c->parent;
+   n->host = h;
+-  char *value = text(c->text), *label = text(c->label);
++  char *value = text(initial ? initial->text : c->text),
++       *label = text(c->label);
++  gboolean reused = FALSE;
+   switch (c->kind) {
+-  case EIDOS_UI_TEXT:
+-    n->widget = gtk_label_new(value);
+-    gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
++  case EIDOS_UI_TEXT: {
++    ReusableLabel *cached =
++        initial ? label_pool_take(&h->labels, value, &initial->appearance)
++                : NULL;
++    if (cached) {
++      n->widget = cached->widget;
++      n->css = cached->css;
++      n->appearance = cached->appearance;
++      n->styled = cached->styled;
++      n->overflow = cached->overflow;
++      g_free(cached);
++      reused = TRUE;
++    } else {
++      n->widget = gtk_label_new(value);
++      gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
++    }
+     break;
++  }
+   case EIDOS_UI_BUTTON:
+     n->widget = gtk_button_new_with_label(value);
+     break;
+@@ -283,7 +305,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
+   default:
+     n->widget = native_fixed_new();
+   }
+-  n->overflow = gtk_widget_get_overflow(n->widget);
++  if (!reused)
++    n->overflow = gtk_widget_get_overflow(n->widget);
+   g_free(value);
+   g_free(label);
+   char *name = g_strdup_printf("eidos-%u", c->id);
+@@ -302,6 +325,13 @@ static void create(EidosHost *h, const EidosCommand *c) {
+       gtk_widget_set_parent(n->widget, parent->document ? parent->document
+                                                         : parent->widget);
+   }
++  h->native_peak = MAX(h->native_peak,
++                       g_hash_table_size(h->nodes) + h->labels.entries.length);
++  if (reused) {
++    /* Reparenting alone can retain size requests from the old CSS name. */
++    gtk_widget_queue_resize(n->widget);
++    g_object_unref(n->widget);
++  }
+   if (c->kind >= EIDOS_UI_BUTTON && c->kind <= EIDOS_UI_TOGGLE)
+     g_signal_connect(n->widget,
+                      c->kind == EIDOS_UI_BUTTON  ? "clicked"
+@@ -323,10 +353,13 @@ static void remove_node(EidosHost *h, uint32_t id) {
+   }
+   if (n->kind == EIDOS_UI_CANVAS)
+     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(n->widget), NULL, NULL,
+-                                 NULL);
++                                   NULL);
+   if (n->kind == EIDOS_UI_VIRTUAL_LIST)
+     g_signal_handlers_disconnect_by_data(
+         gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n->widget)), n);
++  if (n->kind == EIDOS_UI_TEXT)
++    label_pool_put(&h->labels, n->widget, &n->css, n->appearance, n->overflow,
++                   n->styled);
+   if (n->parent < 0) {
+     gtk_widget_unparent(n->widget);
+     h->tree = NULL;
+@@ -363,6 +396,11 @@ static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
+       font_attributes(child, attributes);
+ }
+ static void appearance(Node *n, const EidosAppearance *a) {
++  if (n->kind == EIDOS_UI_TEXT && n->styled &&
++      same_appearance(&n->appearance, a))
++    return;
++  n->appearance = *a;
++  n->styled = TRUE;
+   if (!n->css) {
+     n->css = gtk_css_provider_new();
+     gtk_style_context_add_provider(gtk_widget_get_style_context(n->widget),
+@@ -429,10 +467,11 @@ static void flush(EidosHost *h) {
+       h->applying = 0;
+       break;
+     }
++    GHashTable *initials = label_initials(&batch);
+     for (size_t i = 0; i < batch.len; i++) {
+       const EidosCommand *c = &batch.data[i];
+       if (c->op == EIDOS_CREATE) {
+-        create(h, c);
++        create(h, c, g_hash_table_lookup(initials, GUINT_TO_POINTER(c->id)));
+         continue;
+       }
+       if (c->op == EIDOS_REMOVE) {
+@@ -474,7 +513,8 @@ static void flush(EidosHost *h) {
+         char *value = text(c->text);
+         switch (n->kind) {
+         case EIDOS_UI_TEXT:
+-          gtk_label_set_text(GTK_LABEL(n->widget), value);
++          if (!g_str_equal(gtk_label_get_text(GTK_LABEL(n->widget)), value))
++            gtk_label_set_text(GTK_LABEL(n->widget), value);
+           break;
+         case EIDOS_UI_BUTTON:
+           gtk_button_set_label(GTK_BUTTON(n->widget), value);
+@@ -491,6 +531,7 @@ static void flush(EidosHost *h) {
+         g_free(value);
+       }
+     }
++    g_hash_table_destroy(initials);
+     layout(h);
+     h->applying = 0;
+     if (pass == 63)
+@@ -615,6 +656,7 @@ static void metrics_changed(GObject *object, GParamSpec *property,
+   (void)object;
+   (void)property;
+   EidosRoot *root = context;
++  label_pool_clear(&root->host->labels);
+   check(root->host, eidos_ui_invalidate_measurements(root->host->app));
+   layout(root->host);
+ }
+@@ -622,6 +664,7 @@ static void dispose(gpointer context) {
+   EidosHost *h = context;
+   if (h->pending)
+     g_source_remove(h->pending);
++  label_pool_clear(&h->labels);
+   eidos_ui_destroy(h->app);
+   g_hash_table_destroy(h->nodes);
+   g_free(h);
+diff --git a/benchmarks/native/linux/eidos.c b/benchmarks/native/linux/eidos.c
+index 02a8116..928e7e1 100644
+--- a/benchmarks/native/linux/eidos.c
++++ b/benchmarks/native/linux/eidos.c
+@@ -108,7 +108,7 @@ int main(void) {
+       EidosHost *h = make(app, 0, counts[c]);
+       Node *v = kind(h, EIDOS_UI_VIRTUAL_LIST);
+       uint64_t samples[200];
+-      size_t maximum = 0;
++      size_t maximum = 0, mounted = 0;
+       for (unsigned i = 0; i < 220; i++) {
+         size_t first = op == 2 ? anchor(h, v) : 0;
+         uint64_t start = now();
+@@ -126,12 +126,15 @@ int main(void) {
+         uint64_t elapsed = now() - start;
+         if (i >= 20)
+           samples[i - 20] = elapsed;
+-        maximum = MAX(maximum, g_hash_table_size(h->nodes));
++        maximum = MAX(maximum, h->native_peak);
++        mounted = MAX(mounted, g_hash_table_size(h->nodes));
+       }
+       printf("%s{\"records\":%zu,\"operation\":\"%s\",\"viewport\":[%.9g,%.9g],"
+-             "\"max_native_views\":%zu,\"raw\":",
++             "\"max_native_views\":%zu,\"max_mounted_views\":%zu,\"max_"
++             "retained_labels\":%u,\"max_retained_label_bytes\":%zu,\"raw\":",
+              comma ? "," : "", counts[c], names[op], v->sent_width,
+-             v->sent_height, maximum);
++             v->sent_height, maximum, mounted, h->labels.peak_count,
++             h->labels.peak_bytes);
+       values(samples);
+       printf("}");
+       comma = TRUE;
+diff --git a/benchmarks/native/linux/environment.h b/benchmarks/native/linux/environment.h
+index 2ade04b..01be0b2 100644
+--- a/benchmarks/native/linux/environment.h
++++ b/benchmarks/native/linux/environment.h
+@@ -15,7 +15,7 @@
+ #define EIDOS_BENCH_DIRTY 1
+ #endif
+ #define EIDOS_NATIVE_VIEW_SCOPE                                                \
+-  "managed root, list viewport, row holders, padded columns, labels; "         \
++  "managed root, list viewport, row holders, padded columns, labels, and retained pooled labels when present; "         \
+   "excludes toolkit-owned scroll document/chrome and outer window/EidosRoot"
+ static void environment(void) {
+   GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
+diff --git a/scripts/check-linux-drawing-native.c b/scripts/check-linux-drawing-native.c
+index 122c4ff..ad3571c 100644
+--- a/scripts/check-linux-drawing-native.c
++++ b/scripts/check-linux-drawing-native.c
+@@ -42,7 +42,7 @@ static void retained_draw(GtkDrawingArea *area, cairo_t *cr, int width,
+ static void removed_canvas(EidosHost *host) {
+   EidosCommand command = {
+       .id = 10000000, .parent = host->tree->id, .kind = EIDOS_UI_CANVAS};
+-  create(host, &command);
++  create(host, &command, NULL);
+   Node *node = lookup(host, command.id);
+   GtkWidget *widget = g_object_ref(node->widget);
+   RetainedCanvas retained = {node, FALSE};
+diff --git a/scripts/check-linux-virtual-native.c b/scripts/check-linux-virtual-native.c
+index 0b15771..ac1b6af 100644
+--- a/scripts/check-linux-virtual-native.c
++++ b/scripts/check-linux-virtual-native.c
+@@ -1,6 +1,7 @@
+ #define main eidos_native_main
+ #include EIDOS_LINUX_MAIN
+ #undef main
++
+ static void settle(void) {
+   gint64 end = g_get_monotonic_time() + 300000;
+   while (g_get_monotonic_time() < end) {
+@@ -9,6 +10,7 @@ static void settle(void) {
+     g_usleep(5000);
+   }
+ }
++#include "check-linux-label-pool.h"
+ static Node *find(EidosHost *h, uint32_t kind, const char *value) {
+   GHashTableIter it;
+   gpointer item;
+@@ -152,6 +154,8 @@ int main(void) {
+   activate(app, h);
+   settle();
+   container_insets();
++  label_pool_check();
++  label_pool_host_check(h);
+   intrinsic_measurements(h);
+   allocations(h);
+   GtkSettings *settings = gtk_widget_get_settings(h->root);

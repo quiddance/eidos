@@ -1,0 +1,66 @@
+{
+  "captured_utc": "2026-12-04T16:32:43.725098+00:00",
+  "method": "ps CPU percentage snapshot; not interval-isolated utilization",
+  "top": [
+    {
+      "pid": 330,
+      "cpu_percent": 99.0,
+      "process": "fseventsd"
+    },
+    {
+      "pid": 399,
+      "cpu_percent": 45.2,
+      "process": "WindowServer"
+    },
+    {
+      "pid": 5443,
+      "cpu_percent": 18.3,
+      "process": "XprotectService"
+    },
+    {
+      "pid": 74748,
+      "cpu_percent": 11.5,
+      "process": "qemu-system-aarch64-headless"
+    },
+    {
+      "pid": 33248,
+      "cpu_percent": 11.1,
+      "process": "OrbStack Helper"
+    },
+    {
+      "pid": 41841,
+      "cpu_percent": 9.3,
+      "process": "Mattermost Helper (Renderer)"
+    },
+    {
+      "pid": 11072,
+      "cpu_percent": 7.9,
+      "process": "Aven Helper (Aperitif)"
+    },
+    {
+      "pid": 10532,
+      "cpu_percent": 7.6,
+      "process": "prl_vm_app"
+    },
+    {
+      "pid": 11418,
+      "cpu_percent": 7.1,
+      "process": "prl_vm_app"
+    },
+    {
+      "pid": 41832,
+      "cpu_percent": 6.5,
+      "process": "Mattermost Helper"
+    },
+    {
+      "pid": 37199,
+      "cpu_percent": 5.6,
+      "process": "Aven Helper (Aperitif Renderer)"
+    },
+    {
+      "pid": 16163,
+      "cpu_percent": 5.5,
+      "process": "Telegram"
+    }
+  ]
+}

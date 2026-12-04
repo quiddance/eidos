@@ -1,0 +1,33 @@
+{
+  "scope": "Instrumented native measurement totals across220 operations plus app setup; not canonical samples",
+  "unit": "microseconds",
+  "records": [
+    1000,
+    100000,
+    1000000
+  ],
+  "old_jump_total": [
+    214612,
+    215042,
+    209790
+  ],
+  "old_jump_horizontal": [
+    153538,
+    157662,
+    156313
+  ],
+  "pool_jump_total": [
+    224922,
+    206643,
+    207569
+  ],
+  "pool_jump_horizontal": [
+    160537,
+    154645,
+    155090
+  ],
+  "callbacks_per_case": 14188,
+  "pool_label_hits": 3488,
+  "all_node_creates": 10604,
+  "source": "captured diagnostic process stdout"
+}

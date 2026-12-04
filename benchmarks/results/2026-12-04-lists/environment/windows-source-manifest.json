@@ -1,0 +1,930 @@
+[
+  {
+    "path": ".github/workflows/native.yml",
+    "sha256": "2e454387fe60fff5be929d4aa0c25a11c1c377b5943320610563d213376f1e07"
+  },
+  {
+    "path": ".gitignore",
+    "sha256": "f28caffce749ca1f39082fb4288c01e90b6a9d6a14cfcb82608bcbdac836a6af"
+  },
+  {
+    "path": "AGENTS.md",
+    "sha256": "2f2bbd521aa76f2b92ff1cc395b165af277b33c5d40de6c92017b31c55ae60a8"
+  },
+  {
+    "path": "Cargo.lock",
+    "sha256": "6dfa3f1c98f632a4f6f7f24cc921cf79f31223d7551078273cc8f6c187b19879"
+  },
+  {
+    "path": "Cargo.toml",
+    "sha256": "71873f2939a8eb7336ddadd024621b887e8e37b85568a71e8a56cc3a4eb3ce20"
+  },
+  {
+    "path": "README.md",
+    "sha256": "00f95addef17a67335c4ff5174ddb5e52c6dca4349462562c7b169d44d3664c9"
+  },
+  {
+    "path": "backends/android/AndroidManifest.xml",
+    "sha256": "d4f0fa7063033dce4d427d07e77f528d41dedc16ebffc7e3e25cf6a22ebf5c81"
+  },
+  {
+    "path": "backends/android/EidosHost.java",
+    "sha256": "779341009cc8777602df379e44380e106466080c5bed66fb44b0c1b1733ae999"
+  },
+  {
+    "path": "backends/android/NativeCanvas.java",
+    "sha256": "9e2b730b819c388c6c002978c775c2dfa49b099cc3b0983ce155cfdfba338ccf"
+  },
+  {
+    "path": "backends/android/NativeVirtualList.java",
+    "sha256": "75ca76aca6de446c481723451c56941564e927a791d1906b934f24226c2dd616"
+  },
+  {
+    "path": "backends/android/bridge.c",
+    "sha256": "8b575f4e237eea8fe42026180c6e28fe387bdb8e84afdb93aad60b6ab15e80bb"
+  },
+  {
+    "path": "backends/apple/Drawing.swift",
+    "sha256": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472"
+  },
+  {
+    "path": "backends/apple/Measurement.swift",
+    "sha256": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a"
+  },
+  {
+    "path": "backends/apple/VirtualList.swift",
+    "sha256": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724"
+  },
+  {
+    "path": "backends/apple/main.swift",
+    "sha256": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd"
+  },
+  {
+    "path": "backends/linux/canvas.h",
+    "sha256": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165"
+  },
+  {
+    "path": "backends/linux/host.h",
+    "sha256": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847"
+  },
+  {
+    "path": "backends/linux/layout.h",
+    "sha256": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7"
+  },
+  {
+    "path": "backends/linux/main.c",
+    "sha256": "7ad2a1ac4da4e228642f93f771af4f6aa1dd073a61cb3f42232fba92d89d1ef1"
+  },
+  {
+    "path": "backends/windows/canvas.h",
+    "sha256": "0e16288dacf77e8641be3bd807ae240a963f426527cc1c01450794dedff57451"
+  },
+  {
+    "path": "backends/windows/eidos.manifest",
+    "sha256": "1f3543bcc792dde20ec1a3548fe7f505fa91b42577fff2b47c7c57c98e862970"
+  },
+  {
+    "path": "backends/windows/host.h",
+    "sha256": "307315744f94c0fe033f4e2c202e7724864e08e09b949de3eccf0f658909d94c"
+  },
+  {
+    "path": "backends/windows/main.cpp",
+    "sha256": "d3024fa85ad241ed87b5513e1cbb57c0181bc5c139bbce6df176f4984c40ade3"
+  },
+  {
+    "path": "benchmarks/README.md",
+    "sha256": "5eb6372f99eefc25b12fd8e3acb18cd72caba19cf7d1cec3aacbc95cb3caa05a"
+  },
+  {
+    "path": "benchmarks/aggregate.py",
+    "sha256": "aaad8eeca641e646fea31e83657ab8fb50eb62178db00f1e90a08bc161396120"
+  },
+  {
+    "path": "benchmarks/native/android/Comparison.java",
+    "sha256": "cd52936049eaa92eba78854744a075b5535739c2a1d8a1b0dfbabcabb877a177"
+  },
+  {
+    "path": "benchmarks/native/android/NativeBaseline.java",
+    "sha256": "829ed45b66992f829d2002140eda608b6f6e60ffa4f99bf47b8329cace49cf98"
+  },
+  {
+    "path": "benchmarks/native/android/run.py",
+    "sha256": "87f510c5fd47686d1a22dde54bd16d0a7169a53ff632d92857378e62696dbcb4"
+  },
+  {
+    "path": "benchmarks/native/apple/Baseline.swift",
+    "sha256": "2c71b2a6f305eaecd98293df49fa46e0621701771899329b70ef4ae28cabd4f0"
+  },
+  {
+    "path": "benchmarks/native/apple/Comparison.swift",
+    "sha256": "eb3abca7d103fafb626bfe9dc59e66d38a485265cea043140821ce4b81c0a00c"
+  },
+  {
+    "path": "benchmarks/native/apple/run.py",
+    "sha256": "8924543daa2eb4ce051495efa5091ea8dfae62563edaf7a9ec98e60f35e874ff"
+  },
+  {
+    "path": "benchmarks/native/fixture.h",
+    "sha256": "b16d511d1b2a287e04ec915c61f851dd8e2b7e36ab4f61cc1dae6e223008e250"
+  },
+  {
+    "path": "benchmarks/native/linux/allocation.h",
+    "sha256": "12748c4ba2dad308e288bf9319a9fa141147ea79726e31ddd216756791d0e46a"
+  },
+  {
+    "path": "benchmarks/native/linux/baseline.cpp",
+    "sha256": "4aef4149c5130501e5bcd0f1952e1a5704f57e4438862024c40567bbcf85e721"
+  },
+  {
+    "path": "benchmarks/native/linux/eidos.c",
+    "sha256": "b5c829d5fa3cefa73150f066d6b5960aeff0fb44504d54837210a8fa4ccc04dc"
+  },
+  {
+    "path": "benchmarks/native/linux/environment.h",
+    "sha256": "b5c2c70995e4997f8656389cbb51dac3c8332eba02cc7d7c7163112c5ca457cc"
+  },
+  {
+    "path": "benchmarks/native/linux/run-eidos.py",
+    "sha256": "a7dbc6b9943ad0c39162d63325a076ff8439eea75aab8df2a51d0ca9d044b3ca"
+  },
+  {
+    "path": "benchmarks/native/linux/run.py",
+    "sha256": "46b278c3d6344b33910b6468d0d97c79eb0f68ad910e90ec17924a4d961272e9"
+  },
+  {
+    "path": "benchmarks/native/linux/test_generated.py",
+    "sha256": "81f843b7101aae45e55daca1486018e639f0cbce7cf4d4b8c5a50ab2226acd0f"
+  },
+  {
+    "path": "benchmarks/native/windows/baseline.cpp",
+    "sha256": "7574d38d48c297486b0620469cf0b8abd62ada7027d121dff82292fe069d434c"
+  },
+  {
+    "path": "benchmarks/native/windows/eidos.cpp",
+    "sha256": "b8d1bc397d3192252e76aa07d98ff9a74747e3feaf90edb4be613b9f53b78b98"
+  },
+  {
+    "path": "benchmarks/native/windows/environment.h",
+    "sha256": "9f8bc14be2498af54df30a30594bf00640515e69eda244f5eba7be7b66935ebd"
+  },
+  {
+    "path": "benchmarks/native/windows/run.ps1",
+    "sha256": "251669f5287ea58c8a52b6015cd4d0a317acd20e4cc2ad9e1f75241711385f52"
+  },
+  {
+    "path": "benchmarks/plot.py",
+    "sha256": "3e7ff46fb6fd39ce870a081f1bda424e671dcf2161abc9f8a1a5d9cfda530292"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/README.md",
+    "sha256": "131b994e44fa1aedf66216b33c65ee6d5d81366cba128e0177b75ebe720b74d2"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/charts/chart-metadata.json",
+    "sha256": "4884ad9d4093439002a9baa5693dc9b058fc22ca3b090a00bc355d1f3d1b3236"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/charts/drawing-p95.png",
+    "sha256": "0b8f6b31f06d7c636506e83213bb6bd73662493adce2ac51b52d34eb0a80957e"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/charts/drawing-p95.svg",
+    "sha256": "6bef3aae423bddd30343b60b93ea31c9b261ea85e56e10a9f5a8e1d3e30f7c36"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/charts/list-p95.png",
+    "sha256": "4734961e692b963d0c72530430697e9cb838296b7eebb583414a7f581920a5ae"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/charts/list-p95.svg",
+    "sha256": "a74ee60899e88ec91a91a97e72965c731a5b0d21fe38fc712ef3f5e820d2eac1"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/comparison.json",
+    "sha256": "a8b79010f283038d6aeb79a3d2ec7c82ae0be029ec1da24c1bc6d9d7e286a662"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/comparison.md",
+    "sha256": "72e5dc5db53ac5b38e369ae88b4f9621e8d5134e21e868b37884a328e28a8f57"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/diagnostics/windows-paired-jump/README.md",
+    "sha256": "ac3a4dfddc8005105704504825a5f5ca58de0fee1fd68e9fd09f387481dd4d50"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/diagnostics/windows-paired-jump/current-production.json",
+    "sha256": "b34a80abb0691d16cb0c51465baefe06936aeb9960ff90973274ec5333d3bf3c"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/diagnostics/windows-paired-jump/paired.cpp",
+    "sha256": "a65038258ab0d7f95a6e5af3f44be3386cbde7dd744dd9e0683af866e35bf4d2"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/diagnostics/windows-paired-jump/provenance.json",
+    "sha256": "a664c8aded24ae040e60ed634ba4675536bf2493a458f9557e021c493efd5449"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/diagnostics/windows-paired-jump/run.ps1",
+    "sha256": "1adeeb93fc339357224627d90e561dce8f33495cb54f4de1bc5ec22dd2942114"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/android-device.txt",
+    "sha256": "65bb2935a6433cd50c4ed849e21bae14e255e4faf21e17327d01e0e8bfadffd8"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/android-toolchain.json",
+    "sha256": "3436ef2e2c820d1e5cfd1bf102ab0af4af9851482abcfacaf5acad0e3dcf22e5"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/apple-android-generated-sources.json",
+    "sha256": "1f3d36864c2e4a6eefa3878b2a1ee60100cf56d9335464c82999febc73e9df40"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/host-displays.txt",
+    "sha256": "a0220bb5efc9904944482cbdacd86f84183c35f8b6882505e5b6ff7a79f21554"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/host-power.txt",
+    "sha256": "df8436fa762a04de58c05dc3c03e3d187477d4395a97e57282d101196cdf28f9"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-appearance-check.txt",
+    "sha256": "f677cc472a43c6200439d94880cf36ae4597cafb5e125a502ef03ff7279e0872"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-bitmap-parity.jsonl",
+    "sha256": "797d3d4d5ab5ec41abe94926565035b564fba2da572ab590a9d377101dd27dc0"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-drawing-check.txt",
+    "sha256": "0cb8fb83a7d2a57a9d2dbdc56893f6a3a3208e3789fd415470adee6b0dce2b6f"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-generated-sources.json",
+    "sha256": "325b77666c9e900bc7c408d192ecfa1e4288772b761cae5091a6b9b055c2e882"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-hardware.json",
+    "sha256": "12bf43f2ab8541eee8864a29530da1baf5e8b96ffe65583629d7d6a824d50e0f"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-task-check.json",
+    "sha256": "5fb9b24ae99a23ccd11d6dbb204e569bea4ae513f1f324d2e0626b1a0b3ef032"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/linux-virtual-check.txt",
+    "sha256": "588f70d37bb47ca794a3967dbb02be937a1cf92353a99388e7b3b7f81a20c4a9"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/physical-host.json",
+    "sha256": "8a8dba681d1cb9f2b314aa41e6bd4ed2aced13bcfbe2bd52956e80efa5a80564"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/windows-bitmap-parity.json",
+    "sha256": "eb3690023d51718a782345c59ab3eb6db8508b4b833093f5f4dd0cec6fec4d8c"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/windows-bitmap-parity.jsonl",
+    "sha256": "f26cdec99f1d378e094559132a07be7e3c6e4ba53edc98974e30463c45ec0819"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/windows-hardware.json",
+    "sha256": "848a364a62106f6050b02a0d90cc17f522699910e78e3bb14b9082abb7ece1fc"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/windows-source-manifest.json",
+    "sha256": "a64c054227a2c628c55782aa43ce0a7610f2c66fcc5fda894953719f0d8a73ec"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/environment/windows-source-provenance.json",
+    "sha256": "5e46eb53fc5beba044cd97e3e10e0e8e4a6bcad6dd5240b25d6abb9f8593c058"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/android.json",
+    "sha256": "9d42c094c3dd6b32c43e26c605d99bdbf88a0247525c3cd71c39f142b2e28d08"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/ios.json",
+    "sha256": "38b6de2512485e2a85714f43901a1a76b6364594e2cadb4fe78562feeeee9a67"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/ipados.json",
+    "sha256": "523291e84949d8811a6f3f45d20df9a637520c92948519b321a821594b0f0c57"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/linux-eidos.json",
+    "sha256": "16584372db39451549e8c32eef69d0e0641d3d91ec8d4a6d93a80fde6318e576"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/linux-native.json",
+    "sha256": "695fb5fbe22182e961a56a7cebcb84594b86c8baa64af224f31b9ebb18955481"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/macos.json",
+    "sha256": "2f5b56db6750688f5ba7fa19c064ceb385f1138f0b4913491debff28eedce911"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/windows-eidos.json",
+    "sha256": "795c4f16d399a177a17134ae1cb8edb607a3d9b77f51ec5b9c40a5b23a937e59"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-followup/raw/windows-native.json",
+    "sha256": "17ed8af2420b4bd6edeff1f90cdc44ece04e9f8801f245e0f549d8c395530291"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/README.md",
+    "sha256": "d3bfb2503d045788b3c68a0ef66cda14ca18c6bb453f44a40a53642c8be601b3"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/charts/chart-metadata.json",
+    "sha256": "f6bd1975fb0bb99e5e69acfdea3515e62eb19248e6a8f724dc60a44840701b28"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/charts/drawing-p95.png",
+    "sha256": "2b1f8e67e1e02a9ffc58473ba2178fb9402759904a53ebd54523521b610c4cfa"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/charts/drawing-p95.svg",
+    "sha256": "0afa8beb696f1ae1548f0ded16e447738885c6c73a60c70779f00792aa56b9c1"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/charts/list-p95.png",
+    "sha256": "07f704c31ecce6baad707dcf4679fd93c5806fffd3d9649d61feae10c58bc518"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/charts/list-p95.svg",
+    "sha256": "59fc8f1c2de4611da30574b51aeeac7ef4db2e76e5f0fdb852deda95677cd3be"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/comparison.json",
+    "sha256": "35471e7d8b0ab4e2a758b9326b6d41ce5a17314a9c64dbe8f4340fbe255579cb"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/comparison.md",
+    "sha256": "0d14ba5ae4da67d01786bb01e6e856a7e79d9ec2db422d2e0996baff22345df7"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/android-device.txt",
+    "sha256": "96f556fcb71eb806635761d9ca074908bf583d83a2444b4ab818d7e49311eca0"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/android-toolchain.json",
+    "sha256": "c20499c813dfc550119d6a747fed10b63e58e3c3438000c3ef3192306e2da0ca"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/apple-android-generated-sources.json",
+    "sha256": "2bc3d394a00864a8c8f75979bdc3e160655737c21e8b7683ccec759ca073a809"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/host-displays.txt",
+    "sha256": "a0220bb5efc9904944482cbdacd86f84183c35f8b6882505e5b6ff7a79f21554"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/host-power.txt",
+    "sha256": "df8436fa762a04de58c05dc3c03e3d187477d4395a97e57282d101196cdf28f9"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/linux-bitmap-parity.jsonl",
+    "sha256": "797d3d4d5ab5ec41abe94926565035b564fba2da572ab590a9d377101dd27dc0"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/linux-generated-sources.json",
+    "sha256": "64d47fe7058755ce8c34685c6599e1e42a1e044d8e4d22cb3b602e1c8b9e0d57"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/linux-hardware.json",
+    "sha256": "23e81328324a75cdd35d83397a6e0dfe133935007cd938ea4149dc971f00ce18"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/physical-host.json",
+    "sha256": "b93d5f633111b892ef320762c871f3505c5fee976c03e26ddcb254d21736e52f"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/windows-bitmap-parity.jsonl",
+    "sha256": "2d5f1b9416e5b4c70f5eae2f2b350b551eb6c4ef2a9ffff47f58a99902a26791"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/windows-hardware.json",
+    "sha256": "6ed63192099718dd5c2b85c6446eec78dc9bae4319faa656c6afbc5caf6625fb"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/windows-source-manifest.json",
+    "sha256": "061c6e69d60c89dfde402a4a4b49b5974fc7ba678360ec47808b56ca3d72e367"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/environment/windows-source-provenance.json",
+    "sha256": "735d031da6c582b94fa0e2a772afe92a207106fdc7f3ec1b785083f65f25533f"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/android.json",
+    "sha256": "fe3dff5efde30649fb8678ba866ae2bb3db6bdbfaf10f8cc76b57fb404416a85"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/ios.json",
+    "sha256": "86083a40095c60e7e304d6b582fda664c195e1470517c9fec84c89e98b4a7e20"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/ipados.json",
+    "sha256": "2184b6f9a718d2219b424ce0338da5f9963a946ea67d597e63f1a4bd59949e6d"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/linux-eidos.json",
+    "sha256": "6d509c42ab33eee87a46fe8a347aca15ea7d6aa0eabfb05afd118e2f971c2470"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/linux-native.json",
+    "sha256": "66be55f7a2afe4b55aef06a7435a8c7cb203390cc2a577df676930e99b407b32"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/macos.json",
+    "sha256": "95e9dc2f368cfcb83043ffd0fc3a582da4db427a7ae8ca684f25d25485513bba"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/windows-eidos.json",
+    "sha256": "d7cbb118b30bd7d2f85ebe82465d51a97ba4c67c3df17df804f6eb1639c8014d"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04-optimized/raw/windows-native.json",
+    "sha256": "308c1a07e16f25cf2895aa30adfde8b42c3bdc73172e3122def752b4d4a47f5e"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/README.md",
+    "sha256": "68a7e722ed6b93cd476d9f357be638c95b63324366fb384063b415c84e5c9c35"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/charts/chart-metadata.json",
+    "sha256": "34b74764fc15ba9c23a78f5e524c49d1c00427db10aa52841f30729a8409d1b4"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/charts/drawing-p95.png",
+    "sha256": "ee2fe557395cc16b45104f57eb9d1e36387c0a5cc1fb7ab55f96c77a89cf58b1"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/charts/drawing-p95.svg",
+    "sha256": "4bc81836350b4975716955a3c3466311a24726b322b16f0ef311235df20b3e19"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/charts/list-p95.png",
+    "sha256": "f1abb96e685413eaeb43e443707e5e8b517b69f372b1f0bc1e953f9a311ae53b"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/charts/list-p95.svg",
+    "sha256": "597ee67b590f5fb9cff1cc936a3912da7bd542c927a1dc0873103c41dd853641"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/comparison.json",
+    "sha256": "c7f0463cf0f1441366eda62c9833c92a44af0935e9aee3cec5ef93963fb680d0"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/comparison.md",
+    "sha256": "d44412bba25d356f84a72bc524b7bb7900052a1eedb96699e3b860398497ed7a"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/diagnostics/gtk-8aa2dfa/README.md",
+    "sha256": "3b239aa8047440f45bd88bbfd2d8f7b07dc5384c158e0493b7b494e761a9e1f6"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/diagnostics/gtk-8aa2dfa/instrument-linux.py",
+    "sha256": "1f60de65f25a1edf5561115b1bc120ae82b8fa44cf33f3122e39b8e0e85b1639"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/diagnostics/gtk-8aa2dfa/linux-instrument-diagnostic.json",
+    "sha256": "a23a078e4e1b9fe4e8c4fb46cc5630ad5cf3b78ad200761722913c6fcc6adb03"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/diagnostics/gtk-8aa2dfa/linux-instrument-raw.txt",
+    "sha256": "56794feb02777d09e6f22995884d0e8fb69a22a885952551bcddd08340d3e62c"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/diagnostics/gtk-8aa2dfa/linux-instrument-summary.txt",
+    "sha256": "666cf6b0f22a64c7593a68acbe32786ada13c31b0c23b1e00e40cd4fe0ed312f"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/android-device.txt",
+    "sha256": "6e64677c3093730a60ce240cd84ce9563bd8c3302404a53fcdb356f624c40d55"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/android-toolchain.json",
+    "sha256": "f9ab5fd3ada43a9ac57fef994748a285c94323879ed1a52cbb2d066829b91b67"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/desktop-bitmap-parity.json",
+    "sha256": "17433cf77407ae13757a69fb0c6ef4a7966ec6b2ff1a57fa29e0a61a3897bab8"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/linux-hardware.json",
+    "sha256": "5be26a69d6c37f42412ab1f23ffd53166594374c6d23f3524fabfeef4ce55054"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/physical-host.json",
+    "sha256": "ba6ece23d52472984af8ecc04b7ee3572ecc089e403878b66d216ae780e9a4ed"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/environment/windows-hardware.json",
+    "sha256": "827930b572c96427e949278400587d35fe3ddf4197bc43d4f85c2fdd8f873875"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/android.json",
+    "sha256": "a2f34770318beacb367076808077ff1dac91833330324dd82d25bb8b7c839cbc"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/ios.json",
+    "sha256": "2a99bbc04d391414cafc327f1be46a8ef8caf41bd6c4b362870564806f3e78a5"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/ipados.json",
+    "sha256": "9498093a726d3a40b5257d31f1b26d36ab47c78ccb3ad7e44aabf0cb456edebc"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/linux-eidos.json",
+    "sha256": "8b2c75d2e773b930e2c33038e787a3af4eafa736d931ff62812fb043ab16fa89"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/linux-native.json",
+    "sha256": "3e845e6e4bbe0779dda1c63249ae57ad45b1110a515ec80d963f891be67d41c0"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/macos.json",
+    "sha256": "99ec3745c2acf99ff5bb6904ea9f554b9a525eb5564eddd9e3dc7a5c9ecf0dfa"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/windows-eidos.json",
+    "sha256": "f7c69252e2691f2bbfc6f0e5a81181d2ec33d6f8138753d51fcdb4d225794dfb"
+  },
+  {
+    "path": "benchmarks/results/2026-12-04/raw/windows-native.json",
+    "sha256": "0f28c9bc58d805488d5d0ec922590fae1f475740c2559965303b00789a1f60e7"
+  },
+  {
+    "path": "benchmarks/test_aggregate.py",
+    "sha256": "86c82b377953cadfb84fe8ee59b1ee7caab13723ab634e1d5ff0dc6d19a094a5"
+  },
+  {
+    "path": "crates/eidos-cli/Cargo.toml",
+    "sha256": "d39d9e8a091152311ae7eb38b7d846a8372bee6f0f5d86259f580471c13f5873"
+  },
+  {
+    "path": "crates/eidos-cli/src/main.rs",
+    "sha256": "1e2e79336ce42d4a2c55b09afec828c88a3957bbdf384e439da66493ea6a792d"
+  },
+  {
+    "path": "crates/eidos-compiler/Cargo.toml",
+    "sha256": "f2e1e2eae9dc179be67e9f300a8fe99bf03c7db3755524d42d102f7f28ad5e04"
+  },
+  {
+    "path": "crates/eidos-compiler/README.md",
+    "sha256": "5fec845a24198bf2adf726bea13dc7dbb9f8dc84006d64b72e20a44d733fc8ea"
+  },
+  {
+    "path": "crates/eidos-compiler/src/lib.rs",
+    "sha256": "96af3a5f1e37d45d52f448799fc9b491d64f532fe7f22e021a27a4714a8851be"
+  },
+  {
+    "path": "crates/eidos-state/Cargo.toml",
+    "sha256": "92cabae4ae75a47f064429a970c73acf5e0a61d11b1a6c6db468d08d6f4ce816"
+  },
+  {
+    "path": "crates/eidos-state/README.md",
+    "sha256": "d46764ba037d12bc2d1b2bac801bcfbe13cafed8e1803a1a5c09ec12bfd460e8"
+  },
+  {
+    "path": "crates/eidos-state/src/lib.rs",
+    "sha256": "72d8b6b123c04c347a7e03abed985399dbde31831da47cf298ede61b909035b8"
+  },
+  {
+    "path": "crates/eidos/Cargo.toml",
+    "sha256": "0ec7f5a31fbb8554df90f254d1689f7341faa4d301a26872cb51e8afa39a35f5"
+  },
+  {
+    "path": "crates/eidos/README.md",
+    "sha256": "32968a8ed8359a9df9b44523690c9c01db02e92072975872ab985c2741392a03"
+  },
+  {
+    "path": "crates/eidos/examples/conformance_bench.rs",
+    "sha256": "acfd7dfe8ee37f30958121898b0c051713e35c508ce97110a1fd064b1c5377b6"
+  },
+  {
+    "path": "crates/eidos/src/drawing.rs",
+    "sha256": "bf6274b2d494cfdcc7ca3ed8e6736bcea1974bf08db846d7de2fb0c053ddec79"
+  },
+  {
+    "path": "crates/eidos/src/lib.rs",
+    "sha256": "e0be31da49b09e2d526e80531dd0c4df108af37582c01b3323bbbc7e8b2a3539"
+  },
+  {
+    "path": "crates/eidos/src/virtual_list.rs",
+    "sha256": "9b20cad44599b4a59e466fd5f7ad7e77bd4dc6fa5a126c1b94f00fb7e7669ea5"
+  },
+  {
+    "path": "docs/bridge.md",
+    "sha256": "7825bdf61a76aeb945211de98d457e86c8e653c2352f3a29a2b8180e8eeaa2b6"
+  },
+  {
+    "path": "docs/platforms.md",
+    "sha256": "540e9fdc0d6c0ec49736a6ffa77babae029d5703d53efa42bd8df418bff34b2c"
+  },
+  {
+    "path": "examples/README.md",
+    "sha256": "f936271831c92e41619a2fca4bb447d8ac1e9c57ca0be9752a4d6830c4ad3662"
+  },
+  {
+    "path": "examples/rust-appearance/Cargo.toml",
+    "sha256": "e3c7f9b3f5d675a3d22ea64260190a2edebb8c5c598d0223f93b07c63c725c9d"
+  },
+  {
+    "path": "examples/rust-appearance/README.md",
+    "sha256": "b2d7737cd311a08f6931de1bd58de84f569e20bd47e9e8de7338dc5f3bce8c0d"
+  },
+  {
+    "path": "examples/rust-appearance/src/lib.rs",
+    "sha256": "1f5bda0382cdff5f580cd7d7dac43e332358d6b63f1d01f053efbb8c7c250a08"
+  },
+  {
+    "path": "examples/rust-dashboard/Cargo.toml",
+    "sha256": "aec7def90ca94ca142d7cf31d44e834e22f00fc1a3a794d452c300aa75ee4810"
+  },
+  {
+    "path": "examples/rust-dashboard/README.md",
+    "sha256": "bf6056328a83afaec1d9e08ed9877335e0598eff0f3e4cc180c50dabb39132bb"
+  },
+  {
+    "path": "examples/rust-dashboard/src/lib.rs",
+    "sha256": "654a0b875d48ee4dba947b5935bcd59928f9b20b9eb97740330becb0ac23f879"
+  },
+  {
+    "path": "examples/rust-drawing-studio/Cargo.toml",
+    "sha256": "ada3bf3dd911675b8ef7c440c00b0f3bae401a095c3d1ea8c6ac52d45cfa92c1"
+  },
+  {
+    "path": "examples/rust-drawing-studio/README.md",
+    "sha256": "a95f8fe2bfea41e060f8aa05bec88b2d52a8db224d69c7ca925a70c31de5a757"
+  },
+  {
+    "path": "examples/rust-drawing-studio/src/lib.rs",
+    "sha256": "366cccfbbdee6a1b24a854726d8b379afc6524fd75a48583603ccdd694e4e123"
+  },
+  {
+    "path": "examples/rust-form/Cargo.toml",
+    "sha256": "82d6bc8882d9e881f39d5b4e5105df4ce1d8a1d18efabe1c0ee924cd54242305"
+  },
+  {
+    "path": "examples/rust-form/README.md",
+    "sha256": "950aeda72de87d7590ea544e49a6878a972e01101ba002dda4e35bc4dcf379e8"
+  },
+  {
+    "path": "examples/rust-form/src/lib.rs",
+    "sha256": "9abcaa1449f271a45dbe37176e9da2dbc8c1eb8d799a6ccbb7602c0e1729177f"
+  },
+  {
+    "path": "examples/rust-hello/Cargo.toml",
+    "sha256": "ebf42f83b828838a9a392d74e6e3830dcada31bfc2dc07dbd6367367994e9fb2"
+  },
+  {
+    "path": "examples/rust-hello/README.md",
+    "sha256": "bd74e567ab25c53cb21bdcf486ce5453b19b76874a2b37e0031a9851ae9b5972"
+  },
+  {
+    "path": "examples/rust-hello/src/lib.rs",
+    "sha256": "e3749324f42b4e2214f5fe0044d92063723cda3c4c0ee1ee7958c53b35a9e750"
+  },
+  {
+    "path": "examples/rust-layout/Cargo.toml",
+    "sha256": "c0a2d8e71751174c755e360587f3bcc4bc5de62fb15c2af90057919458f8853e"
+  },
+  {
+    "path": "examples/rust-layout/README.md",
+    "sha256": "e20caf5106c0b4bc780950fd7125fe0e024767f680fbb8008ea810f82bc32894"
+  },
+  {
+    "path": "examples/rust-layout/src/lib.rs",
+    "sha256": "a82b2f8db94408e05c30053b52af1be24428c3d2d15cfd9160616d2155b0eb95"
+  },
+  {
+    "path": "examples/rust-native-bench/Cargo.toml",
+    "sha256": "dd43ed76f8a493840864a42874f9b8bb19626529174c001866382eea5b9e4a3b"
+  },
+  {
+    "path": "examples/rust-native-bench/README.md",
+    "sha256": "e1cb7352b321e39af9124471af886f211758069b473a1c3d1d992b32b1db735e"
+  },
+  {
+    "path": "examples/rust-native-bench/src/lib.rs",
+    "sha256": "ab00467abc58eb6f9bee2730edbd2927d8d6f0a6c442eabde4f46a50391f36f6"
+  },
+  {
+    "path": "examples/rust-native-bench/src/scene.rs",
+    "sha256": "3ffdcd7d2d92e5acd92073852efe4e57126f324aebc3ec9766ef3d8170a979ab"
+  },
+  {
+    "path": "examples/rust-performance-lab/Cargo.toml",
+    "sha256": "c071dfdf248419b57291973e1f2c3424fe52ef5b8b7a6d27cdc92c84746ddcb6"
+  },
+  {
+    "path": "examples/rust-performance-lab/README.md",
+    "sha256": "aa8a18162ce3c813707bd7c19d1df175bb28f7627e151ccaff50e11e74ef7d92"
+  },
+  {
+    "path": "examples/rust-performance-lab/src/lib.rs",
+    "sha256": "d040517e45615a314e89bdbd69fb9acb1d2f5961be6cc24f50ed53683964ae88"
+  },
+  {
+    "path": "examples/rust-showcase/Cargo.toml",
+    "sha256": "04eab223d6181fe080d6116675e5033c952a9a5e053929db22dca78869dc08f8"
+  },
+  {
+    "path": "examples/rust-showcase/README.md",
+    "sha256": "1ee7f27659b62eb4b4a61deaf0f8e418e84d338ea6edb4ce0b26666bc5d41019"
+  },
+  {
+    "path": "examples/rust-showcase/src/lib.rs",
+    "sha256": "1f99ad203b7fb5cab32a850b860531a1045050707ffd6f1c54215880df23f574"
+  },
+  {
+    "path": "examples/rust-state-lab/Cargo.toml",
+    "sha256": "8b43d02f4877b7708cf1cd00a63ed783763f3fb27a44f712afb77a3ca35d171f"
+  },
+  {
+    "path": "examples/rust-state-lab/README.md",
+    "sha256": "29e28e5b55c0b72f950b5a53863238718ff0836cfcd07cd20802dc3feea52b5e"
+  },
+  {
+    "path": "examples/rust-state-lab/src/lib.rs",
+    "sha256": "b1015f567b250fffee1672474222a14b3c45f43ee83c124eaa8fa4a0aca7a867"
+  },
+  {
+    "path": "examples/rust-strings/Cargo.toml",
+    "sha256": "3069746f0ebf18cb4ee42fd6023811dd692f04e8433a4db2d2177e84b3ba1bc1"
+  },
+  {
+    "path": "examples/rust-strings/README.md",
+    "sha256": "420c6de82d53d57dd965d11a19fff12a4d6c64ef4cc2aa176e9170d0d9537da6"
+  },
+  {
+    "path": "examples/rust-strings/src/lib.rs",
+    "sha256": "18620717d371643961068ea8893f60d8190ec4132ac1b0d8aa2abc97f23b860e"
+  },
+  {
+    "path": "examples/rust-task-manager/Cargo.toml",
+    "sha256": "f1934a93707e1aaf4888149d58eef626f0d227bfb2706b7f4b61da38ed35b982"
+  },
+  {
+    "path": "examples/rust-task-manager/README.md",
+    "sha256": "975fe79dafaef9d37bb789e41404e649008ded096fb8dc68480176f17d0fe446"
+  },
+  {
+    "path": "examples/rust-task-manager/src/lib.rs",
+    "sha256": "178376691c7ecd705211251c1f6a16d1c5ffab1831fcccf8ae88402e317a2235"
+  },
+  {
+    "path": "examples/rust-virtual-records/Cargo.toml",
+    "sha256": "7ccdda1008479302a79e364c3512e232d27425216993a4b9794b44c433f3614d"
+  },
+  {
+    "path": "examples/rust-virtual-records/README.md",
+    "sha256": "1f8c3989218c2b792687c723f8013737cb6ae7bf085dde4ebb6ef28bfd5ef59d"
+  },
+  {
+    "path": "examples/rust-virtual-records/src/lib.rs",
+    "sha256": "749f2ebecb18646c9b37c45c183f5c7c272893007605cceeeb320b43886fd026"
+  },
+  {
+    "path": "include/eidos_ui.h",
+    "sha256": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+  },
+  {
+    "path": "scripts/AppearanceCheck.swift",
+    "sha256": "56d32430ef96e0d52deae60454a6be77e02f81940c3733db629e0a6addc527e5"
+  },
+  {
+    "path": "scripts/AppearanceInstrumentation.java",
+    "sha256": "5b8d22fe9f4690d073c65e1aecb498ea00ac500007fd0354a9caf96bdd80f3e6"
+  },
+  {
+    "path": "scripts/TasksInstrumentation.java",
+    "sha256": "fc0e46bc05d1fd0011940d1337ba852eee940b65f6bedeb410cc3b60aff66b7e"
+  },
+  {
+    "path": "scripts/UIKitCheck.swift",
+    "sha256": "d1d4f566531f475c6c049b7d2338ccd6920d2028e362daaa52db4caccc4c4899"
+  },
+  {
+    "path": "scripts/UIKitGestureCheck.swift",
+    "sha256": "317836e30b79ad5d9901847273b9b5acdbd96f0ff4e142189536bd8cff53a852"
+  },
+  {
+    "path": "scripts/VirtualDrawingCheck.swift",
+    "sha256": "1fa4d3fb10a7af65c5b8e73982eb22df769169a8e0a89c504c82cf77760e3851"
+  },
+  {
+    "path": "scripts/VirtualDrawingInstrumentation.java",
+    "sha256": "43e8c2ece15e4bd5e38d4f30a9a6404bc36891717f7e6f54119b312778160062"
+  },
+  {
+    "path": "scripts/VirtualKeyboardCheck.swift",
+    "sha256": "cb5f5a1d9e1b05198f0f07c724c8cdfae8cceb14a56a5b194cca3b0ff5d9f5ce"
+  },
+  {
+    "path": "scripts/android_smoke.py",
+    "sha256": "1385723816861d134a0e16d2e7509f6149d52459a43ac72840657376ef992ccd"
+  },
+  {
+    "path": "scripts/benchmark_environment.py",
+    "sha256": "9c60320aedb4fb7d4e9816a25ea0b067c9e375f6f078153487673d1a4ac66862"
+  },
+  {
+    "path": "scripts/build.py",
+    "sha256": "8ffdaa9500730924829669be3e7bdfa90e9783888b671672c13c9927650f7242"
+  },
+  {
+    "path": "scripts/check-apple-appearance.py",
+    "sha256": "141b4a795659ec66fa63707e75363eb8f83128912f07645ac9c7432f814b4aa8"
+  },
+  {
+    "path": "scripts/check-examples.py",
+    "sha256": "feda6530fead93d45e2b25b8510f99601f114eab0ed3be22b2b90dc9102f7c26"
+  },
+  {
+    "path": "scripts/check-linux-appearance-native.c",
+    "sha256": "1344e0ba76349438ca4f0fd07c9cb0779b3b8504edbf0fa99cc807aa17d0b0ec"
+  },
+  {
+    "path": "scripts/check-linux-appearance.py",
+    "sha256": "66bcf0031fbf504969699a54420731276e31f28797a1fb804532b8b15a097afb"
+  },
+  {
+    "path": "scripts/check-linux-drawing-native.c",
+    "sha256": "b631ddfc3bb825a5d391882f15d0e05f4b7f6740a3348f148c20f92dcba3bf1c"
+  },
+  {
+    "path": "scripts/check-linux-drawing.py",
+    "sha256": "9e9e05a9b55b2067d8bb088e0524739f644f291c61d37f5b05e58c3e211da689"
+  },
+  {
+    "path": "scripts/check-linux-tasks-native.c",
+    "sha256": "d6e1e33c6814221fac4478bf20739fe39d6aa0c200506c6762ac7372f9440aa2"
+  },
+  {
+    "path": "scripts/check-linux-tasks.py",
+    "sha256": "570bc7a5c035fe96f38dd150402de13e06e79667fe5f1a26d9ae6061cf1dc2cf"
+  },
+  {
+    "path": "scripts/check-linux-text-replay.h",
+    "sha256": "bd2da6b8de0e17d051b43b6a366a65bfe92b9b89b3f2a28a511b7c7cf35304ac"
+  },
+  {
+    "path": "scripts/check-linux-virtual-native.c",
+    "sha256": "dc10cdaaa6d7adf455e4894f07300dd094002e435da4f9e48247c6550b8fdbfa"
+  },
+  {
+    "path": "scripts/check-linux-virtual.py",
+    "sha256": "3fffa3a68a7cce38fd5dd9bbb571c1e2447aceb4ce627029f7aa73c8fdda1ada"
+  },
+  {
+    "path": "scripts/check-macos-tasks.swift",
+    "sha256": "d28da1a6bebe0060e39f9fbcbb128fbbc63a48595c3dd9179d07558cffa0e5f4"
+  },
+  {
+    "path": "scripts/check-uikit-gesture.py",
+    "sha256": "0874970e6b26a092e3039e87d7429038355d2f4d998ec9d85139d6ae8929fc99"
+  },
+  {
+    "path": "scripts/check-uikit.py",
+    "sha256": "49d7e3fee2edb79d53fe87646b246ed74e4cc9b716a7b5e212ccfad0a535a136"
+  },
+  {
+    "path": "scripts/check-virtual-drawing.py",
+    "sha256": "d683bbb3b1ffba834d0533ec3ccede11abefa63bab86eb16f1b53b48d153df9c"
+  },
+  {
+    "path": "scripts/check-windows-appearance.cpp",
+    "sha256": "090c3d517f595b8fe0356be68e6751a85daa187078868c588e91debb00b3a67f"
+  },
+  {
+    "path": "scripts/check-windows-drawing.cpp",
+    "sha256": "251e9bb782dda23ed8df21721c4cb340fcfb32f4e0ee3ea4be5ed1fd96f019d6"
+  },
+  {
+    "path": "scripts/check-windows-tasks.cpp",
+    "sha256": "503c2c16706796f8d2143fb791c7c60a523b18c1fc843bf4ad92ad950ce07d29"
+  },
+  {
+    "path": "scripts/check-windows-tasks.ps1",
+    "sha256": "4748d8bb2e79a3f3ff147d6ed59ed2f25aabba3999f50b518387fb962b8c10cc"
+  },
+  {
+    "path": "scripts/check-windows-virtual.cpp",
+    "sha256": "cb9d6eb275019b00dc524b615a02dd6da146a2bf1b33b768d7b323f6aa2ab2d1"
+  },
+  {
+    "path": "scripts/review-apps.py",
+    "sha256": "3f2e38fa7618e8c489e3589e852be3d264becc983be551e87d84d97e2aaf135d"
+  },
+  {
+    "path": "scripts/test_build.py",
+    "sha256": "d740b55d05208a657f542bd9fb1ec7bb03df6443f5bc3524307f5dae1c17f753"
+  },
+  {
+    "path": "showcase/README.md",
+    "sha256": "da78b965cba7b1438e61a479c32fe72cbc581ca83d6e2de941ebc950e76945f2"
+  }
+]

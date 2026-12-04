@@ -1,0 +1,34 @@
+{
+  "revision": "b71fd18af34e37c19ae6973472bfb38bb63bafea",
+  "dirty": false,
+  "projects": {
+    "native-bench": {
+      "backends/linux/host.h": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+      "backends/linux/layout.h": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+      "backends/linux/main.c": "7ad2a1ac4da4e228642f93f771af4f6aa1dd073a61cb3f42232fba92d89d1ef1",
+      "backends/linux/canvas.h": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+      "include/eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+    },
+    "virtual-records": {
+      "backends/linux/host.h": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+      "backends/linux/layout.h": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+      "backends/linux/main.c": "7ad2a1ac4da4e228642f93f771af4f6aa1dd073a61cb3f42232fba92d89d1ef1",
+      "backends/linux/canvas.h": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+      "include/eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+    },
+    "drawing-studio": {
+      "backends/linux/host.h": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+      "backends/linux/layout.h": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+      "backends/linux/main.c": "7ad2a1ac4da4e228642f93f771af4f6aa1dd073a61cb3f42232fba92d89d1ef1",
+      "backends/linux/canvas.h": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+      "include/eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+    },
+    "task-manager": {
+      "backends/linux/host.h": "e0b8b12756e837c2e2fe2a70c49c0f75ee57a4baad2148282541f8ac42de7847",
+      "backends/linux/layout.h": "20180d3bc31a735e83318efd6c59785f656d94f4a7c255acb031ead3a2c372f7",
+      "backends/linux/main.c": "7ad2a1ac4da4e228642f93f771af4f6aa1dd073a61cb3f42232fba92d89d1ef1",
+      "backends/linux/canvas.h": "64adbcea7ddcc67f2ca674ba9d8664e634d3c0c590532d2369e2efd67f5ea165",
+      "include/eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9"
+    }
+  }
+}
