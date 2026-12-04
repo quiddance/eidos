@@ -29,6 +29,37 @@ static Node *find(EidosHost *h, uint32_t kind, const char *value) {
   g_error("Missing node %s", value ? value : "");
   return NULL;
 }
+typedef struct {
+  Node *node;
+  gboolean removed;
+} RetainedCanvas;
+static void retained_draw(GtkDrawingArea *area, cairo_t *cr, int width,
+                          int height, gpointer context) {
+  RetainedCanvas *retained = context;
+  g_assert_false(retained->removed);
+  canvas_draw(area, cr, width, height, retained->node);
+}
+static void removed_canvas(EidosHost *host) {
+  EidosCommand command = {
+      .id = 10000000, .parent = host->tree->id, .kind = EIDOS_UI_CANVAS};
+  create(host, &command);
+  Node *node = lookup(host, command.id);
+  GtkWidget *widget = g_object_ref(node->widget);
+  RetainedCanvas retained = {node, FALSE};
+  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(widget), retained_draw,
+                                 &retained, NULL);
+  remove_node(host, command.id);
+  retained.removed = TRUE;
+  GtkWidget *window = gtk_window_new();
+  gtk_window_set_default_size(GTK_WINDOW(window), 100, 100);
+  gtk_window_set_child(GTK_WINDOW(window), widget);
+  gtk_window_present(GTK_WINDOW(window));
+  gtk_widget_queue_draw(widget);
+  settle();
+  g_assert_true(gtk_widget_get_mapped(widget));
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(widget);
+}
 int main(void) {
   gtk_init();
   verify_text_replay();
@@ -111,6 +142,7 @@ int main(void) {
   drawing_clear(&copied);
   cairo_destroy(cr);
   cairo_surface_destroy(surface);
+  removed_canvas(h);
   gtk_window_destroy(gtk_application_get_windows(app)->data);
   settle();
   g_object_unref(app);

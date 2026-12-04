@@ -16,15 +16,48 @@ struct NativeDrawing {
   std::vector<EidosDrawCommand> commands;
   std::vector<std::wstring> texts;
   std::map<float, std::shared_ptr<Gdiplus::Font>> fonts;
+  std::map<uint32_t, std::shared_ptr<Gdiplus::SolidBrush>> brushes;
+  std::map<std::pair<uint32_t, float>, std::shared_ptr<Gdiplus::Pen>> pens;
+  std::shared_ptr<Gdiplus::StringFormat> format;
   void set(const EidosDrawing &source) {
     width = source.width;
     height = source.height;
     commands.clear();
     texts.clear();
     fonts.clear();
+    brushes.clear();
+    pens.clear();
+    format.reset();
     if (source.len)
       commands.assign(source.commands, source.commands + source.len);
     for (const auto &c : commands) {
+      switch (c.op) {
+      case EIDOS_DRAW_FILL_RECT:
+      case EIDOS_DRAW_FILL_ROUND_RECT:
+      case EIDOS_DRAW_FILL_ELLIPSE:
+      case EIDOS_DRAW_PATH_FILL:
+      case EIDOS_DRAW_TEXT:
+        if (!brushes.count(c.color))
+          brushes[c.color] =
+              std::make_shared<Gdiplus::SolidBrush>(color(c.color));
+        break;
+      case EIDOS_DRAW_STROKE_RECT:
+      case EIDOS_DRAW_STROKE_ROUND_RECT:
+      case EIDOS_DRAW_STROKE_ELLIPSE:
+      case EIDOS_DRAW_PATH_STROKE:
+      case EIDOS_DRAW_LINE: {
+        float width = c.op == EIDOS_DRAW_PATH_STROKE         ? c.args[0]
+                      : c.op == EIDOS_DRAW_STROKE_ROUND_RECT ? c.args[5]
+                                                             : c.args[4];
+        auto key = std::make_pair(c.color, width);
+        if (!pens.count(key))
+          pens[key] = std::make_shared<Gdiplus::Pen>(color(c.color), width);
+        break;
+      }
+      }
+      if (c.op == EIDOS_DRAW_TEXT && !format)
+        format = std::make_shared<Gdiplus::StringFormat>(
+            Gdiplus::StringFormat::GenericTypographic());
       if (c.op == EIDOS_DRAW_TEXT && !fonts.count(c.args[2]))
         fonts[c.args[2]] = std::make_shared<Gdiplus::Font>(
             L"Segoe UI", c.args[2], Gdiplus::FontStyleRegular,
@@ -74,8 +107,6 @@ struct NativeDrawing {
     for (size_t i = 0; i < commands.size(); i++) {
       const auto &c = commands[i];
       const float *a = c.args;
-      Gdiplus::SolidBrush brush(color(c.color));
-      Gdiplus::Pen pen(color(c.color), 1);
       switch (c.op) {
       case EIDOS_DRAW_SAVE:
         stack.push_back(g.Save());
@@ -96,30 +127,27 @@ struct NativeDrawing {
                   Gdiplus::CombineModeIntersect);
         break;
       case EIDOS_DRAW_FILL_RECT:
-        g.FillRectangle(&brush, a[0], a[1], a[2], a[3]);
+        g.FillRectangle(brushes.at(c.color).get(), a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_STROKE_RECT:
-        pen.SetWidth(a[4]);
-        g.DrawRectangle(&pen, a[0], a[1], a[2], a[3]);
+        g.DrawRectangle(pens.at({c.color, a[4]}).get(), a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_FILL_ROUND_RECT:
       case EIDOS_DRAW_STROKE_ROUND_RECT: {
         Gdiplus::GraphicsPath p;
         rounded(p, a);
         if (c.op == EIDOS_DRAW_FILL_ROUND_RECT)
-          g.FillPath(&brush, &p);
+          g.FillPath(brushes.at(c.color).get(), &p);
         else {
-          pen.SetWidth(a[5]);
-          g.DrawPath(&pen, &p);
+          g.DrawPath(pens.at({c.color, a[5]}).get(), &p);
         }
         break;
       }
       case EIDOS_DRAW_FILL_ELLIPSE:
-        g.FillEllipse(&brush, a[0], a[1], a[2], a[3]);
+        g.FillEllipse(brushes.at(c.color).get(), a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_STROKE_ELLIPSE:
-        pen.SetWidth(a[4]);
-        g.DrawEllipse(&pen, a[0], a[1], a[2], a[3]);
+        g.DrawEllipse(pens.at({c.color, a[4]}).get(), a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_PATH_BEGIN:
         path.Reset();
@@ -155,13 +183,12 @@ struct NativeDrawing {
         current = begin;
         break;
       case EIDOS_DRAW_PATH_FILL:
-        g.FillPath(&brush, &path);
+        g.FillPath(brushes.at(c.color).get(), &path);
         path.Reset();
         path.SetFillMode(Gdiplus::FillModeWinding);
         break;
       case EIDOS_DRAW_PATH_STROKE:
-        pen.SetWidth(a[0]);
-        g.DrawPath(&pen, &path);
+        g.DrawPath(pens.at({c.color, a[0]}).get(), &path);
         path.Reset();
         path.SetFillMode(Gdiplus::FillModeWinding);
         break;
@@ -171,17 +198,14 @@ struct NativeDrawing {
         path.SetFillMode(Gdiplus::FillModeWinding);
         break;
       case EIDOS_DRAW_LINE:
-        pen.SetWidth(a[4]);
-        g.DrawLine(&pen, a[0], a[1], a[2], a[3]);
+        g.DrawLine(pens.at({c.color, a[4]}).get(), a[0], a[1], a[2], a[3]);
         break;
       case EIDOS_DRAW_TEXT: {
         if (texts[i].empty())
           break;
-        Gdiplus::StringFormat format(
-            Gdiplus::StringFormat::GenericTypographic());
         g.DrawString(texts[i].c_str(), (int)texts[i].size(),
-                     fonts.at(a[2]).get(), Gdiplus::PointF(a[0], a[1]), &format,
-                     &brush);
+                     fonts.at(a[2]).get(), Gdiplus::PointF(a[0], a[1]),
+                     format.get(), brushes.at(c.color).get());
         break;
       }
       }

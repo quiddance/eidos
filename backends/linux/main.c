@@ -312,13 +312,18 @@ static void create(EidosHost *h, const EidosCommand *c) {
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  GListModel *controllers = gtk_widget_observe_controllers(n->widget);
-  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-    GObject *controller = g_list_model_get_item(controllers, i);
-    g_signal_handlers_disconnect_by_data(controller, n);
-    g_object_unref(controller);
+  if (n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+    GListModel *controllers = gtk_widget_observe_controllers(n->widget);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+      GObject *controller = g_list_model_get_item(controllers, i);
+      g_signal_handlers_disconnect_by_data(controller, n);
+      g_object_unref(controller);
+    }
+    g_object_unref(controllers);
   }
-  g_object_unref(controllers);
+  if (n->kind == EIDOS_UI_CANVAS)
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(n->widget), NULL, NULL,
+                                 NULL);
   if (n->kind == EIDOS_UI_VIRTUAL_LIST)
     g_signal_handlers_disconnect_by_data(
         gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n->widget)), n);

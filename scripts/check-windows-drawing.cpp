@@ -109,6 +109,42 @@ int wmain() {
            abs((int)b.GetG() - 127) <= 1);
   }
   copy.set(EidosDrawing{});
+  {
+    EidosDrawCommand styles[5]{};
+    styles[0].op = EIDOS_DRAW_FILL_RECT;
+    styles[0].color = 0xffffffff;
+    styles[0].args[2] = styles[0].args[3] = 100;
+    for (int i = 1; i <= 3; ++i) {
+      styles[i].op = EIDOS_DRAW_LINE;
+      styles[i].color = i == 3 ? 0x0000ffff : 0xff0000ff;
+      styles[i].args[0] = 10;
+      styles[i].args[1] = styles[i].args[3] = 20.f * i;
+      styles[i].args[2] = 90;
+      styles[i].args[4] = i == 2 ? 8.f : 2.f;
+    }
+    styles[4].op = EIDOS_DRAW_FILL_ELLIPSE;
+    styles[4].color = 0x00ff00ff;
+    styles[4].args[0] = styles[4].args[1] = 70;
+    styles[4].args[2] = styles[4].args[3] = 20;
+    NativeDrawing original;
+    original.set(EidosDrawing{100, 100, styles, 5});
+    auto retained = original;
+    original.set(EidosDrawing{});
+    auto moved = std::move(retained);
+    Gdiplus::Bitmap bitmap(100, 100, PixelFormat32bppPARGB);
+    Gdiplus::Graphics graphics(&bitmap);
+    moved.paint(graphics, 100, 100);
+    auto pixel = [&](int x, int y) {
+      Gdiplus::Color color;
+      assert(bitmap.GetPixel(x, y, &color) == Gdiplus::Ok);
+      return color.GetValue();
+    };
+    assert(pixel(50, 20) == 0xffff0000);
+    assert(pixel(50, 23) == 0xffffffff);
+    assert(pixel(50, 43) == 0xffff0000);
+    assert(pixel(50, 60) == 0xff0000ff);
+    assert(pixel(80, 80) == 0xff00ff00);
+  }
   DestroyWindow(window);
   CoUninitialize();
   puts("PASS: Windows drawing button/pointer capture outside, canvas "

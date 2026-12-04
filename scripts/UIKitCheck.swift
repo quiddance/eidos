@@ -26,6 +26,16 @@ func nativeCheck(_ controller: ViewController) {
     expect(preview.titleLabel!.font.pointSize==host.defaultFonts[UInt32(preview.tag)]!.pointSize,"Native font default")
     switchValue("Enable preview button");tap("Preview action");expect(hasText("Preview clicks: 2"),"Reenabled action")
     switchValue("Custom theme");expect(preview.titleLabel!.font.pointSize==UIFontMetrics(forTextStyle:.body).scaledValue(for:20,compatibleWith:preview.traitCollection),"Reactive style reapply")
+    let styledScroll = all(host.root).compactMap { $0 as? UIScrollView }.first { host.appearances[UInt32($0.tag)] != nil }!
+    let scrollID = UInt32(styledScroll.tag), savedScrollStyle = host.appearances[UInt32(styledScroll.tag)]!
+    var scrollStyle = savedScrollStyle
+    scrollStyle.mask = 32; scrollStyle.corner_radius = 0
+    host.applyAppearance(scrollID, scrollStyle)
+    expect(styledScroll.clipsToBounds, "Styled scroll keeps native clipping")
+    scrollStyle.mask = 0
+    host.applyAppearance(scrollID, scrollStyle)
+    expect(styledScroll.clipsToBounds == UIScrollView().clipsToBounds && styledScroll.clipsToBounds, "Radius reset restores native scroll clipping")
+    host.applyAppearance(scrollID, savedScrollStyle)
     if #available(iOS 17.0, *) {
       let category=controller.traitCollection.preferredContentSizeCategory
       controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge

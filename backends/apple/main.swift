@@ -68,6 +68,7 @@ final class EidosHost: NSObject {
     var defaultBezels: [UInt32: NSButton.BezelStyle] = [:]
   #else
     var defaultFonts: [UInt32: UIFont] = [:]
+    var defaultClipping: [UInt32: Bool] = [:]
   #endif
   var enabledDirty = false
   var applying = false
@@ -212,6 +213,7 @@ final class EidosHost: NSObject {
         defaultBezels[command.id] = button.bezelStyle
       }
     #else
+      defaultClipping[command.id] = view.clipsToBounds
       if let label = view as? UILabel { defaultFonts[command.id] = label.font }
       if let field = view as? UITextField { defaultFonts[command.id] = field.font }
       if let button = view as? UIButton { defaultFonts[command.id] = button.titleLabel?.font }
@@ -263,6 +265,8 @@ final class EidosHost: NSObject {
     #if os(macOS)
       defaultBorders.removeValue(forKey: id)
       defaultBezels.removeValue(forKey: id)
+    #else
+      defaultClipping.removeValue(forKey: id)
     #endif
   }
   @objc func changed(_ sender: AnyObject) {
@@ -525,7 +529,7 @@ final class EidosHost: NSObject {
       view.layer.borderColor = has(2) ? color(style.border_rgba).cgColor : UIColor.clear.cgColor
       view.layer.borderWidth = has(4) ? CGFloat(style.border_width) : 0
       view.layer.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
-      view.layer.masksToBounds = has(5)
+      view.layer.masksToBounds = has(5) || (defaultClipping[id] ?? false)
       view.alpha = has(6) ? CGFloat(style.opacity) : 1
       if let label = view as? UILabel {
         // UILabel may retain an opaque backing when nil replaces its clear default.
