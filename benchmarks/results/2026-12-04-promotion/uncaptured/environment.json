@@ -1,0 +1,53 @@
+{
+  "device": "built-in display",
+  "os": "macOS-26.5-arm64-arm-64bit",
+  "architecture": "arm64",
+  "platform": "macos",
+  "toolkit": "AppKit/CoreGraphics/CADisplayLink",
+  "build_mode": "release",
+  "native_optimization": "-O Swift; -O2 C/JNI; Java release dex",
+  "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "revision": "e084787cdd8d680aa7814a4b31bf90719b03e6a1",
+  "dirty": false,
+  "source_fingerprint": "f3b4b0e2776ef1141351235ebb8611dacd0563b441a12e9f8c9cce1e337f8864",
+  "clock": "monotonic nanoseconds",
+  "presentation_measured": false,
+  "attachment": "one visible window on the built-in display; native and Eidos cases sequential",
+  "viewport": [
+    360,
+    480
+  ],
+  "font_size": 14,
+  "font": "native system",
+  "padding": 4,
+  "overscan": 2,
+  "native_view_scope": "row holders, padded columns, text labels and list viewport; excludes toolkit scroll document/chrome and outer application roots",
+  "composition_capture_requested": false,
+  "scheduling": "NSWindow CADisplayLink, requested fixed120 Hz",
+  "paint": "ordinary deferred AppKit drawing; no forced synchronous display",
+  "power_before": "Battery Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n displaysleep         5\n womp                 0\n networkoversleep     0\n sleep                1\n lessbright           1\n tcpkeepalive         1\n disksleep            10\nAC Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n displaysleep         0\n womp                 1\n networkoversleep     0\n sleep                0\n tcpkeepalive         1\n disksleep            10\n",
+  "power_source_before": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22282339)\t80%; AC attached; not charging present: true\n",
+  "load_before": "21:00  up 32 days, 21:18, 1 user, load averages: 6.10 6.97 8.25\n",
+  "swift_compiler": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0\n",
+  "sdk_version": "26.5\n",
+  "instrumentation": "Generated entry point replaced by VisiblePacing; generated NativeCanvas.draw wrapped in timing/signposts. Production backend files are unchanged. Baseline canvas uses identical draw timing hooks.",
+  "owning_backend_sha256": {
+    "Drawing.swift": "61e005e9907425cc6530b0b09507a7a68168765e00a8d98b6fab8c8cb286b472",
+    "Measurement.swift": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+    "VirtualList.swift": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+    "main.swift": "74f2f421ab24068084ad5079e6b4111a42f96eee4a2518f860d53475d7b72bcd"
+  },
+  "generated_source_sha256": {
+    "Baseline.swift": "2c71b2a6f305eaecd98293df49fa46e0621701771899329b70ef4ae28cabd4f0",
+    "Comparison.swift": "eb3abca7d103fafb626bfe9dc59e66d38a485265cea043140821ce4b81c0a00c",
+    "Drawing.swift": "3388a801433b7fd8a881e481974a3354021924c9e0457a470fee37722422b01e",
+    "Measurement.swift": "a9ec1000aa796df0bf3ab36ed7555396a7deccedfcf9630151a7c7bf02a0cc6a",
+    "VirtualList.swift": "d077514f3b9c0f3bbba940574386156d348f8cfaf37bd2ad15afd29624d37724",
+    "VisiblePacing.swift": "f7151bc5dc1140a36f33f18d78b47bc26cf2ae58616a699e382729d650b0c155",
+    "WindowComposition.swift": "0db9bad37979beb3784fb7c3f4dcc0e91c9dfabcd901f6fd1d1da3298276a56e",
+    "eidos-build.json": "c6f43b8bcde9405bba4b13f056732c2cb61b6a8d212caf34dfa63b36c5f6dc08",
+    "eidos_ui.h": "05f88290fea7df1c1f16ebd8553ce02822b0a5b3332db6fbf7b46005e3c0dba9",
+    "main.swift": "0fd2fe81a92b0732976582ba3d939e6709a9b8f3d1a6979796d0b63b4d0429da"
+  },
+  "binary_sha256": "c9d30e3058fe90201c661e2f817253c81b9f0b79cba69ca3d6b093b1489f256c"
+}

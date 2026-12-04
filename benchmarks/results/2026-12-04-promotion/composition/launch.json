@@ -1,0 +1,10 @@
+[
+  "/Users/nick/Git/eidos/build/promotion-final/composition/native/build/Eidos.app/Eidos",
+  "--warmup",
+  "120",
+  "--samples",
+  "600",
+  "--output",
+  "/Users/nick/Git/eidos/build/promotion-final/composition/raw.json",
+  "--capture-composition"
+]

@@ -1,0 +1,34 @@
+{
+  "tool": "xctrace",
+  "version": "16.0 (17F113)",
+  "scope": "Dedicated dev.eidos.promotion harness launched with selected instruments; no all-processes flag or screen capture.",
+  "frame_lifetimes_pilot": {
+    "instruments": [
+      "Frame Lifetimes",
+      "os_signpost"
+    ],
+    "target_pid": 26364,
+    "target_exit_status": 0,
+    "schema": "coreanimation-lifetime-interval",
+    "table_target": "SINGLE",
+    "rows": 1942,
+    "unknown_display_rows": 971,
+    "display_1_rows": 971,
+    "valid_bounded_display_1_rows": 0,
+    "reason_rejected": "Display1 timestamps wrapped to unsigned values near1.764e19ns and durations near8.03e17ns, producing bogus hitches. Unknown-display rows started atzero and did not establish own-app presentation. No wrapped values salvaged."
+  },
+  "modern_hitches_pilot": {
+    "instruments": [
+      "Hitches",
+      "Core Animation Commits",
+      "Core Animation Server",
+      "os_signpost"
+    ],
+    "target_pid": 31901,
+    "target_exit_status": "SIGTRAP: harness visibility assertion (window occluded); later harness uses floating window and writes failure metadata.",
+    "schema": "hitches-frame-lifetimes",
+    "rows": 71,
+    "reason_rejected": "Short prefix had plausible display/swap timestamps but no appPID/context identity; render correlation table empty. Server table contained global rendering activity, so swaps were not treated as harness frames."
+  },
+  "accepted_alternative": "Separate ScreenCaptureKit currentProcess capture restricted to exact harness window; metadata-only complete-frame displayTime with mach timebase and per-case Measurement boundaries. It measures WindowServer composition cadence, not physical display scanout or proof every app state was presented."
+}

@@ -78,3 +78,16 @@ python3 benchmarks/aggregate.py \
 Input labels are explicit: `macos`, `ios`, `ipados`, `windows`, `linux`, or `android`. The aggregator accepts individual reports and paired `{baseline, eidos}` reports. It preserves raw samples and case metadata, calculates nearest-rank p50/p95/p99, and compares only matching workload dimensions and environment metadata. Missing or different device/build environments produce summaries without a ratio. A ratio above 1 means Eidos took longer than the native baseline for that measurement.
 
 The [desktop list follow-up](results/2026-12-04-lists/) contains newer Linux and Windows measurements and the rejected GTK label-reuse diagnostic. The [six-platform capture](results/2026-12-04-followup/) remains the latest comprehensive comparison.
+
+## Visible macOS pacing
+
+The [built-in ProMotion display report](results/2026-12-04-promotion/) separates display-link callback cadence, elapsed update and draw work, and a separate own-window composition capture. It records target-completion overruns and composition gaps without treating them as physical presentation measurements.
+
+On a Mac with a built-in display advertising 120 Hz, run the primary test and the optional capture separately, keeping the benchmark window visible:
+
+```sh
+python3 benchmarks/native/apple/visible.py build/promotion-primary --warmup 120 --samples 600
+python3 benchmarks/native/apple/visible.py build/promotion-composition --warmup 120 --samples 600 --capture-composition
+```
+
+Use new output directories. The second command captures only the harness's own window and stores timestamp metadata, not images or audio. See the report for workload scope, raw data, and summary reproduction.
