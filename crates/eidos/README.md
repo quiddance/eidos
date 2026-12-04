@@ -115,9 +115,9 @@ Use `style!` for layout and appearance. Shared properties have the same name on 
 | Property | Value |
 | --- | --- |
 | `gap`, `padding`, `grow`, `shrink` | Nonnegative number |
-| `width`, `height` | Optional explicit logical size |
+| `width`, `height` | Nonnegative logical size; omit for intrinsic sizing |
 | `background`, `foreground`, `border_color` | Packed `0xRRGGBBAA` color or `Color` |
-| `font_size` | Positive logical size |
+| `font_size` | Positive logical size, adjusted for mobile accessibility text scaling |
 | `border_width`, `radius` | Nonnegative logical size |
 | `opacity` | Number from 0 to 1 |
 | `enabled` | Boolean; disabled ancestors also block child events |

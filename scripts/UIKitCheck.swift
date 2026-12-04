@@ -14,10 +14,10 @@ func nativeCheck(_ controller: ViewController) {
   let appearance=identifier.contains("appearance"), profile=identifier.contains("profile")
   if appearance {
     let preview=button("Preview action"),input=inputs("Preview name")[0]
-    expect(preview.titleLabel!.font.pointSize==20&&input.font!.pointSize==18,"Shared fonts")
+    expect(preview.titleLabel!.font.pointSize==UIFontMetrics(forTextStyle:.body).scaledValue(for:20,compatibleWith:preview.traitCollection)&&input.font!.pointSize==UIFontMetrics(forTextStyle:.body).scaledValue(for:18,compatibleWith:input.traitCollection),"Shared fonts")
     expect(abs(preview.alpha-0.9)<0.001&&preview.layer.cornerRadius==10&&preview.layer.borderWidth==2,"Shared opacity/radius/border")
     expect(preview.backgroundColor==UIColor(red:40.0/255,green:98.0/255,blue:138.0/255,alpha:1),"Shared background")
-    expect(toggle("Receive updates").label.font.pointSize==18,"Visible native toggle label style")
+    expect(toggle("Receive updates").label.font.pointSize==UIFontMetrics(forTextStyle:.body).scaledValue(for:18,compatibleWith:preview.traitCollection),"Visible native toggle label style")
     tap("Preview action");expect(hasText("Preview clicks: 1"),"Styled control action")
     switchValue("Enable preview button");expect(!preview.isEnabled,"Shared enabled")
     edit(input,"Theme 🦀 state");tap("Use native defaults")
@@ -25,7 +25,16 @@ func nativeCheck(_ controller: ViewController) {
     expect(preview.alpha==1&&preview.layer.borderWidth==0&&preview.layer.cornerRadius==0,"Native appearance defaults")
     expect(preview.titleLabel!.font.pointSize==host.defaultFonts[UInt32(preview.tag)]!.pointSize,"Native font default")
     switchValue("Enable preview button");tap("Preview action");expect(hasText("Preview clicks: 2"),"Reenabled action")
-    switchValue("Custom theme");expect(preview.titleLabel!.font.pointSize==20,"Reactive style reapply")
+    switchValue("Custom theme");expect(preview.titleLabel!.font.pointSize==UIFontMetrics(forTextStyle:.body).scaledValue(for:20,compatibleWith:preview.traitCollection),"Reactive style reapply")
+    if #available(iOS 17.0, *) {
+      let category=controller.traitCollection.preferredContentSizeCategory
+      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      controller.view.layoutIfNeeded();host.refreshFonts()
+      let scaled=UIFontMetrics(forTextStyle:.body).scaledValue(for:20,compatibleWith:preview.traitCollection)
+      expect(scaled>20&&abs(preview.titleLabel!.font.pointSize-scaled)<1,"Explicit style respects accessibility text size: expected=\(scaled) actual=\(preview.titleLabel!.font.pointSize) category=\(preview.traitCollection.preferredContentSizeCategory.rawValue)")
+      controller.traitOverrides.preferredContentSizeCategory=category
+      controller.view.layoutIfNeeded();host.refreshFonts()
+    }
   } else if profile {
     expect(inputs("Name").count==1&&inputs("Email").count==1,"Native form fields")
     switchValue("Show additional notes");expect(inputs("Notes").count==1,"Conditional notes created")

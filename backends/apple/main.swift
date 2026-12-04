@@ -401,27 +401,43 @@ final class EidosHost: NSObject {
       if let label = view as? UILabel {
         label.textColor = has(1) ? color(style.foreground_rgba) : .label
         if let base = defaultFonts[id] {
-          label.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+          label.font =
+            has(3)
+            ? UIFontMetrics(forTextStyle: .body).scaledFont(
+              for: base.withSize(CGFloat(style.font_size)), compatibleWith: view.traitCollection)
+            : base
         }
       }
       if let field = view as? UITextField {
         field.borderStyle = style.mask & 53 != 0 ? .none : .roundedRect
         field.textColor = has(1) ? color(style.foreground_rgba) : .label
         if let base = defaultFonts[id] {
-          field.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+          field.font =
+            has(3)
+            ? UIFontMetrics(forTextStyle: .body).scaledFont(
+              for: base.withSize(CGFloat(style.font_size)), compatibleWith: view.traitCollection)
+            : base
         }
       }
       if let button = view as? UIButton {
         button.setTitleColor(has(1) ? color(style.foreground_rgba) : nil, for: .normal)
         if let base = defaultFonts[id] {
-          button.titleLabel?.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+          button.titleLabel?.font =
+            has(3)
+            ? UIFontMetrics(forTextStyle: .body).scaledFont(
+              for: base.withSize(CGFloat(style.font_size)), compatibleWith: view.traitCollection)
+            : base
         }
       }
       if let toggle = view as? NativeToggle {
         toggle.control.onTintColor = has(1) ? color(style.foreground_rgba) : nil
         toggle.label.textColor = has(1) ? color(style.foreground_rgba) : .label
         if let base = defaultFonts[id] {
-          toggle.label.font = has(3) ? base.withSize(CGFloat(style.font_size)) : base
+          toggle.label.font =
+            has(3)
+            ? UIFontMetrics(forTextStyle: .body).scaledFont(
+              for: base.withSize(CGFloat(style.font_size)), compatibleWith: view.traitCollection)
+            : base
         }
       }
     #endif
