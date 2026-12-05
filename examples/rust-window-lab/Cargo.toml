@@ -1,0 +1,14 @@
+[package]
+name = "eidos-window-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Window Lab"
+identifier = "dev.eidos.windowlab"
+width = 560
+height = 720

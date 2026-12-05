@@ -1,4 +1,8 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod menus;
+pub use menus::*;
+mod windows;
+pub use windows::*;
 mod shortcuts;
 pub use shortcuts::*;
 mod focus;
@@ -229,7 +233,12 @@ struct Inner {
     environment: Signal<Option<Environment>>,
     focus: focus::State,
     shortcuts: shortcuts::State,
+    menus: menus::State,
     layout_awaiting_updates: bool,
+    capabilities: Signal<Option<UiCapabilities>>,
+    window_token: u64,
+    application_identifier: String,
+    native_notified: bool,
 }
 impl Inner {
     fn remove(
@@ -237,6 +246,7 @@ impl Inner {
         id: u32,
         focus_changes: &mut Vec<Signal<bool>>,
         shortcut_retirements: &mut Vec<Rc<shortcuts::Registration>>,
+        menu_retirements: &mut Vec<Rc<menus::Entry>>,
     ) -> Vec<Node> {
         let children: Vec<_> = self
             .nodes
@@ -252,10 +262,17 @@ impl Inner {
             .unwrap_or_default();
         let mut removed = Vec::new();
         for child in children {
-            removed.extend(self.remove(child, focus_changes, shortcut_retirements));
+            removed.extend(self.remove(
+                child,
+                focus_changes,
+                shortcut_retirements,
+                menu_retirements,
+            ));
         }
         if let Some(node) = self.nodes.remove(&id) {
             self.focus.remove(id, focus_changes);
+            self.menus
+                .remove_container(id, &mut self.pending, menu_retirements);
             self.shortcuts
                 .remove_container(id, &mut self.pending, shortcut_retirements);
             self.tree.remove(node.layout).expect("existing layout node");
@@ -325,13 +342,20 @@ impl Inner {
 fn remove_nodes(inner: &Rc<RefCell<Inner>>, id: u32) {
     let mut focus_changes = Vec::new();
     let mut shortcut_retirements = Vec::new();
-    let removed = inner
-        .borrow_mut()
-        .remove(id, &mut focus_changes, &mut shortcut_retirements);
+    let mut menu_retirements = Vec::new();
+    let removed = inner.borrow_mut().remove(
+        id,
+        &mut focus_changes,
+        &mut shortcut_retirements,
+        &mut menu_retirements,
+    );
     // Retire node effects before notifying surviving focus observers.
     drop(removed);
     for registration in shortcut_retirements {
         registration.dispose();
+    }
+    for menu in menu_retirements {
+        menu.dispose();
     }
     batch(|| {
         for focused in focus_changes {
@@ -353,10 +377,17 @@ pub struct Ui {
 }
 impl Drop for Ui {
     fn drop(&mut self) {
+        // Construction contexts have no identifier and never own a window root.
+        if !self.identifier.is_empty() {
+            windows::opener_closed(&self.inner);
+            let token = self.inner.borrow().window_token;
+            windows::destroyed(token);
+        }
         if self.scope.is_some() {
             self.inner.borrow_mut().images.closed = true;
             system::close(self);
             shortcuts::close(&self.inner);
+            menus::close(&self.inner);
             focus::close(&self.inner);
         }
         // Dispose the scope in one pass before node handles unregister individually.
@@ -421,8 +452,14 @@ impl Ui {
             environment: signal(None),
             focus: focus::State::default(),
             shortcuts: shortcuts::State::default(),
+            menus: menus::State::default(),
             layout_awaiting_updates: false,
+            capabilities: signal(None),
+            window_token: 0,
+            application_identifier: identifier.clone(),
+            native_notified: false,
         }));
+        windows::register(&inner);
         let mut ui = Self {
             inner,
             parent: 0,
@@ -904,13 +941,18 @@ macro_rules! app {
     };
 }
 pub fn create_app(factory: impl FnOnce() -> Ui) -> *mut Ui {
-    catch_unwind(AssertUnwindSafe(|| {
-        let scope = Scope::new();
+    match catch_unwind(AssertUnwindSafe(|| {
+        let scope = Scope::detached();
         let mut ui = scope.run(factory);
         ui.scope = Some(scope);
         Box::into_raw(Box::new(ui))
-    }))
-    .unwrap_or(std::ptr::null_mut())
+    })) {
+        Ok(app) => app,
+        Err(_) => {
+            let _ = catch_unwind(AssertUnwindSafe(windows::retire_orphans));
+            std::ptr::null_mut()
+        }
+    }
 }
 fn boundary(app: *mut Ui, call: impl FnOnce(&Ui) -> Result<(), String>) -> i32 {
     if app.is_null() {
@@ -923,7 +965,11 @@ fn boundary(app: *mut Ui, call: impl FnOnce(&Ui) -> Result<(), String>) -> i32 {
     if ui.busy.replace(true) {
         return 0;
     }
-    let result = catch_unwind(AssertUnwindSafe(|| call(ui)));
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let result = call(ui);
+        windows::fanout(Some(&ui.inner));
+        result
+    }));
     ui.busy.set(false);
     match result {
         Ok(Ok(())) => 1,
@@ -1011,6 +1057,9 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         }
         let mut inner = ui.inner.borrow_mut();
         inner.outgoing = std::mem::take(&mut inner.pending);
+        inner.native_notified = false;
+        windows::dispatched(&inner.outgoing);
+        menus::dispatched(&inner.menus, &inner.outgoing);
         inner.layout_awaiting_updates = false;
         inner.commands = inner.outgoing.iter().map(OwnedCommand::view).collect();
         *out = Commands {

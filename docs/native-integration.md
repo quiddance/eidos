@@ -138,3 +138,11 @@ Custom native components report whether their focused editor is navigating, edit
 | GTK | `EidosNativeComponent.keyboard_state`, a `uint32_t (*)(void *)` callback | The same `EIDOS_KEYBOARD_*` constants |
 
 The host queries this hook on the UI thread. Report the editor's actual current state; the default is unknown, which blocks shortcuts. These callbacks report state, not focus actions, and do not replace native input handling. See [keyboard shortcuts](shortcuts.md) for scope and editing-policy rules.
+
+## Presentation and window ownership
+
+A native host reports anchored-menu, menu-bar, and independent-window capabilities after attachment through `eidos_ui_host_capabilities`. Default embedded hosts support anchored menus but do not own a menu bar or application windows. An owner must supply the native application coordination before advertising those capabilities.
+
+Window commands contain opaque tokens, not Rust pointers. After copying and releasing the borrowed batch, claim a token once through `eidos_window_claim`, construct a normal host with that returned `Ui`, and register its waker before draining updates. Report native attachment/failure through `eidos_window_event`. Close and destroy each claimed host through the usual lifecycle. `eidos_windows_shutdown` retires unclaimed creations at application termination; it is not an individual-window close operation.
+
+Android hosts retained across configuration changes must replace their current activity owner and detach the old native root. Custom components should use the supplied mutable context rather than cache an unwrapped activity. Rust closures and opaque tokens do not survive process death; a missing restored token starts fresh application state.

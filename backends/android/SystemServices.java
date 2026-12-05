@@ -23,6 +23,7 @@ final class SystemServices {
   private EidosViewHost host;
   private Reply reply;
   private FileDialogs fileDialogs;
+  private NativeDialogs dialogs;
   private final String namespace;
   private final java.util.ArrayList<Runnable> held = new java.util.ArrayList<>();
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -36,9 +37,17 @@ final class SystemServices {
     this.namespace = namespace;
   }
 
+  void cancelledOwnerRequests(int[] requests) {
+    for(int id:requests){pending.put(id,true);result(id,2,new byte[0]);}
+  }
+  int[] detachOwner() {
+    int[] requests = pending.keySet().stream().mapToInt(Integer::intValue).toArray();
+    close(); return requests;
+  }
   void close() {
     handler.removeCallbacksAndMessages(null);
     pending.clear();
+    if (dialogs != null) { dialogs.close(); dialogs = null; }
     if (fileDialogs != null) { fileDialogs.close(); fileDialogs = null; }
     held.clear();
     preferenceQueue.shutdownNow();
@@ -49,7 +58,7 @@ final class SystemServices {
 
   void command(int op, int id, int kind, byte[] primary, byte[] secondary) {
     pending.remove(id);
-    if (op == 10) { if (fileDialogs != null) fileDialogs.cancel(id); return; }
+    if (op == 10) { if (dialogs != null) dialogs.cancel(id); if (fileDialogs != null) fileDialogs.cancel(id); return; }
     if (context == null) return;
     final byte[] first = primary == null ? new byte[0] : primary.clone();
     final byte[] second = secondary == null ? new byte[0] : secondary.clone();
@@ -108,6 +117,10 @@ final class SystemServices {
     Context current = context;
     if (current == null) return;
     try {
+      if (kind == 9 || kind == 10) {
+        if (dialogs == null) dialogs = new NativeDialogs(current, this::result);
+        dialogs.start(id, kind, primary); return;
+      }
       if (kind == 7 || kind == 8) {
         if (fileDialogs == null) fileDialogs = new FileDialogs(current, this::result);
         fileDialogs.start(id, kind, primary);
@@ -129,6 +142,8 @@ final class SystemServices {
         if (clipboard != null) mask |= (1L << 1) | (1L << 2);
         if (fileDialogs == null) fileDialogs = new FileDialogs(current, this::result);
         if (fileDialogs.available()) mask |= (1L << 7) | (1L << 8);
+        if (dialogs == null) dialogs = new NativeDialogs(current, this::result);
+        if (dialogs.available()) mask |= (1L << 9) | (1L << 10);
         result(id, 0, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(mask).array());
       } else if (kind == 1 || kind == 2) {
         if (clipboard == null) { result(id, 5, "Clipboard unavailable"); return; }

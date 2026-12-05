@@ -1,5 +1,8 @@
 #pragma once
 #include <shellapi.h>
+#include <commctrl.h>
+#include <array>
+#pragma comment(lib, "comctl32.lib")
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <urlmon.h>
@@ -14,6 +17,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   struct Request {
     uint32_t id, kind, status = 0;
     std::wstring text, value;
+    std::array<std::wstring, 4> prompt;
     std::string output, file_name;
     std::vector<uint8_t> file_bytes;
     std::wstring file_path;
@@ -43,6 +47,10 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   std::wstring registryPath;
   HWND file_dispatcher = nullptr;
   IFileDialog *active_dialog = nullptr;
+  HWND active_prompt = nullptr;
+  static bool prompt_decode(Request &, EidosBytes);
+  void show_prompt();
+  static HRESULT CALLBACK prompt_callback(HWND, UINT, WPARAM, LPARAM, LONG_PTR);
   std::shared_ptr<Request> file_request;
   bool (*owner_ready)(HWND, UINT_PTR) = nullptr;
   static LRESULT CALLBACK file_proc(HWND, UINT, WPARAM, LPARAM);
@@ -147,7 +155,9 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     auto request = std::make_shared<Request>();
     request->id = command.id;
     request->kind = command.kind;
-    if (command.kind == EIDOS_SERVICE_OPEN_FILE || command.kind == EIDOS_SERVICE_EXPORT_FILE) {
+    if (command.kind == 9 || command.kind == 10) {
+      request->valid = command.label.len == 0 && prompt_decode(*request, command.text);
+    } else if (command.kind == EIDOS_SERVICE_OPEN_FILE || command.kind == EIDOS_SERVICE_EXPORT_FILE) {
       request->valid = command.label.len == 0 && file_decode(*request, command.text);
     } else {
     size_t limit = command.kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT ? 1048576 : command.kind == EIDOS_SERVICE_OPEN_URL ? 8192 : 128;
@@ -207,7 +217,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   }
   void execute(Request &r) {
     if (!r.valid) { error(r, EIDOS_SERVICE_INVALID_INPUT, "Invalid service input"); return; }
-    if (r.kind == EIDOS_SERVICE_CAPABILITIES) { r.output.assign(8, '\0'); r.output[0] = (char)254; r.output[1] = 1; return; }
+    if (r.kind == EIDOS_SERVICE_CAPABILITIES) { r.output.assign(8, '\0'); r.output[0] = (char)254; r.output[1] = 7; return; }
     if (r.kind == EIDOS_SERVICE_READ_CLIPBOARD_TEXT || r.kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT) {
       if (!OpenClipboard(window)) { error(r, EIDOS_SERVICE_UNAVAILABLE, "Clipboard unavailable"); return; }
       struct ClipboardClose { ~ClipboardClose() { CloseClipboard(); } } closeClipboard;
@@ -277,7 +287,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     pending.clear();
     for (auto &r : queue) {
       if (r->cancelled) { requests.erase(r->id); continue; }
-      if (r->valid && (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE)) {
+      if (r->valid && (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE || r->kind == 9 || r->kind == 10)) {
         if (begin_file(r)) continue;
         std::lock_guard<std::mutex> lock(mutex);
         completed.push_back(r);
@@ -304,4 +314,5 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   }
 };
 
+#include "dialogs.h"
 #include "file_dialogs.h"

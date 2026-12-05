@@ -73,6 +73,13 @@ public final class EidosHost: NSObject {
   var enabledDirty = false
   private var environment: NativeEnvironment?
   private var focusCoordinator: NativeFocus?
+  var managesWindows = false
+  var ownsMenuBar = false
+  private var menuCoordinator: NativeMenus?
+  var menus: NativeMenus { if menuCoordinator == nil { menuCoordinator = NativeMenus(host:self) }; return menuCoordinator! }
+  #if !os(macOS)
+  public func buildMenu(_ builder: UIMenuBuilder) { menuCoordinator?.buildMenu(builder) }
+  #endif
   private var shortcutCoordinator: NativeShortcuts?
   private var shortcuts: NativeShortcuts {
     if shortcutCoordinator == nil { shortcutCoordinator = NativeShortcuts(host: self) }
@@ -145,7 +152,7 @@ public final class EidosHost: NSObject {
     #endif
     environment = NativeEnvironment(host: self)
     (root as? HostRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
-    (root as? HostRootView)?.focusWindowChanged = { [weak self] in self?.focusCoordinator?.attach() }
+    (root as? HostRootView)?.focusWindowChanged = { [weak self] in self?.focusCoordinator?.attach(); if let self { DispatchQueue.main.async { [weak self] in if let self, !self.closed { NativeWindows.report(self) } } } }
     environment?.initial()
     flush()
   }
@@ -155,6 +162,13 @@ public final class EidosHost: NSObject {
     #endif
     close()
   }
+  func detachPresentationOwner() {
+    guard !closed else { return }
+    menuCoordinator?.detachOwner()
+    let cancelled = systemServices?.detachOwner() ?? []
+    systemServices = nil
+    if !cancelled.isEmpty { services.cancelledOwnerRequests(cancelled) }
+  }
   @discardableResult public func close() -> String? {
     precondition(Thread.isMainThread)
     guard !closed else { return nil }
@@ -162,6 +176,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    menuCoordinator?.close()
     shortcutCoordinator?.close()
     focusCoordinator?.close()
     (root as? HostRootView)?.focusWindowChanged = nil
@@ -352,6 +367,7 @@ public final class EidosHost: NSObject {
     guard let view = views.removeValue(forKey: id) else {
       preconditionFailure("Unknown native node")
     }
+    menuCoordinator?.removed(id)
     shortcutCoordinator?.removedNode(id)
     focusCoordinator?.removed(id, view)
     components[id]?.focusChanged = nil
@@ -432,7 +448,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume(); shortcutCoordinator?.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume(); shortcutCoordinator?.resume(); menuCoordinator?.resume(); NativeWindows.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -459,6 +475,8 @@ public final class EidosHost: NSObject {
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command.op, command.id)
         case 15, 16: shortcuts.command(command)
+        case 17...20: menus.command(command)
+        case 21...23: NativeWindows.command(host:self, command:command)
         case 8:
           guard let component = components[command.id] else {
             preconditionFailure("Unknown extension")

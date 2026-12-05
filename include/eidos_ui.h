@@ -24,14 +24,14 @@ enum { EIDOS_SERVICE_CAPABILITIES=0, EIDOS_SERVICE_READ_CLIPBOARD_TEXT=1,
        EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT=2, EIDOS_SERVICE_OPEN_URL=3,
        EIDOS_SERVICE_READ_PREFERENCE=4, EIDOS_SERVICE_WRITE_PREFERENCE=5,
        EIDOS_SERVICE_REMOVE_PREFERENCE=6, EIDOS_SERVICE_OPEN_FILE=7,
-       EIDOS_SERVICE_EXPORT_FILE=8 };
+       EIDOS_SERVICE_EXPORT_FILE=8, EIDOS_SERVICE_ALERT=9, EIDOS_SERVICE_CONFIRM=10 };
 enum { EIDOS_SERVICE_OK=0, EIDOS_SERVICE_ABSENT=1, EIDOS_SERVICE_CANCELLED=2,
        EIDOS_SERVICE_UNSUPPORTED=3, EIDOS_SERVICE_DENIED=4,
        EIDOS_SERVICE_UNAVAILABLE=5, EIDOS_SERVICE_INVALID_INPUT=6,
        EIDOS_SERVICE_FAILED=7, EIDOS_SERVICE_BUSY=8 };
 /* kind is the service operation; text is clipboard text, URL, or preference key;
  * label is the value for WRITE_PREFERENCE. Preferences are app-scoped, not secrets.
- * Success: capabilities = exactly 8 LE bytes, operation support bits 1..8;
+ * Success: capabilities = exactly 8 LE bytes, operation support bits 1..10;
  * text reads = strict UTF-8, absent = empty payload/status ABSENT; unit = empty.
  * Errors carry UTF-8 messages. Limits: clipboard/text results 1 MiB (file results use the bounds below), preference values
  * 64 KiB, URL 8192 bytes; keys 1..128 ASCII alphanumeric or . _ -; no text NUL.
@@ -187,6 +187,29 @@ enum { EIDOS_KEYBOARD_UNKNOWN=0, EIDOS_KEYBOARD_NAVIGATION=1,
  * revalidate focused origin/scope/composition before deferred delivery.
  * A stale consumed event cannot be replayed. */
 int32_t eidos_ui_shortcut(EidosUi *app, EidosBytes invocation);
+
+/* ALERT/CONFIRM text: u32 version1 followed by four interleaved u32 length +
+ * UTF-8 fields: title, message, accept, cancel. Alert cancel empty. Title <=256,
+ * message <=16384, button labels 1..128. No NUL; title/labels single-line;
+ * message permits LF/tab. Confirm success exact LE u32 0/1; alert success empty.
+ * Native dismissal is confirm false / alert success, explicit cancel suppresses.
+ */
+/* Native presentation capabilities: exact 8 LE bytes, version1 + flags.
+ * Flags: anchored menus1, menu bar2, independent windows4. */
+int32_t eidos_ui_host_capabilities(EidosUi *app, EidosBytes snapshot);
+enum { EIDOS_MENU_UPSERT=17, EIDOS_MENU_SHOW=18, EIDOS_MENU_DISMISS=19,
+       EIDOS_MENU_REMOVE=20, EIDOS_WINDOW_OPEN=21, EIDOS_WINDOW_ACTIVATE=22,
+       EIDOS_WINDOW_CLOSE=23 };
+/* Maximum 64 live menus per host. Bar state1 means installed; state0 ends
+ * tracking without uninstalling. State2..5 disables action eligibility.
+ * Menu event: 32 LE bytes: version,id,revision(u64),serial(u64),event,value. */
+int32_t eidos_ui_menu(EidosUi *app, EidosBytes event);
+/* Window tokens are process-local, never pointers. Claim once after batch release. */
+EidosUi *eidos_window_claim(uint64_t token);
+uint64_t eidos_ui_window_token(EidosUi *app);
+/* 1 opened, 2 closed, 3 unsupported, 4 unavailable, 5 failed. */
+int32_t eidos_window_event(uint64_t token, uint32_t event);
+void eidos_windows_shutdown(void);
 
 /* Wakes may run on producer threads. Callback MUST only enqueue a later UI-thread
  * dispatch; never call the bridge synchronously or wait for the UI thread.

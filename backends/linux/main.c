@@ -59,6 +59,8 @@ struct EidosHost {
   EidosEnvironment *environment;
   struct EidosFocus *focus;
   struct EidosShortcuts *shortcuts;
+  struct EidosMenus *menus;
+  gboolean managed;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -169,6 +171,8 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
 static void schedule(EidosHost *h);
 #include "focus.h"
 #include "shortcuts.h"
+#include "menus.h"
+#include "application_windows.h"
 static void virtual_sync(Node *n);
 static void layout(EidosHost *h) {
   int width = gtk_widget_get_width(h->root),
@@ -448,6 +452,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
 }
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
+  menus_remove_node(h->menus,n);
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
@@ -579,6 +584,11 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op >= 21 && c->op <= 23) { window_command(h,c); continue; }
+      if (c->op >= 17 && c->op <= 20) {
+        if (!h->menus) h->menus=menus_create(h);
+        menus_command(h->menus,c); continue;
+      }
       if (c->op == EIDOS_SHORTCUT_UPSERT || c->op == EIDOS_SHORTCUT_REMOVE) {
         if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
         shortcuts_command(h->shortcuts, c); continue;
@@ -817,6 +827,16 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  GtkRoot *owner_window=gtk_widget_get_root(h->root);
+  GtkWindow *managed_owner=NULL;
+  if(owner_window) {
+    g_signal_handlers_disconnect_by_data(owner_window,h);
+    if(h->managed && g_object_get_data(G_OBJECT(owner_window),"eidos")==h) {
+      g_object_steal_data(G_OBJECT(owner_window),"eidos");
+      managed_owner=g_object_ref(GTK_WINDOW(owner_window));
+    }
+  }
+  menus_close(h->menus); h->menus=NULL;
   shortcuts_close(h->shortcuts); h->shortcuts = NULL;
   focus_close(h->focus); h->focus = NULL;
   environment_close(h->environment); h->environment = NULL;
@@ -841,6 +861,7 @@ int eidos_host_destroy(EidosHost *h) {
     if (source)
       g_source_destroy(source);
   }
+  g_signal_handlers_disconnect_by_data(h->root,h);
   ((EidosRoot *)h->root)->host = NULL;
   g_signal_handlers_disconnect_by_data(h->root, h->root);
   g_signal_handlers_disconnect_by_data(gtk_widget_get_settings(h->root),
@@ -856,6 +877,7 @@ int eidos_host_destroy(EidosHost *h) {
   eidos_native_registry_destroy(h->registry);
   wake_unref(h->wake);
   g_free(h);
+  if(managed_owner) { gtk_window_destroy(managed_owner); g_object_unref(managed_owner); }
   if (error) {
     g_printerr("Eidos closing: %s\n", error);
     g_free(error);
@@ -893,9 +915,15 @@ EidosHost *eidos_host_create_application(EidosNativeRegistry *registry) {
     g_error("Could not create Eidos application");
   return eidos_host_create(app, registry);
 }
+static void window_capabilities(GObject *, GParamSpec *, gpointer);
+static EidosHost *host_create_internal(EidosUi *app, EidosNativeRegistry *registry, gboolean managed);
 EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
+  return host_create_internal(app,registry,FALSE);
+}
+static EidosHost *host_create_internal(EidosUi *app, EidosNativeRegistry *registry, gboolean managed) {
   EidosHost *h = g_new0(EidosHost, 1);
   h->app = app;
+  h->managed = managed;
   h->registry = registry;
   h->owner = g_thread_self();
   h->nodes =
@@ -909,6 +937,7 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
   h->wake->context = g_main_context_ref_thread_default();
   h->root = g_object_ref_sink(g_object_new(eidos_root_get_type(), NULL));
   ((EidosRoot *)h->root)->host = h;
+  g_signal_connect(h->root,"notify::root",G_CALLBACK(window_capabilities),h);
   h->services = services_create(app, gtk_widget_get_display(h->root),
                                  h->wake->context, wake_schedule, services_ready, services_window, h->wake);
   h->images = images_create(h->wake->context, services_ready, h->wake);
@@ -987,23 +1016,37 @@ static void active_changed(GObject *window, GParamSpec *property,
                                     ? EIDOS_ACTIVATE
                                     : EIDOS_DEACTIVATE);
 }
-static void activate(GtkApplication *application, gpointer context) {
-  GtkWindow *existing = gtk_application_get_active_window(application);
-  if (existing) {
-    gtk_window_present(existing);
-    return;
-  }
-  EidosHost *h = context;
-  GtkWidget *window = gtk_application_window_new(application);
-  char *title = text(eidos_ui_title(h->app));
-  gtk_window_set_title(GTK_WINDOW(window), title);
-  g_free(title);
-  EidosUiSize size = eidos_ui_initial_size(h->app);
-  gtk_window_set_default_size(GTK_WINDOW(window), size.width, size.height);
-  gtk_window_set_child(GTK_WINDOW(window), h->root);
-  g_signal_connect(window, "notify::is-active", G_CALLBACK(active_changed), h);
-  g_object_set_data_full(G_OBJECT(window), "eidos", h, dispose);
+static void window_capabilities(GObject *root, GParamSpec *property, gpointer data) {
+  (void)property; EidosHost *h=data;
+  if(h->closed) return;
+  GtkRoot *owner=gtk_widget_get_root(GTK_WIDGET(root));
+  uint8_t caps[8]={1,0,0,0,0,0,0,0};
+  if(owner && GTK_IS_WINDOW(owner)) caps[4]=h->managed?7:1;
+  check(h,eidos_ui_host_capabilities(h->app,(EidosBytes){caps,sizeof caps}));
+}
+static void window_attach(EidosUi *app) {
+  EidosNativeRegistry *registry=eidos_native_registry_create();
+  eidos_register_application_extensions(registry);
+  EidosHost *h=host_create_internal(app,registry,TRUE);
+  GtkWidget *window=gtk_application_window_new(application_manager);
+  GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,0);
+  gtk_widget_set_vexpand(h->root,TRUE);
+  gtk_box_append(GTK_BOX(box),h->root);
+  gtk_window_set_child(GTK_WINDOW(window),box);
+  char *title=text(eidos_ui_title(h->app)); gtk_window_set_title(GTK_WINDOW(window),title); g_free(title);
+  EidosUiSize size=eidos_ui_initial_size(h->app);
+  gtk_window_set_default_size(GTK_WINDOW(window),size.width,size.height);
+  g_signal_connect(window,"notify::is-active",G_CALLBACK(active_changed),h);
+  g_object_set_data_full(G_OBJECT(window),"eidos",h,dispose);
+  eidos_host_lifecycle(h,EIDOS_LAUNCH);
+  uint64_t token=eidos_ui_window_token(h->app);
+  if(token) check(h,eidos_window_event(token,1));
   gtk_window_present(GTK_WINDOW(window));
+}
+static void activate(GtkApplication *application,gpointer context) {
+  EidosUi **initial=context;
+  if(*initial) { EidosUi *app=*initial; *initial=NULL; window_attach(app); }
+  else { GtkWindow *window=gtk_application_get_active_window(application); if(window) gtk_window_present(window); }
 }
 #ifndef EIDOS_EXTERNAL_HOST
 int main(int argc, char **argv) {
@@ -1011,16 +1054,15 @@ int main(int argc, char **argv) {
   EidosUi *application = eidos_app_create();
   if (!application)
     return 1;
-  EidosNativeRegistry *registry = eidos_native_registry_create();
-  eidos_register_application_extensions(registry);
-  EidosHost *h = eidos_host_create(application, registry);
-  eidos_host_lifecycle(h, EIDOS_LAUNCH);
-  char *identifier = text(eidos_ui_identifier(h->app));
-  GtkApplication *app =
-      gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
+  char *identifier = text(eidos_ui_identifier(application));
+  GtkApplication *app = gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
   g_free(identifier);
-  g_signal_connect(app, "activate", G_CALLBACK(activate), h);
-  int result = g_application_run(G_APPLICATION(app), argc, argv);
+  application_manager=app;
+  g_signal_connect(app,"activate",G_CALLBACK(activate),&application);
+  int result=g_application_run(G_APPLICATION(app),argc,argv);
+  if(application) eidos_ui_destroy(application);
+  eidos_windows_shutdown();
+  application_manager=NULL;
   g_object_unref(app);
   return result;
 }

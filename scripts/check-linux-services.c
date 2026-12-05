@@ -57,7 +57,7 @@ int main(void) {
   submit(s, 1, 0, "", ""); expect(1, 0, NULL);
   gsize count;
   const uint8_t *caps = g_bytes_get_data(received, &count);
-  assert(count == 8 && caps[0] == 254 && caps[1] == 1);
+  assert(count == 8 && caps[0] == 254 && caps[1] == 7);
   submit(s, 2, 4, "Case", ""); expect(2, 1, "");
   submit(s, 3, 5, "Case", "UTF-8: \xc3\xa9"); expect(3, 0, "");
   submit(s, 4, 4, "Case", ""); expect(4, 0, "UTF-8: \xc3\xa9");

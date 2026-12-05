@@ -1,0 +1,14 @@
+[package]
+name = "eidos-menu-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Menu Lab"
+identifier = "dev.eidos.menulab"
+width = 560
+height = 720

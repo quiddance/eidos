@@ -148,6 +148,9 @@ pub(super) struct Dispatcher {
     closing: Cell<bool>,
 }
 impl Dispatcher {
+    pub(super) fn notify_native(&self) {
+        self.shared.notify();
+    }
     pub(super) fn is_closing(&self) -> bool {
         self.closing.get()
     }
@@ -326,6 +329,8 @@ pub unsafe extern "C" fn eidos_ui_lifecycle(app: *mut Ui, event: u32) -> i32 {
             dispatcher.closing.set(true);
             dispatcher.close();
             shortcuts::close(&ui.inner);
+            menus::close(&ui.inner);
+            windows::opener_closed(&ui.inner);
             focus::close(&ui.inner);
         }
         let ids: Vec<_> = dispatcher.lifecycle.borrow().keys().copied().collect();

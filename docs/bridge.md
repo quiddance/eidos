@@ -97,3 +97,11 @@ Deliver outside borrowed bridge calls. Rust publishes changed observed membershi
 `EIDOS_SHORTCUT_UPSERT` (15) carries a private registration ID, its owning container in `parent`, and version 1 in `index`. Its 28-byte little-endian payload contains a revision (`u64`), key kind, key value, modifiers, enabled flag, and editing policy (five `u32` values). The label is separate UTF-8 text. `EIDOS_SHORTCUT_REMOVE` (16) retires that registration.
 
 Native matching consumes eligible input synchronously and queues a bounded invocation. `eidos_ui_shortcut` receives 16 little-endian bytes: version 1 (`u32`), registration ID (`u32`), and captured revision (`u64`). Delivery rechecks the current descriptor and scope; stale actions are discarded without replaying the original key. Application code uses [typed shortcuts](shortcuts.md), without registration or container identifiers.
+
+## Dialogs, menus, and windows
+
+Alerts and confirmations use the scoped service queue and share native presentation ownership with file dialogs. Menus carry bounded versioned trees; actions return private IDs and captured revisions so application model changes cannot retarget an old selection. Menu state reports native availability and presentation errors.
+
+Independent windows use one-time process-local tokens. A native owner claims the child Rust root after releasing its borrowed command batch, then supplies that root to a normal host. Child roots are detached from the opener's scope. Pending updates in other roots wake their own native dispatchers after a Rust boundary, allowing shared signals to update independently hosted views.
+
+See [dialogs](dialogs.md), [menus](menus.md), and [windows](windows.md) for application APIs. The [native presentation contract](native-presentations-contract.md) specifies payloads and ownership. Native embedding hosts report their actual presentation capabilities; they do not gain authority to close the embedding application's window automatically.

@@ -61,7 +61,7 @@ LRESULT CALLBACK EidosServices::file_proc(HWND window, UINT message, WPARAM wpar
     KillTimer(window, 1);
     if (!owner->closing && owner->file_request && !owner->file_request->file_dispatched) {
       if (owner->owner_ready && owner->owner_ready(owner->window, owner->generation))
-        owner->show_file();
+        { if (owner->file_request->kind >= 9) owner->show_prompt(); else owner->show_file(); }
       else if (IsWindow(owner->window)) SetTimer(window, 1, 10, nullptr);
       else {
         error(*owner->file_request, EIDOS_SERVICE_UNAVAILABLE, "File picker owner is unavailable");
@@ -162,9 +162,12 @@ void EidosServices::show_file() {
       error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot observe overwrite consent"); file_complete(r); return;
     }
   }
+  EidosPresentationLease lease(GetAncestor(window, GA_ROOT));
+  if (!lease.acquired) { error(*r, EIDOS_SERVICE_BUSY, "Window already has a presentation"); file_complete(r); return; }
   active_dialog = dialog.Get();
   result = dialog->Show(GetAncestor(window, GA_ROOT));
   active_dialog = nullptr;
+  lease.release();
   if (overwrite) dialog->Unadvise(cookie);
   if (closing || r->cancelled) { file_complete(r); return; }
   if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
@@ -190,10 +193,13 @@ void EidosServices::show_file() {
   if (!queue_work(r)) file_complete(r);
 }
 void EidosServices::cancel_file(uint32_t id) {
+  if (file_request && file_request->id == id && active_prompt)
+    SendMessageW(active_prompt, TDM_CLICK_BUTTON, IDCANCEL, 0);
   if (file_request && file_request->id == id && active_dialog)
     active_dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
 }
 void EidosServices::close_files() {
+  if (active_prompt) SendMessageW(active_prompt, TDM_CLICK_BUTTON, IDCANCEL, 0);
   if (active_dialog) active_dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
   if (file_dispatcher) {
     DestroyWindow(file_dispatcher);

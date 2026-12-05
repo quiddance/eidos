@@ -1,6 +1,6 @@
 package dev.eidos;
 import android.content.Context;
-import android.content.ContextWrapper;
+import android.content.MutableContextWrapper;
 import android.content.res.ColorStateList;
 import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
@@ -20,12 +20,38 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class EidosViewHost extends ContextWrapper {
+public final class EidosViewHost extends MutableContextWrapper {
   static { System.loadLibrary("eidos_app"); }
   private long app;
-  private final SystemServices services;
+  private SystemServices services;
   private NativeEnvironment environment;
   private NativeFocus focus;
+  private NativeMenus menus;
+  public void menuCommand(int op,int id,int parent,int kind,int version,byte[] bytes) { if(menus==null)menus=new NativeMenus(this);menus.command(op,id,parent,kind,version,bytes); }
+  View presentationView(int id) { Node node=nodes.get(id);return node==null?null:node.view; }
+  private native void menuSnapshot(long app,byte[] bytes);
+  void menuEvent(byte[] bytes) { if(servicesReady()){menuSnapshot(app,bytes);flush();} }
+  public void windowCommand(int op,long token) { NativeWindows.command(this,op,token); }
+  long application(){return app;}
+  private boolean activityDetached;
+  private int[] detachedRequests = new int[0];
+  void detachActivity() {
+    mainThread();activityDetached=true;
+    if(menus!=null)menus.detachOwner();
+    detachedRequests=services.detachOwner();
+    root.environmentChanged=null;
+    if(environment!=null){environment.close();environment=null;}
+    if(root.getParent() instanceof ViewGroup)((ViewGroup)root.getParent()).removeView(root);
+    setBaseContext(getApplicationContext());
+  }
+  void rebindActivity(Context context) {
+    mainThread();setBaseContext(context);activityDetached=false;
+    services=new SystemServices(this,this,decode(identifier(app)),(id,status,payload)->{if(!closed){serviceResult(app,id,status,payload);flush();}});
+    environment=new NativeEnvironment(this);root.environmentChanged=()->{if(environment!=null)environment.refresh();};environment.initial();
+    int[] cancelled=detachedRequests;detachedRequests=new int[0];
+    services.cancelledOwnerRequests(cancelled);
+  }
+
   private NativeShortcuts shortcuts;
   public void shortcutCommand(int op,int id,int parent,int version,byte[] bytes,byte[] label) {
     if(shortcuts==null) {
@@ -83,7 +109,7 @@ public final class EidosViewHost extends ContextWrapper {
     mainThread();
     if (!closed) {
       lifecycle(app, event);
-      environment.refresh();
+      if(environment!=null)environment.refresh();
       if (focus != null) focus.refresh();
       if (event == 1 || event == 2) {
         controlsSuspended = event == 2;
@@ -189,7 +215,11 @@ public final class EidosViewHost extends ContextWrapper {
     this.registry = registry;
     app = application == 0 ? create() : application;
     root = new NativeContainer(this);
-    services = new SystemServices(context, this, decode(identifier(app)), (id, status, payload) -> {
+    root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+      public void onViewAttachedToWindow(View view){handler.post(()->{if(!closed){NativeWindows.capabilities(app,NativeWindows.owner(EidosViewHost.this) instanceof EidosHost?5:1);flush();}});}
+      public void onViewDetachedFromWindow(View view){}
+    });
+    services = new SystemServices(this, this, decode(identifier(app)), (id, status, payload) -> {
       if (!closed) {
         serviceResult(app, id, status, payload);
         flush();
@@ -197,7 +227,7 @@ public final class EidosViewHost extends ContextWrapper {
     });
     wakeHandle = setWake(app);
     environment = new NativeEnvironment(this);
-    root.environmentChanged = () -> environment.refresh();
+    root.environmentChanged = () -> { if(environment!=null)environment.refresh(); };
     environment.initial();
     flush();
     root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -217,11 +247,12 @@ public final class EidosViewHost extends ContextWrapper {
     }
     closed = true;
     root.environmentChanged = null;
+    if(menus!=null)menus.close();
     if(shortcuts!=null)shortcuts.close();
     root.shortcuts=null;
     if (focus != null) focus.close();
     if(focusOwners!=null)focusOwners.clear();
-    environment.close();
+    if(environment!=null)environment.close();
     if (imagePool != null) imagePool.close();
     services.close();
     try {
@@ -432,6 +463,7 @@ public final class EidosViewHost extends ContextWrapper {
       } else if (op == 1) {
         disconnect(node);
         ((ViewGroup)node.view.getParent()).removeView(node.view);
+        if(menus!=null)menus.removed(id);
         if(shortcuts!=null)shortcuts.removedNode(id);
         if (focus != null) focus.removed(id);
         if(focusOwners!=null)focusOwners.remove(node.view);
@@ -619,9 +651,9 @@ public final class EidosViewHost extends ContextWrapper {
   void environmentChanged(byte[] bytes) {
     if (servicesReady()) { environmentSnapshot(app, bytes); flush(); }
   }
-  boolean servicesReady() { return !closed && !applying && !pumping; }
-  private void flush() {
-    if (closed)
+  boolean servicesReady() { return !closed && !activityDetached && !applying && !pumping; }
+  void flush() {
+    if (closed || activityDetached)
       return;
     if (pumping)
       return;
@@ -655,7 +687,7 @@ public final class EidosViewHost extends ContextWrapper {
       services.resume();
       if (environment != null) environment.resume();
       if (focus != null) focus.resume();
-      if(shortcuts!=null)shortcuts.resume();
+      if(shortcuts!=null)shortcuts.resume(); if(menus!=null)menus.resume(); NativeWindows.resume();
       if (imagePool != null) imagePool.resume();
     }
   }

@@ -246,7 +246,7 @@ pub fn build_rust(
             )
             .replace(
                 "android:name=\".EidosHost\"",
-                "android:name=\"dev.eidos.EidosHost\"",
+                "android:name=\"dev.eidos.EidosHost\" android:resizeableActivity=\"true\"",
             )
             .replace(
                 "android:label=\"Eidos\"",
@@ -325,6 +325,23 @@ mod rust_project_tests {
             assert!(std::fs::read_to_string(out.join("eidos_ui.h"))
                 .unwrap()
                 .contains("eidos_ui_environment(EidosUi *app, EidosBytes snapshot)"));
+            let dialogs_source = match target {
+                Target::Macos | Target::Ios | Target::Ipados => "NativeDialogs.swift",
+                Target::Android => "NativeDialogs.java",
+                Target::Windows | Target::Linux => "dialogs.h",
+            };
+            assert!(out.join(dialogs_source).is_file());
+            let header = std::fs::read_to_string(out.join("eidos_ui.h")).unwrap();
+            for export in [
+                "eidos_ui_menu",
+                "eidos_window_claim",
+                "eidos_ui_window_token",
+                "eidos_window_event",
+                "eidos_windows_shutdown",
+                "eidos_ui_host_capabilities",
+            ] {
+                assert!(header.contains(export), "missing {export}");
+            }
             let service_source = match target {
                 Target::Macos | Target::Ios | Target::Ipados => "SystemServices.swift",
                 Target::Android => "SystemServices.java",

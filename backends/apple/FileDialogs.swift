@@ -18,6 +18,7 @@ final class FileDialogs: NSObject {
     let id: UInt32
     let kind: UInt32
     let maximum: Int
+    var lease: PresentationLease?
     let bytes: Data
     private let lock = NSLock()
     private var cancelled = false
@@ -29,6 +30,7 @@ final class FileDialogs: NSObject {
       var panel: NSSavePanel?
     #else
       var picker: UIDocumentPickerViewController?
+      var retiring = false
     #endif
     init(_ id: UInt32, _ kind: UInt32, _ maximum: Int, _ bytes: Data) {
       self.id = id; self.kind = kind; self.maximum = maximum; self.bytes = bytes
@@ -58,7 +60,7 @@ final class FileDialogs: NSObject {
     #if os(macOS)
       return host.root.window != nil && host.root.window?.attachedSheet == nil
     #else
-      return owner != nil
+      return owner?.presentedViewController == nil && owner != nil
     #endif
   }
   #if !os(macOS)
@@ -67,7 +69,7 @@ final class FileDialogs: NSObject {
       var responder: UIResponder? = root
       while let next = responder {
         if let controller = next as? UIViewController {
-          return controller.presentedViewController == nil ? controller : nil
+          return controller
         }
         responder = next.next
       }
@@ -136,6 +138,13 @@ final class FileDialogs: NSObject {
     #if os(macOS)
       if host?.root.window?.attachedSheet != nil { send(id, 8, "The owner window already has a sheet"); return }
     #endif
+    #if !os(macOS)
+      guard let window = host?.root.window, window.isKeyWindow,
+        window.windowScene?.activationState == .foregroundActive, let controller = owner else {
+        send(id, 5, "File picker owner unavailable"); return
+      }
+      if controller.presentedViewController != nil { send(id, 8, "The owner already presents a controller"); return }
+    #endif
     guard available else { send(id, 5, "File picker owner unavailable"); return }
     let maximum: Int, name: String, bytes: Data
     if kind == 7 {
@@ -147,7 +156,14 @@ final class FileDialogs: NSObject {
       guard let value = Self.exportOperand(operand) else { send(id, 6, "Invalid export name or data"); return }
       maximum = Self.limit; name = value.0; bytes = value.1
     }
+    #if os(macOS)
+    guard let nativeOwner = host?.root.window else { send(id, 5, "File picker owner unavailable"); return }
+    #else
+    guard let nativeOwner = owner else { send(id, 5, "File picker owner unavailable"); return }
+    #endif
+    guard let lease = PresentationLease.acquire(nativeOwner) else { send(id, 8, "Owner presentation is busy"); return }
     let request = Request(id, kind, maximum, bytes)
+    request.lease = lease
     current = request
     #if os(macOS)
       guard let window = host?.root.window else { finish(request, 5, Data("File picker owner unavailable".utf8)); return }
@@ -218,11 +234,42 @@ final class FileDialogs: NSObject {
   private func send(_ id: UInt32, _ status: UInt32, _ message: String) { reply(id, status, Data(message.utf8)) }
   private func finish(_ request: Request, _ status: UInt32, _ payload: Data) {
     guard current === request else { return }
+    #if os(macOS)
     current = nil
     cleanup(request)
     if !closed, request.active { reply(request.id, status, payload) }
+    #else
+    retirePicker(request) { [weak self] in
+      guard let self, self.current === request else { return }
+      self.current = nil
+      if !self.closed, request.active { self.reply(request.id, status, payload) }
+    }
+    #endif
   }
+  #if !os(macOS)
+  private func retirePicker(_ request: Request, completion: @escaping () -> Void) {
+    guard !request.retiring else { return }
+    request.retiring = true
+    let picker = request.picker, queue = worker
+    picker?.delegate = nil; picker?.presentationController?.delegate = nil
+    let retired = {
+      request.lease?.release(); request.lease = nil
+      request.picker = nil
+      if let directory = request.temporary {
+        request.temporary = nil
+        queue.async { try? FileManager.default.removeItem(at: directory) }
+      }
+      completion()
+    }
+    if let picker, picker.isBeingDismissed, let transition = picker.transitionCoordinator {
+      transition.animate(alongsideTransition: nil) { _ in retired() }
+    } else if let picker, picker.presentingViewController != nil {
+      picker.dismiss(animated: false, completion: retired)
+    } else { retired() }
+  }
+  #endif
   private func cleanup(_ request: Request) {
+    request.lease?.release(); request.lease = nil
     if let directory = request.temporary {
       request.temporary = nil
       worker.async { try? FileManager.default.removeItem(at: directory) }
@@ -238,10 +285,10 @@ final class FileDialogs: NSObject {
     request.cancel(); current = nil
     #if os(macOS)
       request.panel?.cancel(nil)
+      cleanup(request)
     #else
-      request.picker?.dismiss(animated: false)
+      retirePicker(request) {}
     #endif
-    cleanup(request)
   }
   func close() { if let request = current { cancel(request.id) }; closed = true; host = nil }
   #if !os(macOS)

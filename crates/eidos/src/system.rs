@@ -17,6 +17,8 @@ pub enum SystemOperation {
     RemovePreference = 6,
     OpenFile = 7,
     ExportFile = 8,
+    Alert = 9,
+    Confirm = 10,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemErrorKind {
@@ -59,11 +61,83 @@ pub struct SelectedFile {
     pub name: String,
     pub bytes: Vec<u8>,
 }
+/// A native informational dialog owned by this host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alert {
+    pub title: String,
+    pub message: String,
+    pub acknowledge: String,
+}
+impl Alert {
+    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            acknowledge: "OK".into(),
+        }
+    }
+}
+/// A native confirmation with cancellation as the default action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmation {
+    pub title: String,
+    pub message: String,
+    pub accept: String,
+    pub cancel: String,
+}
+impl Confirmation {
+    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            accept: "Continue".into(),
+            cancel: "Cancel".into(),
+        }
+    }
+}
+fn dialog_payload(
+    title: &str,
+    message: &str,
+    accept: &str,
+    cancel: &str,
+    confirmation: bool,
+) -> Result<Vec<u8>, SystemError> {
+    let single_line = |value: &str| {
+        !value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    };
+    if title.len() > 256
+        || !single_line(title)
+        || message.len() > 16 * 1024
+        || message
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+        || accept.is_empty()
+        || accept.len() > 128
+        || !single_line(accept)
+        || (confirmation && cancel.is_empty())
+        || cancel.len() > 128
+        || !single_line(cancel)
+    {
+        return Err(error(
+            SystemErrorKind::InvalidInput,
+            "invalid dialog title, message, or button label",
+        ));
+    }
+    let mut bytes = 1u32.to_le_bytes().to_vec();
+    for value in [title, message, accept, cancel] {
+        bytes.extend((value.len() as u32).to_le_bytes());
+        bytes.extend(value.as_bytes());
+    }
+    Ok(bytes)
+}
 enum Response {
     Capabilities(SystemCapabilities),
     Text(Option<String>),
     File(SelectedFile),
     Unit,
+    Confirmation(bool),
 }
 type Callback = Box<dyn FnOnce(Result<Response, SystemError>)>;
 struct Owner {
@@ -160,6 +234,54 @@ impl Ui {
     }
 }
 impl System {
+    pub fn alert(
+        &self,
+        dialog: Alert,
+        callback: impl FnOnce(Result<(), SystemError>) + 'static,
+    ) -> Result<SystemRequest, SystemError> {
+        let payload = dialog_payload(
+            &dialog.title,
+            &dialog.message,
+            &dialog.acknowledge,
+            "",
+            false,
+        )?;
+        self.request(
+            SystemOperation::Alert,
+            payload,
+            String::new(),
+            Box::new(move |result| {
+                callback(result.map(|response| match response {
+                    Response::Unit => (),
+                    _ => unreachable!(),
+                }))
+            }),
+        )
+    }
+    pub fn confirm(
+        &self,
+        dialog: Confirmation,
+        callback: impl FnOnce(Result<bool, SystemError>) + 'static,
+    ) -> Result<SystemRequest, SystemError> {
+        let payload = dialog_payload(
+            &dialog.title,
+            &dialog.message,
+            &dialog.accept,
+            &dialog.cancel,
+            true,
+        )?;
+        self.request(
+            SystemOperation::Confirm,
+            payload,
+            String::new(),
+            Box::new(move |result| {
+                callback(result.map(|response| match response {
+                    Response::Confirmation(value) => value,
+                    _ => unreachable!(),
+                }))
+            }),
+        )
+    }
     fn request(
         &self,
         operation: SystemOperation,
@@ -533,11 +655,19 @@ fn decode(operation: SystemOperation, status: u32, bytes: &[u8]) -> Result<Respo
             .map_err(|_| malformed())?;
             Ok(Response::Text(Some(text.into())))
         }
+        SystemOperation::Confirm if status == 0 && bytes.len() == 4 => {
+            match u32::from_le_bytes(bytes.try_into().unwrap()) {
+                0 => Ok(Response::Confirmation(false)),
+                1 => Ok(Response::Confirmation(true)),
+                _ => Err(malformed()),
+            }
+        }
+        SystemOperation::Confirm => Err(malformed()),
         SystemOperation::OpenFile if status == 0 => decode_file(bytes, FILE_LIMIT),
         SystemOperation::OpenFile => Err(malformed()),
         SystemOperation::Capabilities if status == 0 && bytes.len() == 8 => {
             let mask = u64::from_le_bytes(bytes.try_into().unwrap());
-            if mask & !0x1fe != 0 {
+            if mask & !0x7fe != 0 {
                 return Err(malformed());
             }
             Ok(Response::Capabilities(SystemCapabilities(mask)))
@@ -880,7 +1010,10 @@ mod tests {
         };
         assert!(caps.supports(SystemOperation::OpenFile));
         assert!(caps.supports(SystemOperation::ExportFile));
-        assert!(decode(SystemOperation::Capabilities, 0, &0x200u64.to_le_bytes()).is_err());
+        assert!(decode(SystemOperation::Capabilities, 0, &0x800u64.to_le_bytes()).is_err());
+        for bit in [0x200u64, 0x400] {
+            assert!(decode(SystemOperation::Capabilities, 0, &bit.to_le_bytes()).is_ok());
+        }
     }
     #[test]
     fn file_inputs_and_replies_reject_invalid_names_limits_and_truncation() {
@@ -955,5 +1088,45 @@ mod tests {
             );
             eidos_ui_destroy(app);
         }
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use super::*;
+    #[test]
+    fn dialogs_encode_interleaved_lengths_and_validate_text() {
+        let bytes =
+            dialog_payload("Title", "Message\nwith\ttabs\u{2028}", "OK", "", false).unwrap();
+        assert_eq!(&bytes[..8], &[1, 0, 0, 0, 5, 0, 0, 0]);
+        assert_eq!(&bytes[8..13], b"Title");
+        for title in ["bad\n", "bad\u{2029}"] {
+            assert!(dialog_payload(title, "", "OK", "", false).is_err());
+        }
+        for message in ["bad\0", "bad\r", "bad\u{7f}"] {
+            assert!(dialog_payload("", message, "OK", "", false).is_err());
+        }
+        assert!(dialog_payload("", "", "", "Cancel", true).is_err());
+        assert!(dialog_payload("", "", "Continue", "", true).is_err());
+        assert!(dialog_payload("", &"x".repeat(16385), "OK", "", false).is_err());
+    }
+    #[test]
+    fn confirmation_responses_distinguish_dismissal_and_malformed_data() {
+        assert!(matches!(
+            decode(SystemOperation::Confirm, 0, &0u32.to_le_bytes()),
+            Ok(Response::Confirmation(false))
+        ));
+        assert!(matches!(
+            decode(SystemOperation::Confirm, 0, &1u32.to_le_bytes()),
+            Ok(Response::Confirmation(true))
+        ));
+        for bytes in [vec![], vec![1], 2u32.to_le_bytes().to_vec(), vec![0; 5]] {
+            assert!(decode(SystemOperation::Confirm, 0, &bytes).is_err());
+        }
+        assert!(matches!(
+            decode(SystemOperation::Alert, 0, &[]),
+            Ok(Response::Unit)
+        ));
+        assert!(decode(SystemOperation::Alert, 1, &[]).is_err());
     }
 }

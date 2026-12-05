@@ -60,12 +60,19 @@ final class FileDialogs {
   }
   public static final class Bridge extends Fragment {
     FileDialogs owner;
+    PresentationLease lease;
+    boolean awaiting;
+    void releasePresentation() { awaiting = false; if (lease != null) lease.release(); lease = null; }
     @Override public void onActivityResult(int requestCode, int resultCode, Intent data) {
-      if (requestCode == 1 && owner != null) owner.selected(resultCode, data);
+      if (requestCode == 1) {
+        releasePresentation();
+        if (owner != null) owner.selected(resultCode, data); else retire();
+      }
       else super.onActivityResult(requestCode, resultCode, data);
     }
     void retire() {
       owner = null;
+      if (awaiting) return;
       new Handler(Looper.getMainLooper()).post(() -> {
         android.app.FragmentManager manager = getFragmentManager();
         if (manager == null || !isAdded() || manager.isDestroyed() || manager.isStateSaved()) return;
@@ -75,9 +82,10 @@ final class FileDialogs {
     }
     @Override public void onResume() {
       super.onResume();
-      if (owner == null) retire();
+      if (owner == null && !awaiting) retire();
     }
     @Override public void onDestroy() {
+      releasePresentation();
       FileDialogs previous = owner; owner = null;
       if (previous != null) { previous.bridge = null; previous.close(); }
       super.onDestroy();
@@ -133,6 +141,9 @@ final class FileDialogs {
         bridge = new Bridge(); bridge.owner = this;
         activity.getFragmentManager().beginTransaction().add(bridge, "eidos.files." + UUID.randomUUID()).commitNow();
       }
+      bridge.lease = PresentationLease.acquire(activity);
+      if (bridge.lease == null) { error(id, 8, "Owner presentation is busy"); return; }
+      bridge.awaiting = true;
       current = new Request(id, kind, maximum, bytes);
       Intent intent = new Intent(kind == 7 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
       intent.setType("*/*"); intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -214,6 +225,7 @@ final class FileDialogs {
   private void finish(Request request, int status, byte[] payload) {
     if (request == null || current != request) return;
     current = null;
+    if (bridge != null) bridge.releasePresentation();
     if (!closed && !request.cancelled.get()) reply.send(request.id, status, payload);
   }
   void cancel(int id) {

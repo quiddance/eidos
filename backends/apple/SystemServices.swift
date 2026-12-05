@@ -11,6 +11,7 @@ final class SystemServices {
   private let lock = NSLock()
   private let preferenceQueue = DispatchQueue(label: "dev.eidos.preferences")
   private var fileDialogs: FileDialogs?
+  private var dialogs: NativeDialogs?
   private var held: [() -> Void] = []
   private let preferenceNamespace: String
 
@@ -19,12 +20,21 @@ final class SystemServices {
     preferenceNamespace = string(eidos_ui_identifier(host.app))
   }
 
+  func cancelledOwnerRequests(_ requests: [UInt32]) {
+    lock.lock(); pending.formUnion(requests); lock.unlock()
+    for id in requests { reply(id, 2) }
+  }
+  func detachOwner() -> [UInt32] {
+    lock.lock(); let requests = Array(pending); lock.unlock()
+    close(); return requests
+  }
   func close() {
     lock.lock()
     closed = true
     pending.removeAll()
     lock.unlock()
     held.removeAll()
+    dialogs?.close(); dialogs = nil
     fileDialogs?.close(); fileDialogs = nil
     host = nil
   }
@@ -34,6 +44,7 @@ final class SystemServices {
       lock.lock()
       pending.remove(command.id)
       lock.unlock()
+      dialogs?.cancel(command.id)
       fileDialogs?.cancel(command.id)
       return
     }
@@ -41,7 +52,7 @@ final class SystemServices {
     lock.lock()
     pending.insert(id)
     lock.unlock()
-    if (kind == 7 && command.text.len != 4) || (kind == 8 && command.text.len > FileDialogs.limit + 259) {
+    if (kind == 7 && command.text.len != 4) || (kind == 8 && command.text.len > FileDialogs.limit + 259) || ((kind == 9 || kind == 10) && (command.text.len > 16_916 || command.label.len != 0)) {
       error(id, 6, "Invalid file operand size")
       return
     }
@@ -116,6 +127,11 @@ final class SystemServices {
   }
 
   private func execute(_ id: UInt32, _ kind: UInt32, _ primary: Data, _ secondary: Data) {
+    if kind == 9 || kind == 10 {
+      guard let host else { error(id, 5, "Dialog owner unavailable"); return }
+      if dialogs == nil { dialogs = NativeDialogs(host: host) { [weak self] id, status, payload in self?.reply(id, status, payload) } }
+      dialogs?.start(id, kind, primary); return
+    }
     if kind == 7 || kind == 8 {
       guard let host else { error(id, 5, "File picker owner unavailable"); return }
       if fileDialogs == nil {
@@ -141,6 +157,8 @@ final class SystemServices {
       if let host {
         let dialogs = fileDialogs ?? FileDialogs(host: host) { [weak self] id, status, payload in self?.reply(id, status, payload) }
         if dialogs.available { mask |= (1 << 7) | (1 << 8) }
+        let alerts = self.dialogs ?? NativeDialogs(host: host) { [weak self] id, status, payload in self?.reply(id, status, payload) }
+        if alerts.available { mask |= (1 << 9) | (1 << 10) }
       }
       var little = mask.littleEndian
       reply(id, 0, withUnsafeBytes(of: &little) { Data($0) })

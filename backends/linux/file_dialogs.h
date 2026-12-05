@@ -134,6 +134,7 @@ static void service_file_response(GtkNativeDialog *dialog, int response, gpointe
   g_signal_handlers_disconnect_by_data(dialog, r);
   gtk_native_dialog_destroy(dialog);
   g_clear_object(&r->dialog);
+  service_presentation_release(r);
   if (!r->services->app || g_cancellable_is_cancelled(r->cancel)) {
     g_clear_object(&file);
     service_request_free(r);
@@ -170,6 +171,10 @@ static gboolean service_file_begin(EidosServiceRequest *r) {
     file_result(r, EIDOS_SERVICE_UNAVAILABLE, "A live window is required for file selection");
     return FALSE;
   }
+  if (!service_presentation_acquire(r, parent)) {
+    file_result(r, EIDOS_SERVICE_BUSY, "Window already has a presentation");
+    return FALSE;
+  }
   gboolean exporting = r->kind == EIDOS_SERVICE_EXPORT_FILE;
   r->dialog = GTK_NATIVE_DIALOG(gtk_file_chooser_native_new(
       exporting ? "Export file" : "Open file", parent,
@@ -186,5 +191,6 @@ static void service_file_cancel(EidosServiceRequest *r) {
   g_signal_handlers_disconnect_by_data(r->dialog, r);
   gtk_native_dialog_destroy(r->dialog);
   g_clear_object(&r->dialog);
+  service_presentation_release(r);
   service_request_free(r);
 }

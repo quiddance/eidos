@@ -34,6 +34,9 @@ struct EidosServiceRequest {
   uint32_t status;
   GBytes *result, *operand;
   GtkNativeDialog *dialog;
+  GtkWindow *prompt;
+  GtkWindow *presentation_owner;
+  char *prompt_text[4];
   GFile *file;
   uint32_t maximum;
 };
@@ -50,6 +53,8 @@ static void services_unref(EidosServices *s) {
     g_free(s);
   }
 }
+static void service_presentation_release(EidosServiceRequest *r);
+static void service_prompt_cancel(EidosServiceRequest *r);
 static void service_request_free(gpointer pointer) {
   EidosServiceRequest *r = pointer;
   if (r->reply_pending) return;
@@ -60,6 +65,8 @@ static void service_request_free(gpointer pointer) {
   g_clear_pointer(&r->operand, g_bytes_unref);
   g_clear_object(&r->file);
   g_clear_object(&r->dialog);
+  service_presentation_release(r);
+  for (unsigned i = 0; i < 4; ++i) g_free(r->prompt_text[i]);
   g_free(r->text);
   g_free(r->value);
   services_unref(r->services);
@@ -238,6 +245,7 @@ static void service_preference_next(EidosServices *s) {
     return;
   }
 }
+#include "dialogs.h"
 #include "file_dialogs.h"
 static gboolean service_execute(gpointer pointer) {
   EidosServiceRequest *r = pointer;
@@ -253,7 +261,7 @@ static gboolean service_execute(gpointer pointer) {
     uint8_t caps[8] = {0};
     caps[0] = (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6);
     if (s->display) caps[0] |= (1u << 1) | (1u << 2);
-    if (s->display) { caps[0] |= (1u << 7); caps[1] |= 1; }
+    if (s->display) { caps[0] |= (1u << 7); caps[1] |= 7; }
     service_result(r, EIDOS_SERVICE_OK, caps, sizeof(caps));
   } else if (r->kind == EIDOS_SERVICE_READ_CLIPBOARD_TEXT || r->kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT) {
     if (!s->display) service_result(r, EIDOS_SERVICE_UNAVAILABLE, "Clipboard unavailable", 21);
@@ -289,6 +297,8 @@ static gboolean service_execute(gpointer pointer) {
       g_object_unref(context);
       return G_SOURCE_REMOVE;
     }
+  } else if (r->kind == 9 || r->kind == 10) {
+    if (service_prompt_begin(r)) return G_SOURCE_REMOVE;
   } else if (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE) {
     if (service_file_begin(r)) return G_SOURCE_REMOVE;
   } else if (r->kind <= EIDOS_SERVICE_REMOVE_PREFERENCE) {
@@ -311,7 +321,8 @@ static void services_command(EidosServices *s, const EidosCommand *c) {
   if (c->op == EIDOS_SERVICE_CANCEL) {
     if (previous) {
       g_cancellable_cancel(previous->cancel);
-      service_file_cancel(previous);
+      if (previous->prompt) service_prompt_cancel(previous);
+      else service_file_cancel(previous);
     }
     return;
   }
@@ -321,7 +332,9 @@ static void services_command(EidosServices *s, const EidosCommand *c) {
   r->id = c->id;
   r->kind = c->kind;
   r->cancel = g_cancellable_new();
-  if (c->kind == EIDOS_SERVICE_OPEN_FILE || c->kind == EIDOS_SERVICE_EXPORT_FILE) {
+  if (c->kind == 9 || c->kind == 10) {
+    r->valid = service_prompt_decode(r, c->text) && c->label.len == 0;
+  } else if (c->kind == EIDOS_SERVICE_OPEN_FILE || c->kind == EIDOS_SERVICE_EXPORT_FILE) {
     r->valid = service_file_decode(r, c->text) && c->label.len == 0;
   } else {
   size_t limit = c->kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT ? 1048576 : c->kind == EIDOS_SERVICE_OPEN_URL ? 8192 : 128;
@@ -361,6 +374,7 @@ static void services_close(EidosServices *s) {
   for (GList *item = requests; item; item = item->next) {
     EidosServiceRequest *r = item->data;
     g_cancellable_cancel(r->cancel);
+    if (r->prompt) { service_prompt_cancel(r); continue; }
     if (r->dialog) { service_file_cancel(r); continue; }
     if (r->source_id) {
       GSource *source = g_main_context_find_source_by_id(s->context, r->source_id);

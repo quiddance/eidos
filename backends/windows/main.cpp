@@ -69,6 +69,9 @@ static bool imageOwnerReady(HWND window, UINT_PTR generation) {
          !host->applying && !host->settling;
 }
 #include "system_services.h"
+#include "menus.h"
+static void captureWindowCommand(EidosHost *, const EidosCommand &);
+static void wakeWindowCommands();
 
 static COLORREF blend(uint32_t rgba, COLORREF base) {
   unsigned alpha = rgba & 255;
@@ -448,6 +451,8 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
     : app(application), root(window), embedded(isEmbedded) {
   wakeToken = {window, nextWakeGeneration.fetch_add(1)};
   try {
+    if (!SetPropW(root,L"EidosHostGeneration",reinterpret_cast<HANDLE>(wakeToken.generation)))
+      throw std::runtime_error("Cannot register native host generation");
     if (extensions)
       registry = *extensions;
     else
@@ -459,10 +464,15 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
     images = std::make_shared<eidos_images::Pool>(root, wakeToken.generation, imageOwnerReady);
     environment = std::make_unique<eidos_environment::Observation>(root, wakeToken.generation);
     refreshMetrics();
-    flush();
     check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
+    const uint8_t capabilities[8] = {1,0,0,0,uint8_t(embedded ? 1 : 7),0,0,0};
+    check(app, eidos_ui_host_capabilities(app,{capabilities,sizeof capabilities}));
+    flush();
 
   } catch (...) {
+    // Preserve the construction failure before destroy retires the child token.
+    const uint64_t token = eidos_ui_window_token(app);
+    if (token) eidos_window_event(token, 5);
     shutdown();
     for (auto &entry : nodes) {
       if (IsWindow(entry.second.view))
@@ -490,6 +500,10 @@ void EidosHost::shutdown() noexcept {
   if (stopped)
     return;
   stopped = true;
+  if (reinterpret_cast<UINT_PTR>(GetPropW(root,L"EidosHostGeneration")) == wakeToken.generation)
+    RemovePropW(root,L"EidosHostGeneration");
+  if (menus) menus->close();
+  menus.reset();
   if (services) services->close();
   if (shortcuts) shortcuts->close();
   shortcuts.reset();
@@ -673,6 +687,7 @@ void EidosHost::remove(const EidosCommand *commands, size_t count) {
   std::unordered_set<uint32_t> removed;
   for (size_t i = 0; i < count; i++)
     removed.insert(commands[i].id);
+  if (menus) for (size_t i = 0; i < count; ++i) menus->removeNode(commands[i].id);
   if (shortcuts) for (size_t i = 0; i < count; ++i) shortcuts->removeNode(commands[i].id);
   for (size_t i = 0; i < count; i++)
     disposeExtension(lookup(commands[i].id));
@@ -972,6 +987,11 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op >= 21 && c.op <= 23) { captureWindowCommand(this, c); continue; }
+      if (c.op >= 17 && c.op <= 20) {
+        if (!menus) menus = std::make_shared<eidos_menus::Coordinator>(this);
+        menus->capture(c); continue;
+      }
       if (c.op == EIDOS_SHORTCUT_UPSERT || c.op == EIDOS_SHORTCUT_REMOVE) {
         if (!shortcuts) {
           shortcuts = std::make_shared<eidos_shortcuts::Coordinator>(this);
@@ -1074,6 +1094,8 @@ void EidosHost::flush() {
   if (images) images->drain();
   if (focus) focus->schedule();
   if (shortcuts) shortcuts->schedule();
+  if (menus) menus->schedule();
+  wakeWindowCommands();
 }
 void EidosHost::syncBuiltinState() {
   if (!builtinStateDirty) return;
@@ -1223,6 +1245,11 @@ void EidosHost::changed(HWND view, int notification) {
                        {(const uint8_t *)text.data(), text.size()}, checked));
   flush();
 }
+static void captureWindowCommand(EidosHost *, const EidosCommand &);
+static void wakeWindowCommands();
+static void registerApplicationWindow(HWND, bool);
+static EidosHost *applicationHost(HWND);
+static void retireApplicationWindow(HWND);
 static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
                                        LPARAM lparam) {
   auto *host = (EidosHost *)GetWindowLongPtrW(window, GWLP_USERDATA);
@@ -1233,6 +1260,16 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
+  }
+  if (message == WM_APP + 5 && host) {
+    if (wparam == host->wakeToken.generation) { auto menus = host->menus; if (menus) menus->drain(); }
+    return 0;
+  }
+  if ((message == WM_ENTERMENULOOP || message == WM_EXITMENULOOP) && host && host->menus && !wparam) {
+    auto menus = host->menus; menus->barLoop(message == WM_ENTERMENULOOP);
+  }
+  if (message == WM_MENUCOMMAND && host && host->menus) {
+    auto menus = host->menus; menus->selected((HMENU)lparam, (unsigned)wparam); return 0;
   }
   if (message == WM_APP + 4 && host) {
     if (wparam == host->wakeToken.generation) {
@@ -1295,8 +1332,7 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
   if (message == WM_DESTROY) {
     if (host)
       host->shutdown();
-    if (!host || !host->embedded)
-      PostQuitMessage(0);
+    if (host && !host->embedded) retireApplicationWindow(window);
     return 0;
   }
   if (message == WM_NCDESTROY) {
@@ -1363,15 +1399,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     return 1;
   }
   SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)host);
+  registerApplicationWindow(window, true);
   eidos_windows_host_lifecycle(host, EIDOS_LAUNCH);
   ShowWindow(window, show);
   MSG message;
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-    if (!eidos_windows_host_preprocess_message(reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window, GWLP_USERDATA)), &message) && !IsDialogMessageW(window, &message)) {
+    HWND target = GetAncestor(message.hwnd, GA_ROOT);
+    auto *targetHost = applicationHost(target);
+    if (!eidos_windows_host_preprocess_message(targetHost, &message) && !(targetHost && IsDialogMessageW(target, &message))) {
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }
   }
+  eidos_windows_shutdown();
   CoUninitialize();
   return (int)message.wParam;
 }
@@ -1391,6 +1431,8 @@ static void registerHostClasses() {
   cls.hbrBackground = nullptr;
   RegisterClassW(&cls);
 }
+#include "application_windows.h"
+
 extern "C" EidosHost *
 eidos_windows_host_create(HWND parent, EidosUi *app,
                           const EidosNativeRegistry *registry) {

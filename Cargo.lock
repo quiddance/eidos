@@ -68,6 +68,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-dialog-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-drawing-studio"
 version = "0.1.0"
 dependencies = [
@@ -125,6 +132,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-layout-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-menu-lab"
 version = "0.1.0"
 dependencies = [
  "eidos",
@@ -199,6 +213,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-virtual-records"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-window-lab"
 version = "0.1.0"
 dependencies = [
  "eidos",

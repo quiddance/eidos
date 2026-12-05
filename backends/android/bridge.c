@@ -104,12 +104,28 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   if (!focus_command) return 0;
   jmethodID shortcut_command = (*env)->GetMethodID(env, cls, "shortcutCommand", "(IIII[B[B)V");
   if (!shortcut_command) return 0;
+  jmethodID menu_command = (*env)->GetMethodID(env, cls, "menuCommand", "(IIIII[B)V");
+  jmethodID window_command = (*env)->GetMethodID(env, cls, "windowCommand", "(IJ)V");
+  if (!menu_command || !window_command) return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op >= 17 && c->op <= 20) {
+      if (c->text.len > 65536 || (c->text.len && !c->text.data)) { fail(env,"Invalid menu operand"); return 0; }
+      if ((*env)->PushLocalFrame(env, 1) < 0) return 0;
+      jbyteArray payload = bytes(env,c->text);
+      if (!(*env)->ExceptionCheck(env)) (*env)->CallVoidMethod(env,self,menu_command,(jint)c->op,(jint)c->id,(jint)c->parent,(jint)c->kind,(jint)c->index,payload);
+      (*env)->PopLocalFrame(env,NULL); if ((*env)->ExceptionCheck(env)) return 0; continue;
+    }
+    if (c->op >= 21 && c->op <= 23) {
+      if (c->text.len != 8 || !c->text.data || c->id || c->index != 1) { fail(env,"Invalid window operand"); return 0; }
+      uint64_t token=0;for(unsigned j=0;j<8;j++)token|=(uint64_t)c->text.data[j]<<(8*j);
+      (*env)->CallVoidMethod(env,self,window_command,(jint)c->op,(jlong)token);
+      if ((*env)->ExceptionCheck(env)) return 0;continue;
+    }
     if (c->op == 15 || c->op == 16) {
       if (c->op == 15 && (c->text.len != 28 || !c->text.data || c->label.len == 0 || c->label.len > 256 || !c->label.data)) { fail(env,"Invalid shortcut command envelope"); return 0; }
       if (c->op == 16 && (c->id == 0 || c->text.len || c->label.len)) { fail(env,"Invalid shortcut removal"); return 0; }
@@ -153,9 +169,11 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
         return 0;
       int invalid_file_operand = c->op == EIDOS_SERVICE_REQUEST &&
           ((c->kind == 7 && c->text.len != 4) ||
-           (c->kind == 8 && c->text.len > 16 * 1024 * 1024 + 259));
+           (c->kind == 8 && c->text.len > 16 * 1024 * 1024 + 259) ||
+           ((c->kind == 9 || c->kind == 10) &&
+            (c->text.len > 16916 || c->label.len != 0)));
       jbyteArray primary = invalid_file_operand ? NULL : bytes(env, c->text);
-      jbyteArray secondary = bytes(env, c->label);
+      jbyteArray secondary = invalid_file_operand && (c->kind == 9 || c->kind == 10) ? NULL : bytes(env, c->label);
       if (!(*env)->ExceptionCheck(env))
         (*env)->CallVoidMethod(env, self, service, (jint)c->op, (jint)c->id,
                               (jint)c->kind, primary, secondary);
@@ -536,3 +554,13 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_shortcutSnapshot(
   if ((*env)->ExceptionCheck(env))return;
   check(env,app(value),eidos_ui_shortcut(app(value),(EidosBytes){data,16}));
 }
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_menuSnapshot(JNIEnv *env,jobject self,jlong value,jbyteArray data) {
+  (void)self;if(!data||(*env)->GetArrayLength(env,data)!=32){fail(env,"Invalid menu event");return;}
+  uint8_t bytes[32];(*env)->GetByteArrayRegion(env,data,0,32,(jbyte*)bytes);
+  if(!(*env)->ExceptionCheck(env))check(env,app(value),eidos_ui_menu(app(value),(EidosBytes){bytes,32}));
+}
+JNIEXPORT jlong JNICALL Java_dev_eidos_NativeWindows_claim(JNIEnv *env,jclass cls,jlong token){(void)env;(void)cls;return (jlong)(intptr_t)eidos_window_claim((uint64_t)token);}
+JNIEXPORT jlong JNICALL Java_dev_eidos_NativeWindows_token(JNIEnv *env,jclass cls,jlong value){(void)env;(void)cls;return (jlong)eidos_ui_window_token(app(value));}
+JNIEXPORT void JNICALL Java_dev_eidos_NativeWindows_event(JNIEnv *env,jclass cls,jlong token,jint event){(void)env;(void)cls;eidos_window_event((uint64_t)token,(uint32_t)event);}
+JNIEXPORT void JNICALL Java_dev_eidos_NativeWindows_capabilities(JNIEnv *env,jclass cls,jlong value,jint flags){(void)cls;uint8_t bytes[8]={1,0,0,0,(uint8_t)flags,0,0,0};check(env,app(value),eidos_ui_host_capabilities(app(value),(EidosBytes){bytes,8}));}
