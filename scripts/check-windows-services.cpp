@@ -61,7 +61,7 @@ int main() {
   auto services = std::make_shared<EidosServices>(reinterpret_cast<EidosUi *>(1), window, 1);
   auto &s = *services;
   submit(s, 1, 0, "", ""); expect(s, 1, 0, nullptr);
-  assert(received.size() == 8 && received[0] == 126);
+  assert(received.size() == 8 && (unsigned char)received[0] == 254 && received[1] == 1);
   submit(s, 2, 4, "Case", ""); expect(s, 2, 1, "");
   submit(s, 3, 5, "Case", "UTF-8: \xc3\xa9"); expect(s, 3, 0, "");
   submit(s, 4, 4, "Case", ""); expect(s, 4, 0, "UTF-8: \xc3\xa9");
@@ -96,4 +96,5 @@ int main() {
   DestroyWindow(window);
   CoUninitialize();
   puts("PASS native Windows services: capabilities, preferences, validation, cancellation, close");
+  return 0;
 }

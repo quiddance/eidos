@@ -105,7 +105,10 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
     if (c->op == EIDOS_SERVICE_REQUEST || c->op == EIDOS_SERVICE_CANCEL) {
       if ((*env)->PushLocalFrame(env, 2) < 0)
         return 0;
-      jbyteArray primary = bytes(env, c->text);
+      int invalid_file_operand = c->op == EIDOS_SERVICE_REQUEST &&
+          ((c->kind == 7 && c->text.len != 4) ||
+           (c->kind == 8 && c->text.len > 16 * 1024 * 1024 + 259));
+      jbyteArray primary = invalid_file_operand ? NULL : bytes(env, c->text);
       jbyteArray secondary = bytes(env, c->label);
       if (!(*env)->ExceptionCheck(env))
         (*env)->CallVoidMethod(env, self, service, (jint)c->op, (jint)c->id,

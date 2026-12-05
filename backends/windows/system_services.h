@@ -1,5 +1,7 @@
 #pragma once
 #include <shellapi.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 #include <urlmon.h>
 #include <condition_variable>
 #include <mutex>
@@ -12,9 +14,23 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   struct Request {
     uint32_t id, kind, status = 0;
     std::wstring text, value;
-    std::string output;
+    std::string output, file_name;
+    std::vector<uint8_t> file_bytes;
+    std::wstring file_path;
+    uint32_t maximum = 0;
     std::atomic<bool> cancelled{false};
-    bool valid = true;
+    bool valid = true, replace_existing = false, file_dispatched = false;
+    std::shared_ptr<void> cancel_event;
+    bool prepare_file() {
+      cancel_event = {CreateEventW(nullptr, TRUE, FALSE, nullptr), [](void *event) {
+        if (event) CloseHandle(event);
+      }};
+      return bool(cancel_event);
+    }
+    void cancel() {
+      cancelled = true;
+      if (cancel_event) SetEvent(cancel_event.get());
+    }
   };
   std::map<uint32_t, std::shared_ptr<Request>> requests;
   std::deque<std::shared_ptr<Request>> pending, completed, preferences;
@@ -25,8 +41,21 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   HWND window;
   UINT_PTR generation;
   std::wstring registryPath;
-  EidosServices(EidosUi *app, HWND owner, UINT_PTR token)
-      : window(owner), generation(token) {
+  HWND file_dispatcher = nullptr;
+  IFileDialog *active_dialog = nullptr;
+  std::shared_ptr<Request> file_request;
+  bool (*owner_ready)(HWND, UINT_PTR) = nullptr;
+  static LRESULT CALLBACK file_proc(HWND, UINT, WPARAM, LPARAM);
+  static bool file_decode(Request &, EidosBytes);
+  bool begin_file(std::shared_ptr<Request>);
+  void show_file();
+  void file_complete(std::shared_ptr<Request>);
+  void cancel_file(uint32_t);
+  void close_files();
+  void file_io(Request &);
+  bool queue_work(std::shared_ptr<Request>);
+  EidosServices(EidosUi *app, HWND owner, UINT_PTR token, bool (*ready)(HWND, UINT_PTR) = nullptr)
+      : window(owner), generation(token), owner_ready(ready) {
     registryPath = L"Software\\Eidos\\" + wide(eidos_ui_identifier(app)) + L"\\Preferences";
   }
   void start() {
@@ -45,7 +74,11 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
           request = preferences.front();
           preferences.pop_front();
         }
-        if (!request->cancelled) preference(*request);
+        if (!request->cancelled) {
+          if (request->kind == EIDOS_SERVICE_OPEN_FILE || request->kind == EIDOS_SERVICE_EXPORT_FILE)
+            file_io(*request);
+          else preference(*request);
+        }
         {
           std::lock_guard<std::mutex> lock(mutex);
           if (closing) return;
@@ -59,10 +92,11 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     {
       std::lock_guard<std::mutex> lock(mutex);
       closing = true;
-      for (auto &entry : requests) entry.second->cancelled = true;
+      for (auto &entry : requests) entry.second->cancel();
       preferences.clear();
       completed.clear();
     }
+    close_files();
     changed.notify_one();
     pending.clear();
     requests.clear();
@@ -106,18 +140,22 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   void capture(const EidosCommand &command) {
     auto found = requests.find(command.id);
     if (command.op == EIDOS_SERVICE_CANCEL) {
-      if (found != requests.end()) found->second->cancelled = true;
+      if (found != requests.end()) { found->second->cancel(); cancel_file(command.id); }
       return;
     }
     if (found != requests.end()) return;
     auto request = std::make_shared<Request>();
     request->id = command.id;
     request->kind = command.kind;
+    if (command.kind == EIDOS_SERVICE_OPEN_FILE || command.kind == EIDOS_SERVICE_EXPORT_FILE) {
+      request->valid = command.label.len == 0 && file_decode(*request, command.text);
+    } else {
     size_t limit = command.kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT ? 1048576 : command.kind == EIDOS_SERVICE_OPEN_URL ? 8192 : 128;
     request->valid = decode(command.text, limit, request->text) &&
                      decode(command.label, 65536, request->value);
     if (command.kind >= EIDOS_SERVICE_READ_PREFERENCE && command.kind <= EIDOS_SERVICE_REMOVE_PREFERENCE)
       request->valid = request->valid && key(request->text);
+    }
     requests.emplace(command.id, request);
     pending.push_back(request);
   }
@@ -169,7 +207,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   }
   void execute(Request &r) {
     if (!r.valid) { error(r, EIDOS_SERVICE_INVALID_INPUT, "Invalid service input"); return; }
-    if (r.kind == EIDOS_SERVICE_CAPABILITIES) { r.output.assign(8, '\0'); r.output[0] = 126; return; }
+    if (r.kind == EIDOS_SERVICE_CAPABILITIES) { r.output.assign(8, '\0'); r.output[0] = (char)254; r.output[1] = 1; return; }
     if (r.kind == EIDOS_SERVICE_READ_CLIPBOARD_TEXT || r.kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT) {
       if (!OpenClipboard(window)) { error(r, EIDOS_SERVICE_UNAVAILABLE, "Clipboard unavailable"); return; }
       struct ClipboardClose { ~ClipboardClose() { CloseClipboard(); } } closeClipboard;
@@ -239,19 +277,15 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     pending.clear();
     for (auto &r : queue) {
       if (r->cancelled) { requests.erase(r->id); continue; }
-      if (r->valid && r->kind >= EIDOS_SERVICE_READ_PREFERENCE && r->kind <= EIDOS_SERVICE_REMOVE_PREFERENCE) {
-        if (!started) {
-          try { start(); started = true; }
-          catch (const std::system_error &) {
-            error(*r, EIDOS_SERVICE_UNAVAILABLE, "Preference worker unavailable");
-            std::lock_guard<std::mutex> lock(mutex);
-            completed.push_back(r);
-            continue;
-          }
-        }
+      if (r->valid && (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE)) {
+        if (begin_file(r)) continue;
         std::lock_guard<std::mutex> lock(mutex);
-        preferences.push_back(r);
-        changed.notify_one();
+        completed.push_back(r);
+      } else if (r->valid && r->kind >= EIDOS_SERVICE_READ_PREFERENCE && r->kind <= EIDOS_SERVICE_REMOVE_PREFERENCE) {
+        if (!queue_work(r)) {
+          std::lock_guard<std::mutex> lock(mutex);
+          completed.push_back(r);
+        }
       } else {
         execute(*r);
         std::lock_guard<std::mutex> lock(mutex);
@@ -262,9 +296,12 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     { std::lock_guard<std::mutex> lock(mutex); replies.swap(completed); }
     for (auto &r : replies) {
       requests.erase(r->id);
+      if (file_request == r) file_request.reset();
       if (!r->cancelled)
         check(app, eidos_ui_service_result(app, r->id, r->status,
             {reinterpret_cast<const uint8_t *>(r->output.data()), r->output.size()}));
     }
   }
 };
+
+#include "file_dialogs.h"

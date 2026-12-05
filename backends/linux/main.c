@@ -73,6 +73,11 @@ struct WakeToken {
   guint source_id;
   GPtrArray *deliveries;
 };
+static GtkWindow *services_window(void *context) {
+  WakeToken *wake = context;
+  GtkRoot *root = wake->host ? gtk_widget_get_root(wake->host->root) : NULL;
+  return root && GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
+}
 static gboolean services_ready(void *context) {
   WakeToken *wake = context;
   return wake->host && !wake->host->applying && !wake->host->settling;
@@ -858,7 +863,7 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
   h->root = g_object_ref_sink(g_object_new(eidos_root_get_type(), NULL));
   ((EidosRoot *)h->root)->host = h;
   h->services = services_create(app, gtk_widget_get_display(h->root),
-                                 h->wake->context, wake_schedule, services_ready, h->wake);
+                                 h->wake->context, wake_schedule, services_ready, services_window, h->wake);
   g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
                    h->root);
   GtkSettings *settings = gtk_widget_get_settings(h->root);

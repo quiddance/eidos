@@ -24,6 +24,7 @@ pub(crate) enum Entry {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Apple {
     pub entitlements: Option<String>,
+    pub macos_entitlements: Option<String>,
     pub provisioning_profile: Option<String>,
     pub signing_identity: Option<String>,
     #[serde(default)]
@@ -144,9 +145,17 @@ pub(crate) fn prepare(
     native.sources = sources;
     let mut settings = serde_json::Map::new();
     if is_apple {
+        let entitlements = if target == "macos" {
+            apple
+                .macos_entitlements
+                .as_ref()
+                .or(apple.entitlements.as_ref())
+        } else {
+            apple.entitlements.as_ref()
+        };
         for (key, value) in [
-            ("entitlements", &apple.entitlements),
-            ("provisioning_profile", &apple.provisioning_profile),
+            ("entitlements", entitlements),
+            ("provisioning_profile", apple.provisioning_profile.as_ref()),
         ] {
             if let Some(value) = value {
                 let path = local(package, value)?;
@@ -280,6 +289,41 @@ mod tests {
             std::os::unix::fs::symlink("/tmp", root.join("escape")).unwrap();
             assert!(local(&root, "escape").is_err());
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn macos_entitlements_do_not_leak_to_mobile_packages() {
+        let root = directory();
+        std::fs::write(root.join("macos.plist"), "<plist><dict/></plist>").unwrap();
+        std::fs::write(root.join("common.plist"), "<plist><dict/></plist>").unwrap();
+        let mut apple = Apple {
+            macos_entitlements: Some("macos.plist".into()),
+            ..Apple::default()
+        };
+        let mac = prepare(&root, "macos", &BTreeMap::new(), &apple).unwrap();
+        assert_eq!(mac.apple["entitlements"], "packaging/entitlements.plist");
+        assert!(mac
+            .copies
+            .iter()
+            .any(|(source, _)| source == &root.join("macos.plist")));
+        for target in ["ios", "ipados"] {
+            let mobile = prepare(&root, target, &BTreeMap::new(), &apple).unwrap();
+            assert!(mobile.apple.get("entitlements").is_none());
+            assert!(mobile.copies.is_empty());
+        }
+        apple.entitlements = Some("common.plist".into());
+        let ios = prepare(&root, "ios", &BTreeMap::new(), &apple).unwrap();
+        assert!(ios
+            .copies
+            .iter()
+            .any(|(source, _)| source == &root.join("common.plist")));
+        let mac = prepare(&root, "macos", &BTreeMap::new(), &apple).unwrap();
+        assert!(mac
+            .copies
+            .iter()
+            .any(|(source, _)| source == &root.join("macos.plist")));
+        apple.macos_entitlements = Some("../outside.plist".into());
+        assert!(prepare(&root, "macos", &BTreeMap::new(), &apple).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

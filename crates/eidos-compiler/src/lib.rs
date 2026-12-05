@@ -325,6 +325,12 @@ mod rust_project_tests {
                 out.join(service_source).is_file(),
                 "missing {service_source}"
             );
+            let file_source = match target {
+                Target::Macos | Target::Ios | Target::Ipados => "FileDialogs.swift",
+                Target::Android => "FileDialogs.java",
+                Target::Windows | Target::Linux => "file_dialogs.h",
+            };
+            assert!(out.join(file_source).is_file(), "missing {file_source}");
             assert!(!out.join("generated_app.c").exists());
             if target == Target::Android {
                 assert!(std::fs::read_to_string(out.join("AndroidManifest.xml"))

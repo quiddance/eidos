@@ -10,6 +10,7 @@ final class SystemServices {
   private var closed = false
   private let lock = NSLock()
   private let preferenceQueue = DispatchQueue(label: "dev.eidos.preferences")
+  private var fileDialogs: FileDialogs?
   private var held: [() -> Void] = []
   private let preferenceNamespace: String
 
@@ -24,6 +25,7 @@ final class SystemServices {
     pending.removeAll()
     lock.unlock()
     held.removeAll()
+    fileDialogs?.close(); fileDialogs = nil
     host = nil
   }
 
@@ -32,13 +34,18 @@ final class SystemServices {
       lock.lock()
       pending.remove(command.id)
       lock.unlock()
+      fileDialogs?.cancel(command.id)
       return
     }
     let id = command.id, kind = command.kind
-    let primary = data(command.text), secondary = data(command.label)
     lock.lock()
     pending.insert(id)
     lock.unlock()
+    if (kind == 7 && command.text.len != 4) || (kind == 8 && command.text.len > FileDialogs.limit + 259) {
+      error(id, 6, "Invalid file operand size")
+      return
+    }
+    let primary = data(command.text), secondary = data(command.label)
     // Leave the borrowed command batch before executing or delivering a reply.
     onReady { [weak self] in
       guard let self, self.active(id) else { return }
@@ -53,7 +60,7 @@ final class SystemServices {
     }
   }
 
-  private func onReady(_ work: @escaping () -> Void) {
+  func onReady(_ work: @escaping () -> Void) {
     DispatchQueue.main.async { [weak self] in
       guard let self, let host = self.host, !host.closed else { return }
       if host.applying || host.pumping { self.held.append(work) }
@@ -109,6 +116,14 @@ final class SystemServices {
   }
 
   private func execute(_ id: UInt32, _ kind: UInt32, _ primary: Data, _ secondary: Data) {
+    if kind == 7 || kind == 8 {
+      guard let host else { error(id, 5, "File picker owner unavailable"); return }
+      if fileDialogs == nil {
+        fileDialogs = FileDialogs(host: host) { [weak self] id, status, payload in self?.reply(id, status, payload) }
+      }
+      fileDialogs?.start(id, kind, primary)
+      return
+    }
     guard !(kind == 2 && primary.count > 1_048_576),
       !(kind == 3 && primary.count > 8192),
       !((4...6).contains(kind) && (primary.count > 128 || secondary.count > 65_536))
@@ -123,6 +138,10 @@ final class SystemServices {
     case 0:
       var mask: UInt64 = (1 << 1) | (1 << 2) | (1 << 3)
       if !preferenceNamespace.isEmpty { mask |= (1 << 4) | (1 << 5) | (1 << 6) }
+      if let host {
+        let dialogs = fileDialogs ?? FileDialogs(host: host) { [weak self] id, status, payload in self?.reply(id, status, payload) }
+        if dialogs.available { mask |= (1 << 7) | (1 << 8) }
+      }
       var little = mask.littleEndian
       reply(id, 0, withUnsafeBytes(of: &little) { Data($0) })
     case 1:

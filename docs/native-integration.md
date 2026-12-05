@@ -55,7 +55,7 @@ Signals and UI handles remain on the UI thread. `ui.channel(capacity, handler)` 
 
 ## Apple signing and extensions
 
-The optional `package.metadata.eidos.apple` table accepts `entitlements`, `provisioning_profile`, `signing_identity`, `extensions`, and an `info_plist` dictionary. Asset paths are package-relative. Bundle identity and executable keys cannot be overridden. Prebuilt `.appex` embedding currently supports iOS and iPadOS only.
+The optional `package.metadata.eidos.apple` table accepts `entitlements`, `macos_entitlements`, `provisioning_profile`, `signing_identity`, `extensions`, and an `info_plist` dictionary. Asset paths are package-relative. `macos_entitlements` overrides the common `entitlements` file for macOS only. Use it for macOS sandbox grants that should not enter iPhone or iPad bundles. iOS and iPadOS continue to use the common file when one is supplied. Bundle identity and executable keys cannot be overridden. Prebuilt `.appex` embedding currently supports iOS and iPadOS only.
 
 A requested device signing configuration requires both an identity and an issued profile. The build decodes the profile, checks expiry, platform, application identity and team, and checks requested provisioned grants. Keys present in the profile must permit the requested value. Unrestricted signing options such as macOS JIT are not required to appear in a profile. The OS and distribution service remain the final authority; a local signature does not grant restricted browser-engine capabilities.
 

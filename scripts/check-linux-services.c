@@ -53,11 +53,11 @@ int main(void) {
   g_setenv("XDG_CONFIG_HOME", directory, TRUE);
   gtk_init();
   EidosServices *s = services_create((EidosUi *)1, gdk_display_get_default(),
-                                    g_main_context_default(), notify, ready, NULL);
+                                    g_main_context_default(), notify, ready, NULL, NULL);
   submit(s, 1, 0, "", ""); expect(1, 0, NULL);
   gsize count;
   const uint8_t *caps = g_bytes_get_data(received, &count);
-  assert(count == 8 && caps[0] == 126);
+  assert(count == 8 && caps[0] == 254 && caps[1] == 1);
   submit(s, 2, 4, "Case", ""); expect(2, 1, "");
   submit(s, 3, 5, "Case", "UTF-8: \xc3\xa9"); expect(3, 0, "");
   submit(s, 4, 4, "Case", ""); expect(4, 0, "UTF-8: \xc3\xa9");
@@ -71,7 +71,7 @@ int main(void) {
   submit(s, 10, 6, "Case", ""); expect(10, 0, "");
   submit(s, 11, 6, "Case", ""); expect(11, 0, "");
   EidosServices *second = services_create((EidosUi *)2, gdk_display_get_default(),
-                                         g_main_context_default(), notify, ready, NULL);
+                                         g_main_context_default(), notify, ready, NULL, NULL);
   submit(s, 12, 5, "first-host", "one");
   submit(second, 13, 5, "second-host", "two");
   gint64 end = g_get_monotonic_time() + 5000000;

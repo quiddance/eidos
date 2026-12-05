@@ -22,6 +22,7 @@ final class SystemServices {
   private volatile Context context;
   private EidosViewHost host;
   private Reply reply;
+  private FileDialogs fileDialogs;
   private final String namespace;
   private final java.util.ArrayList<Runnable> held = new java.util.ArrayList<>();
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -38,6 +39,7 @@ final class SystemServices {
   void close() {
     handler.removeCallbacksAndMessages(null);
     pending.clear();
+    if (fileDialogs != null) { fileDialogs.close(); fileDialogs = null; }
     held.clear();
     preferenceQueue.shutdownNow();
     context = null;
@@ -47,7 +49,8 @@ final class SystemServices {
 
   void command(int op, int id, int kind, byte[] primary, byte[] secondary) {
     pending.remove(id);
-    if (op == 10 || context == null) return;
+    if (op == 10) { if (fileDialogs != null) fileDialogs.cancel(id); return; }
+    if (context == null) return;
     final byte[] first = primary == null ? new byte[0] : primary.clone();
     final byte[] second = secondary == null ? new byte[0] : secondary.clone();
     pending.put(id, true);
@@ -105,6 +108,11 @@ final class SystemServices {
     Context current = context;
     if (current == null) return;
     try {
+      if (kind == 7 || kind == 8) {
+        if (fileDialogs == null) fileDialogs = new FileDialogs(current, this::result);
+        fileDialogs.start(id, kind, primary);
+        return;
+      }
       if ((kind == 2 && primary.length > 1048576)
           || (kind == 3 && primary.length > 8192)
           || (kind >= 4 && kind <= 6 && (primary.length > 128 || secondary.length > 65536))) {
@@ -119,6 +127,8 @@ final class SystemServices {
       if (kind == 0) {
         long mask = (1L << 3) | (1L << 4) | (1L << 5) | (1L << 6);
         if (clipboard != null) mask |= (1L << 1) | (1L << 2);
+        if (fileDialogs == null) fileDialogs = new FileDialogs(current, this::result);
+        if (fileDialogs.available()) mask |= (1L << 7) | (1L << 8);
         result(id, 0, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(mask).array());
       } else if (kind == 1 || kind == 2) {
         if (clipboard == null) { result(id, 5, "Clipboard unavailable"); return; }

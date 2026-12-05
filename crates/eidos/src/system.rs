@@ -3,6 +3,8 @@ use super::*;
 
 const TEXT_LIMIT: usize = 1024 * 1024;
 const PREFERENCE_LIMIT: usize = 64 * 1024;
+const FILE_LIMIT: usize = 16 * 1024 * 1024;
+const FILE_NAME_LIMIT: usize = 255;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum SystemOperation {
@@ -13,6 +15,8 @@ pub enum SystemOperation {
     ReadPreference = 4,
     WritePreference = 5,
     RemovePreference = 6,
+    OpenFile = 7,
+    ExportFile = 8,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemErrorKind {
@@ -49,9 +53,16 @@ impl SystemCapabilities {
         operation == SystemOperation::Capabilities || self.0 & (1 << operation as u32) != 0
     }
 }
+/// A selected file copied into memory; no persistent filesystem permission is retained.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
 enum Response {
     Capabilities(SystemCapabilities),
     Text(Option<String>),
+    File(SelectedFile),
     Unit,
 }
 type Callback = Box<dyn FnOnce(Result<Response, SystemError>)>;
@@ -61,6 +72,7 @@ struct Owner {
 }
 struct Pending {
     operation: SystemOperation,
+    max_file_bytes: usize,
     owner: Rc<Owner>,
     callback: Callback,
 }
@@ -151,7 +163,7 @@ impl System {
     fn request(
         &self,
         operation: SystemOperation,
-        text: String,
+        text: Vec<u8>,
         label: String,
         callback: Callback,
     ) -> Result<SystemRequest, SystemError> {
@@ -181,6 +193,11 @@ impl System {
         state.services.pending.insert(
             id,
             Pending {
+                max_file_bytes: if operation == SystemOperation::OpenFile {
+                    u32::from_le_bytes(text[..4].try_into().unwrap()) as usize
+                } else {
+                    0
+                },
                 operation,
                 owner: self.owner.clone(),
                 callback,
@@ -205,7 +222,7 @@ impl System {
     ) -> Result<SystemRequest, SystemError> {
         self.request(
             SystemOperation::Capabilities,
-            String::new(),
+            Vec::new(),
             String::new(),
             Box::new(move |r| {
                 callback(r.map(|r| match r {
@@ -223,7 +240,7 @@ impl System {
     ) -> Result<SystemRequest, SystemError> {
         self.request(
             operation,
-            text,
+            text.into_bytes(),
             String::new(),
             Box::new(move |r| {
                 callback(r.map(|r| match r {
@@ -242,10 +259,65 @@ impl System {
     ) -> Result<SystemRequest, SystemError> {
         self.request(
             operation,
-            text,
+            text.into_bytes(),
             label,
             Box::new(move |r| {
                 callback(r.map(|r| match r {
+                    Response::Unit => (),
+                    _ => unreachable!(),
+                }))
+            }),
+        )
+    }
+    /// Read one user-selected file into memory, bounded by `max_bytes` (1..=16 MiB).
+    pub fn open_file(
+        &self,
+        max_bytes: usize,
+        callback: impl FnOnce(Result<SelectedFile, SystemError>) + 'static,
+    ) -> Result<SystemRequest, SystemError> {
+        if !(1..=FILE_LIMIT).contains(&max_bytes) {
+            return Err(error(
+                SystemErrorKind::InvalidInput,
+                "file limit must be between 1 byte and 16 MiB",
+            ));
+        }
+        self.request(
+            SystemOperation::OpenFile,
+            (max_bytes as u32).to_le_bytes().to_vec(),
+            String::new(),
+            Box::new(move |result| {
+                callback(result.map(|response| match response {
+                    Response::File(file) => file,
+                    _ => unreachable!(),
+                }))
+            }),
+        )
+    }
+    /// Export bytes through the platform file picker using a portable suggested basename.
+    pub fn export_file(
+        &self,
+        name: impl Into<String>,
+        bytes: Vec<u8>,
+        callback: impl FnOnce(Result<(), SystemError>) + 'static,
+    ) -> Result<SystemRequest, SystemError> {
+        let name = name.into();
+        validate_export_name(&name)?;
+        if bytes.len() > FILE_LIMIT {
+            return Err(error(SystemErrorKind::InvalidInput, "file exceeds 16 MiB"));
+        }
+        let mut payload = bytes;
+        let length = payload.len();
+        let header = 4 + name.len();
+        payload.resize(length + header, 0);
+        payload.copy_within(0..length, header);
+        payload[..4].copy_from_slice(&(name.len() as u32).to_le_bytes());
+        payload[4..header].copy_from_slice(name.as_bytes());
+        self.request(
+            SystemOperation::ExportFile,
+            payload,
+            String::new(),
+            Box::new(move |result| {
+                callback(result.map(|response| match response {
                     Response::Unit => (),
                     _ => unreachable!(),
                 }))
@@ -355,9 +427,72 @@ fn validate_key(key: &str) -> Result<(), SystemError> {
         Ok(())
     }
 }
+fn selected_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name.len() <= FILE_NAME_LIMIT
+        && !name.contains(['\0', '/', '\\'])
+}
+fn validate_export_name(name: &str) -> Result<(), SystemError> {
+    let base = name.split('.').next().unwrap_or("").to_uppercase();
+    let device = matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        base.strip_prefix(*prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if !selected_name(name)
+        || name
+            .chars()
+            .any(|c| c.is_control() || ":*?\"<>|".contains(c))
+        || name.ends_with(['.', ' '])
+        || device
+    {
+        return Err(error(
+            SystemErrorKind::InvalidInput,
+            "export requires a portable file basename",
+        ));
+    }
+    Ok(())
+}
+fn response_limit(operation: SystemOperation, status: u32) -> usize {
+    if operation == SystemOperation::OpenFile && status == 0 {
+        FILE_LIMIT + FILE_NAME_LIMIT + 4
+    } else {
+        TEXT_LIMIT
+    }
+}
+fn decode_file(bytes: &[u8], maximum: usize) -> Result<Response, SystemError> {
+    let malformed = || {
+        error(
+            SystemErrorKind::Failed,
+            "malformed or oversized native file response",
+        )
+    };
+    let header: [u8; 4] = bytes.get(..4).ok_or_else(malformed)?.try_into().unwrap();
+    let end = 4usize
+        .checked_add(u32::from_le_bytes(header) as usize)
+        .ok_or_else(malformed)?;
+    let name =
+        std::str::from_utf8(bytes.get(4..end).ok_or_else(malformed)?).map_err(|_| malformed())?;
+    let data = bytes.get(end..).ok_or_else(malformed)?;
+    if !selected_name(name) || data.len() > maximum {
+        return Err(malformed());
+    }
+    Ok(Response::File(SelectedFile {
+        name: name.into(),
+        bytes: data.to_vec(),
+    }))
+}
 fn decode(operation: SystemOperation, status: u32, bytes: &[u8]) -> Result<Response, SystemError> {
     let malformed = || error(SystemErrorKind::Failed, "malformed native service response");
-    if bytes.len() > TEXT_LIMIT {
+    if bytes.len() > response_limit(operation, status) {
         return Err(malformed());
     }
     if status >= 2 {
@@ -368,6 +503,7 @@ fn decode(operation: SystemOperation, status: u32, bytes: &[u8]) -> Result<Respo
             5 => SystemErrorKind::Unavailable,
             6 => SystemErrorKind::InvalidInput,
             7 => SystemErrorKind::Failed,
+            8 => SystemErrorKind::Busy,
             _ => return Err(malformed()),
         };
         let message = std::str::from_utf8(bytes).map_err(|_| malformed())?;
@@ -397,9 +533,11 @@ fn decode(operation: SystemOperation, status: u32, bytes: &[u8]) -> Result<Respo
             .map_err(|_| malformed())?;
             Ok(Response::Text(Some(text.into())))
         }
+        SystemOperation::OpenFile if status == 0 => decode_file(bytes, FILE_LIMIT),
+        SystemOperation::OpenFile => Err(malformed()),
         SystemOperation::Capabilities if status == 0 && bytes.len() == 8 => {
             let mask = u64::from_le_bytes(bytes.try_into().unwrap());
-            if mask & !0x7e != 0 {
+            if mask & !0x1fe != 0 {
                 return Err(malformed());
             }
             Ok(Response::Capabilities(SystemCapabilities(mask)))
@@ -424,7 +562,12 @@ pub unsafe extern "C" fn eidos_ui_service_result(
         let Some(pending) = pending else {
             return Ok(());
         };
-        let result = if payload.len > TEXT_LIMIT || (payload.len != 0 && payload.data.is_null()) {
+        let limit = if pending.operation == SystemOperation::OpenFile && status == 0 {
+            pending.max_file_bytes + FILE_NAME_LIMIT + 4
+        } else {
+            TEXT_LIMIT
+        };
+        let result = if payload.len > limit || (payload.len != 0 && payload.data.is_null()) {
             Err(error(
                 SystemErrorKind::Failed,
                 "invalid native service payload",
@@ -435,7 +578,11 @@ pub unsafe extern "C" fn eidos_ui_service_result(
             } else {
                 std::slice::from_raw_parts(payload.data, payload.len)
             };
-            decode(pending.operation, status, bytes)
+            if pending.operation == SystemOperation::OpenFile && status == 0 {
+                decode_file(bytes, pending.max_file_bytes)
+            } else {
+                decode(pending.operation, status, bytes)
+            }
         };
         if pending.owner.alive.get() {
             pending.owner.scope.run(|| (pending.callback)(result));
@@ -639,5 +786,174 @@ mod tests {
             &vec![b'a'; PREFERENCE_LIMIT + 1]
         )
         .is_err());
+    }
+    #[test]
+    fn file_wire_preserves_binary_bytes_and_requested_bounds() {
+        let app = app();
+        let system = unsafe { (*app).system() };
+        let observed = Rc::new(RefCell::new(None));
+        let result = observed.clone();
+        let request = system
+            .open_file(3, move |file| *result.borrow_mut() = Some(file))
+            .unwrap();
+        unsafe {
+            let command = (*app)
+                .inner
+                .borrow()
+                .pending
+                .iter()
+                .find(|c| c.op == 9)
+                .unwrap()
+                .text
+                .clone();
+            assert_eq!(command, 3u32.to_le_bytes());
+            let mut file = 5u32.to_le_bytes().to_vec();
+            file.extend_from_slice(b"a:b.x");
+            file.extend_from_slice(&[0, 255, 1]);
+            assert_eq!(reply(app, request.id, 0, &file), 1);
+            assert_eq!(
+                *observed.borrow(),
+                Some(Ok(SelectedFile {
+                    name: "a:b.x".into(),
+                    bytes: vec![0, 255, 1]
+                }))
+            );
+            let request = system
+                .open_file(2, |result| {
+                    assert_eq!(result.unwrap_err().kind, SystemErrorKind::Failed)
+                })
+                .unwrap();
+            assert_eq!(reply(app, request.id, 0, &file), 1);
+            let export = system
+                .export_file(
+                    "data.bin",
+                    vec![0, 255, 1],
+                    |result| assert!(result.is_ok()),
+                )
+                .unwrap();
+            let command = (*app)
+                .inner
+                .borrow()
+                .pending
+                .iter()
+                .find(|c| c.op == 9 && c.id == export.id)
+                .unwrap()
+                .text
+                .clone();
+            assert_eq!(&command[..4], &8u32.to_le_bytes());
+            assert_eq!(&command[4..12], b"data.bin");
+            assert_eq!(&command[12..], &[0, 255, 1]);
+            assert_eq!(reply(app, export.id, 0, &[]), 1);
+            eidos_ui_destroy(app);
+        }
+    }
+    #[test]
+    fn file_response_exceeds_text_limit_without_relaxing_other_operations() {
+        let app = app();
+        let system = unsafe { (*app).system() };
+        let size = TEXT_LIMIT + 1;
+        let request = system
+            .open_file(size, move |result| {
+                let file = result.unwrap();
+                assert_eq!(file.name, "x");
+                assert_eq!(file.bytes.len(), size);
+                assert!(file.bytes.iter().all(|byte| *byte == 255));
+            })
+            .unwrap();
+        let mut payload = vec![255; size + 5];
+        payload[..4].copy_from_slice(&1u32.to_le_bytes());
+        payload[4] = b'x';
+        unsafe {
+            assert_eq!(reply(app, request.id, 0, &payload), 1);
+            let text = system
+                .read_clipboard_text(|result| {
+                    assert_eq!(result.unwrap_err().kind, SystemErrorKind::Failed);
+                })
+                .unwrap();
+            assert_eq!(reply(app, text.id, 0, &payload), 1);
+            eidos_ui_destroy(app);
+        }
+        let Response::Capabilities(caps) =
+            decode(SystemOperation::Capabilities, 0, &0x1feu64.to_le_bytes()).unwrap()
+        else {
+            panic!("capabilities");
+        };
+        assert!(caps.supports(SystemOperation::OpenFile));
+        assert!(caps.supports(SystemOperation::ExportFile));
+        assert!(decode(SystemOperation::Capabilities, 0, &0x200u64.to_le_bytes()).is_err());
+    }
+    #[test]
+    fn file_inputs_and_replies_reject_invalid_names_limits_and_truncation() {
+        let app = app();
+        let system = unsafe { (*app).system() };
+        for maximum in [0, FILE_LIMIT + 1, usize::MAX] {
+            assert_eq!(
+                system.open_file(maximum, |_| {}).err().unwrap().kind,
+                SystemErrorKind::InvalidInput
+            );
+        }
+        for name in [
+            "", ".", "..", "../x", "a/b", "a\\b", "a:b", "name.", "name ", "CON", "nul.txt",
+            "COM1.log", "LPT²", "a\0b",
+        ] {
+            assert_eq!(
+                system.export_file(name, vec![], |_| {}).err().unwrap().kind,
+                SystemErrorKind::InvalidInput,
+                "{name:?}"
+            );
+        }
+        assert!(system
+            .export_file("data.bin", vec![0; FILE_LIMIT + 1], |_| {})
+            .is_err());
+        for malformed in [
+            vec![],
+            vec![1, 0, 0],
+            vec![255, 255, 255, 255],
+            vec![1, 0, 0, 0, 255],
+            vec![1, 0, 0, 0, 0],
+            vec![1, 0, 0, 0, b'/'],
+        ] {
+            let request = system
+                .open_file(16, |result| {
+                    assert_eq!(result.unwrap_err().kind, SystemErrorKind::Failed)
+                })
+                .unwrap();
+            unsafe {
+                assert_eq!(reply(app, request.id, 0, &malformed), 1);
+            }
+        }
+        let busy = system
+            .open_file(16, |result| {
+                assert_eq!(result.unwrap_err().kind, SystemErrorKind::Busy)
+            })
+            .unwrap();
+        unsafe {
+            assert_eq!(reply(app, busy.id, 8, b"picker busy"), 1);
+        }
+        let cancelled = system
+            .open_file(16, |result| {
+                assert_eq!(result.unwrap_err().kind, SystemErrorKind::Cancelled)
+            })
+            .unwrap();
+        unsafe {
+            assert_eq!(reply(app, cancelled.id, 2, b"cancelled"), 1);
+            let scoped = system
+                .open_file(16, |_| panic!("cancelled callback"))
+                .unwrap();
+            scoped.cancel();
+            assert_eq!(
+                eidos_ui_service_result(
+                    app,
+                    scoped.id,
+                    0,
+                    Bytes {
+                        data: std::ptr::null(),
+                        len: usize::MAX
+                    }
+                ),
+                1
+            );
+            eidos_ui_destroy(app);
+        }
     }
 }

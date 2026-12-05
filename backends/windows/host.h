@@ -75,6 +75,7 @@ struct EidosHost {
   bool stopped = false;
   bool applying = false;
   bool settling = false;
+  bool pumping = false;
   bool pending = false;
   ULONG_PTR graphicsToken = 0;
   std::unordered_map<uint32_t, Node> nodes;

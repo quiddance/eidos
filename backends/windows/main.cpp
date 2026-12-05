@@ -53,6 +53,11 @@ static void check(EidosUi *app, int ok) {
 }
 static void recordError(const char *error) { embeddingError = error; }
 
+static bool serviceOwnerReady(HWND window, UINT_PTR generation) {
+  auto *host = reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+  return host && host->wakeToken.generation == generation && !host->stopped &&
+         !host->applying && !host->settling && !host->pumping;
+}
 #include "system_services.h"
 
 static COLORREF blend(uint32_t rgba, COLORREF base) {
@@ -437,7 +442,7 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
     Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) != Gdiplus::Ok)
       throw std::runtime_error("GDI+ startup failed");
-    services = std::make_shared<EidosServices>(app, root, wakeToken.generation);
+    services = std::make_shared<EidosServices>(app, root, wakeToken.generation, serviceOwnerReady);
     refreshMetrics();
     flush();
     check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
@@ -1010,8 +1015,10 @@ void EidosHost::schedule() {
 }
 void EidosHost::pump() {
   pending = false;
-  if (stopped || applying || settling)
+  if (stopped || applying || settling || pumping)
     return;
+  pumping = true;
+  struct PumpingGuard { bool &active; ~PumpingGuard() { active = false; } } guard{pumping};
   check(app, eidos_ui_dispatch(app));
   flush();
   services->drain(app);

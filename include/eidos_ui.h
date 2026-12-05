@@ -19,19 +19,29 @@ enum { EIDOS_SERVICE_REQUEST=9, EIDOS_SERVICE_CANCEL=10 };
 enum { EIDOS_SERVICE_CAPABILITIES=0, EIDOS_SERVICE_READ_CLIPBOARD_TEXT=1,
        EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT=2, EIDOS_SERVICE_OPEN_URL=3,
        EIDOS_SERVICE_READ_PREFERENCE=4, EIDOS_SERVICE_WRITE_PREFERENCE=5,
-       EIDOS_SERVICE_REMOVE_PREFERENCE=6 };
+       EIDOS_SERVICE_REMOVE_PREFERENCE=6, EIDOS_SERVICE_OPEN_FILE=7,
+       EIDOS_SERVICE_EXPORT_FILE=8 };
 enum { EIDOS_SERVICE_OK=0, EIDOS_SERVICE_ABSENT=1, EIDOS_SERVICE_CANCELLED=2,
        EIDOS_SERVICE_UNSUPPORTED=3, EIDOS_SERVICE_DENIED=4,
        EIDOS_SERVICE_UNAVAILABLE=5, EIDOS_SERVICE_INVALID_INPUT=6,
-       EIDOS_SERVICE_FAILED=7 };
+       EIDOS_SERVICE_FAILED=7, EIDOS_SERVICE_BUSY=8 };
 /* kind is the service operation; text is clipboard text, URL, or preference key;
  * label is the value for WRITE_PREFERENCE. Preferences are app-scoped, not secrets.
- * Success: capabilities = exactly 8 LE bytes, operation support bits 1..6;
+ * Success: capabilities = exactly 8 LE bytes, operation support bits 1..8;
  * text reads = strict UTF-8, absent = empty payload/status ABSENT; unit = empty.
- * Errors carry UTF-8 messages. Limits: clipboard/results 1 MiB, preference values
+ * Errors carry UTF-8 messages. Limits: clipboard/text results 1 MiB (file results use the bounds below), preference values
  * 64 KiB, URL 8192 bytes; keys 1..128 ASCII alphanumeric or . _ -; no text NUL.
  * URL opening must use native parsing and launch APIs, never a shell.
  * Replies are exactly once; unknown/canceled/duplicate IDs are ignored. */
+/* File wire v1 uses text as bytes, label empty. OPEN_FILE: exactly one LE u32
+ * max_bytes (1..16 MiB). EXPORT_FILE: LE u32 name length, UTF-8 basename, raw data.
+ * OPEN_FILE success has the same name/data layout; EXPORT_FILE success is empty.
+ * Names are 1..255 UTF-8 bytes, no NUL or path separators or dot entries. Export additionally
+ * rejects controls, Windows reserved punctuation/device names and trailing dot/space.
+ * Data is at most 16 MiB; open also enforces the requested bound. Oversize input
+ * is rejected before copying; read verifies EOF (never silently truncates).
+ * Native user cancellation uses CANCELLED; scope cancellation suppresses delivery.
+ * No persistent grants or native paths cross this interface. */
 int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, EidosBytes payload);
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2 };
 /* Complete appearance snapshot. Unset bits restore native defaults.

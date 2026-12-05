@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 /* Requests own their operands and keep only a cancellable reference to the host. */
+typedef struct EidosServiceRequest EidosServiceRequest;
 typedef struct {
   gint references;
   EidosUi *app;
@@ -15,12 +16,14 @@ typedef struct {
   GHashTable *requests;
   GQueue preferences;
   gboolean preference_active;
+  EidosServiceRequest *file_request;
+  GtkWindow *(*window)(void *);
   char *identifier;
   void (*notify)(void *);
   gboolean (*ready)(void *);
   void *notify_context;
 } EidosServices;
-typedef struct {
+struct EidosServiceRequest {
   EidosServices *services;
   uint32_t id, kind;
   char *text, *value;
@@ -29,8 +32,11 @@ typedef struct {
   guint source_id;
   gboolean working, reply_pending;
   uint32_t status;
-  GBytes *result;
-} EidosServiceRequest;
+  GBytes *result, *operand;
+  GtkNativeDialog *dialog;
+  GFile *file;
+  uint32_t maximum;
+};
 static EidosServices *services_ref(EidosServices *s) {
   g_atomic_int_inc(&s->references);
   return s;
@@ -47,9 +53,13 @@ static void services_unref(EidosServices *s) {
 static void service_request_free(gpointer pointer) {
   EidosServiceRequest *r = pointer;
   if (r->reply_pending) return;
+  if (r->services->file_request == r) r->services->file_request = NULL;
   g_hash_table_remove(r->services->requests, GUINT_TO_POINTER(r->id));
   g_object_unref(r->cancel);
   g_clear_pointer(&r->result, g_bytes_unref);
+  g_clear_pointer(&r->operand, g_bytes_unref);
+  g_clear_object(&r->file);
+  g_clear_object(&r->dialog);
   g_free(r->text);
   g_free(r->value);
   services_unref(r->services);
@@ -72,18 +82,21 @@ static gboolean service_deliver(gpointer pointer) {
   service_request_free(r);
   return G_SOURCE_REMOVE;
 }
-static void service_result(EidosServiceRequest *r, uint32_t status,
-                           const void *bytes, size_t length) {
-  GBytes *result = g_bytes_new(bytes, length);
-  g_clear_pointer(&r->result, g_bytes_unref);
-  r->result = result;
-  r->status = status;
+static void service_reply_schedule(EidosServiceRequest *r) {
   if (r->working || !r->services->app || g_cancellable_is_cancelled(r->cancel)) return;
   r->reply_pending = TRUE;
   GSource *source = g_idle_source_new();
   g_source_set_callback(source, service_deliver, r, NULL);
   r->source_id = g_source_attach(source, r->services->context);
   g_source_unref(source);
+}
+static void service_result(EidosServiceRequest *r, uint32_t status,
+                           const void *bytes, size_t length) {
+  GBytes *result = g_bytes_new(bytes, length);
+  g_clear_pointer(&r->result, g_bytes_unref);
+  r->result = result;
+  r->status = status;
+  service_reply_schedule(r);
 }
 static void service_error(EidosServiceRequest *r, GError *error) {
   uint32_t status = 7;
@@ -225,6 +238,7 @@ static void service_preference_next(EidosServices *s) {
     return;
   }
 }
+#include "file_dialogs.h"
 static gboolean service_execute(gpointer pointer) {
   EidosServiceRequest *r = pointer;
   EidosServices *s = r->services;
@@ -239,6 +253,7 @@ static gboolean service_execute(gpointer pointer) {
     uint8_t caps[8] = {0};
     caps[0] = (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6);
     if (s->display) caps[0] |= (1u << 1) | (1u << 2);
+    if (s->display) { caps[0] |= (1u << 7); caps[1] |= 1; }
     service_result(r, EIDOS_SERVICE_OK, caps, sizeof(caps));
   } else if (r->kind == EIDOS_SERVICE_READ_CLIPBOARD_TEXT || r->kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT) {
     if (!s->display) service_result(r, EIDOS_SERVICE_UNAVAILABLE, "Clipboard unavailable", 21);
@@ -274,6 +289,8 @@ static gboolean service_execute(gpointer pointer) {
       g_object_unref(context);
       return G_SOURCE_REMOVE;
     }
+  } else if (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE) {
+    if (service_file_begin(r)) return G_SOURCE_REMOVE;
   } else if (r->kind <= EIDOS_SERVICE_REMOVE_PREFERENCE) {
     g_queue_push_tail(&s->preferences, r);
     service_preference_next(s);
@@ -292,7 +309,10 @@ static gboolean service_string(EidosBytes bytes, size_t limit) {
 static void services_command(EidosServices *s, const EidosCommand *c) {
   EidosServiceRequest *previous = g_hash_table_lookup(s->requests, GUINT_TO_POINTER(c->id));
   if (c->op == EIDOS_SERVICE_CANCEL) {
-    if (previous) g_cancellable_cancel(previous->cancel);
+    if (previous) {
+      g_cancellable_cancel(previous->cancel);
+      service_file_cancel(previous);
+    }
     return;
   }
   if (previous) return;
@@ -301,10 +321,14 @@ static void services_command(EidosServices *s, const EidosCommand *c) {
   r->id = c->id;
   r->kind = c->kind;
   r->cancel = g_cancellable_new();
+  if (c->kind == EIDOS_SERVICE_OPEN_FILE || c->kind == EIDOS_SERVICE_EXPORT_FILE) {
+    r->valid = service_file_decode(r, c->text) && c->label.len == 0;
+  } else {
   size_t limit = c->kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT ? 1048576 : c->kind == EIDOS_SERVICE_OPEN_URL ? 8192 : 128;
   r->valid = service_string(c->text, limit) && service_string(c->label, 65536);
   r->text = r->valid ? g_strndup((const char *)c->text.data, c->text.len) : g_strdup("");
   r->value = r->valid ? g_strndup((const char *)c->label.data, c->label.len) : g_strdup("");
+  }
   if (!r->text) r->text = g_strdup("");
   if (!r->value) r->value = g_strdup("");
   g_hash_table_insert(s->requests, GUINT_TO_POINTER(r->id), r);
@@ -315,7 +339,7 @@ static void services_command(EidosServices *s, const EidosCommand *c) {
 }
 static EidosServices *services_create(EidosUi *app, GdkDisplay *display,
                                       GMainContext *context, void (*notify)(void *),
-                                      gboolean (*ready)(void *), void *owner) {
+                                      gboolean (*ready)(void *), GtkWindow *(*window)(void *), void *owner) {
   EidosServices *s = g_new0(EidosServices, 1);
   s->references = 1;
   s->app = app;
@@ -326,6 +350,7 @@ static EidosServices *services_create(EidosUi *app, GdkDisplay *display,
   s->identifier = g_strndup((const char *)id.data, id.len);
   s->notify = notify;
   s->ready = ready;
+  s->window = window;
   s->notify_context = owner;
   return s;
 }
@@ -336,6 +361,7 @@ static void services_close(EidosServices *s) {
   for (GList *item = requests; item; item = item->next) {
     EidosServiceRequest *r = item->data;
     g_cancellable_cancel(r->cancel);
+    if (r->dialog) { service_file_cancel(r); continue; }
     if (r->source_id) {
       GSource *source = g_main_context_find_source_by_id(s->context, r->source_id);
       if (source) g_source_destroy(source);

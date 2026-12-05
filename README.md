@@ -67,13 +67,14 @@ Use the [interactive app guide](examples/README.md) to build the interactive rev
 | [Native Studio](examples/rust-native-studio) | Register platform sliders with typed binary properties and events |
 | [Async Catalog](examples/rust-async-catalog) | Deliver worker progress, cancel requests, and discard stale results |
 | [System Services](examples/rust-system-services) | Copy and paste text, persist preferences, open URLs and cancel scoped requests |
+| [File Workbench](examples/rust-file-workbench) | Read a bounded file snapshot and export bytes through native pickers |
 | [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
 | [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
 | [Virtual records](examples/rust-virtual-records) | Browse a million records, edit row text, expand wrapped rows, filter, reverse, and navigate with First, Last, or Jump |
 | [Drawing studio](examples/rust-drawing-studio) | Select chart data with a pointer or native controls and change a retained drawing |
 
-Each app runs without an account or remote service. Data lives in memory and resets when the app closes.
+Each app runs without an account or remote service. Most examples keep data in memory and reset when closed. System Services persists application preferences. File Workbench imports a snapshot of a selected file and exports bytes to a destination chosen in the native picker.
 
 The optional [Chromium browser](examples/rust-browser) uses a separately built engine and a persistent browser profile. Its [macOS and Linux host setup](experiments/chromium/README.md) is separate from the review-app launcher.
 
