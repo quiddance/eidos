@@ -54,6 +54,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-controls-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-dashboard"
 version = "0.1.0"
 dependencies = [

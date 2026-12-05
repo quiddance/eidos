@@ -29,6 +29,7 @@ public final class EidosViewHost extends ContextWrapper {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final AtomicBoolean wakeQueued = new AtomicBoolean();
   private volatile boolean closed;
+  private boolean controlsSuspended;
   private long wakeHandle;
   private final Runnable wakeTask = () -> {
     wakeQueued.set(false);
@@ -55,6 +56,15 @@ public final class EidosViewHost extends ContextWrapper {
     mainThread();
     if (!closed) {
       lifecycle(app, event);
+      if (event == 1 || event == 2) {
+        controlsSuspended = event == 2;
+        for (Node node : nodes.values()) {
+          if (node.view instanceof NativeControls.Progress) {
+            NativeControls.Progress progress = (NativeControls.Progress) node.view;
+            progress.suspended = controlsSuspended; progress.refresh();
+          }
+        }
+      }
       flush();
     }
   }
@@ -256,6 +266,10 @@ public final class EidosViewHost extends ContextWrapper {
       case 9:
         node.component = pendingComponent;
         node.view = node.component.view();
+        if (node.view instanceof NativeControls.Progress) {
+          NativeControls.Progress progress = (NativeControls.Progress) node.view;
+          progress.suspended = controlsSuspended; progress.refresh();
+        }
         break;
       case 2:
         TextView field = new TextView(this);

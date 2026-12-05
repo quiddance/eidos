@@ -11,6 +11,7 @@ members = [
     "examples/rust-hello",
     "examples/rust-layout",
     "examples/rust-layout-lab",
+    "examples/rust-controls-lab",
     "examples/rust-strings",
     "examples/rust-appearance",
     "examples/rust-showcase",

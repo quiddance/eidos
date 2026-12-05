@@ -2,6 +2,7 @@
 #include "canvas.h"
 #include "host.h"
 #include "layout.h"
+#include "controls.h"
 #include <stdlib.h>
 #include "system_services.h"
 typedef struct WakeToken WakeToken;
@@ -325,6 +326,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
     char *key = g_strdup_printf("%s:%u", name, c->native_extension.version);
     EidosNativeFactory factory =
         g_hash_table_lookup(h->registry->factories, key);
+    if (!factory)
+      factory = builtin_control_factory(name, c->native_extension.version);
     if (!factory)
       g_error("Unsupported native extension %s", key);
     g_free(name);

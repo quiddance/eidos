@@ -83,6 +83,7 @@ public final class EidosHost: NSObject {
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
   var closed = false
+  var controlsSuspended = false
   private var systemServices: SystemServices?
   var services: SystemServices {
     if let systemServices { return systemServices }
@@ -157,6 +158,14 @@ public final class EidosHost: NSObject {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     check(eidos_ui_lifecycle(app, event))
+    if event == UInt32(EIDOS_BACKGROUND) || event == UInt32(EIDOS_FOREGROUND) {
+      controlsSuspended = event == UInt32(EIDOS_BACKGROUND)
+      for component in components.values {
+        if let progress = component.view as? BuiltinProgress {
+          progress.suspended = controlsSuspended; progress.refresh()
+        }
+      }
+    }
     flush()
   }
   public func resize(_ size: CGSize) {
@@ -674,6 +683,7 @@ public final class EidosHost: NSObject {
       }
       #if os(macOS)
         (view as? NativeCanvas)?.enabled = enabled
+        (view as? BuiltinProgress)?.setAccessibilityEnabled(enabled)
         if let control = view as? NSControl, control.isEnabled != enabled {
           control.isEnabled = enabled
         }

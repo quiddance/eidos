@@ -77,6 +77,7 @@ struct EidosHost {
   bool settling = false;
   bool pumping = false;
   bool pending = false;
+  bool builtinStateDirty = false;
   ULONG_PTR graphicsToken = 0;
   std::unordered_map<uint32_t, Node> nodes;
   EidosHost(HWND, EidosUi *, const EidosNativeRegistry * = nullptr,
@@ -97,6 +98,7 @@ struct EidosHost {
   void place(Node &);
   void updateScroll(Node &);
   void appearance(Node &, EidosAppearance);
+  void syncBuiltinState();
   void clip(Node &);
   COLORREF backgroundColor(const Node &) const;
   HBRUSH color(HWND, HDC);

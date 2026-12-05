@@ -1,0 +1,14 @@
+[package]
+name = "eidos-controls-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Controls Lab"
+identifier = "dev.eidos.controlslab"
+width = 560
+height = 720

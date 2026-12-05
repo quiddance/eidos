@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <initguid.h>
 #include <oleacc.h>
+#include "controls.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -129,8 +130,10 @@ void EidosHost::appearance(Node &node, EidosAppearance value) {
     node.background = nullptr;
   }
   bool enabled = !(value.mask & (1u << 7)) || value.enabled;
-  if (enabled != (!(before.mask & (1u << 7)) || before.enabled))
+  if (enabled != (!(before.mask & (1u << 7)) || before.enabled)) {
     EnableWindow(node.view, enabled);
+    builtinStateDirty = true;
+  }
   LONG_PTR extended = GetWindowLongPtrW(node.view, GWL_EXSTYLE);
   if ((value.mask & (1u << 6)) && value.opacity < 1.f) {
     SetWindowLongPtrW(node.view, GWL_EXSTYLE, extended | WS_EX_LAYERED);
@@ -167,8 +170,7 @@ void EidosHost::appearance(Node &node, EidosAppearance value) {
 }
 HBRUSH EidosHost::color(HWND view, HDC dc) {
   UINT_PTR token = (UINT_PTR)GetPropW(view, L"EidosNode");
-  if (!token)
-    return nullptr;
+  if (!token) return nullptr;
   auto &node = lookup((uint32_t)(token - 1));
   COLORREF background = backgroundColor(node);
   LOGBRUSH existing{};
@@ -303,7 +305,7 @@ static LRESULT CALLBACK containerProcImpl(HWND window, UINT message,
   if (host && host->stopped)
     return DefWindowProcW(window, message, wparam, lparam);
   if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT ||
-               message == WM_CTLCOLORBTN)) {
+               message == WM_CTLCOLORBTN || message == WM_CTLCOLORLISTBOX)) {
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
@@ -373,6 +375,8 @@ static LRESULT CALLBACK containerProcImpl(HWND window, UINT message,
       return 0;
     }
   }
+  if (host && (message == WM_HSCROLL || message == WM_COMMAND) && lparam &&
+      eidos_controls::notification((HWND)lparam, message, HIWORD(wparam))) return 0;
   if (host && message == WM_COMMAND && lparam) {
     host->changed((HWND)lparam, HIWORD(wparam));
     return 0;
@@ -557,12 +561,14 @@ void EidosHost::create(const EidosCommand &c) {
     std::string name(reinterpret_cast<const char *>(extension.name.data),
                      extension.name.len);
     auto factory = registry.factories.find({name, extension.version});
-    if (factory == registry.factories.end())
+    EidosNativeRegistry::Factory resolved = factory != registry.factories.end()
+        ? factory->second : EidosNativeRegistry::Factory{eidos_controls::factory(name, extension.version), nullptr};
+    if (!resolved.create)
       throw std::runtime_error("unsupported native extension: " + name +
                                " version " + std::to_string(extension.version));
     token = std::make_unique<ExtensionToken>(ExtensionToken{this, c.id});
-    if (!factory->second.create(
-            factory->second.context, parent, c.label, extension.properties,
+    if (!resolved.create(
+            resolved.context, parent, c.label, extension.properties,
             {token.get(), emitExtension, invalidateExtension}, &native) ||
         !native.view || !native.update || !native.measure || !native.dispose) {
       token->live = false;
@@ -589,6 +595,7 @@ void EidosHost::create(const EidosCommand &c) {
     SetWindowPos(view, HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   SetPropW(view, L"EidosNode", (HANDLE)(UINT_PTR)(c.id + 1));
+  eidos_controls::tag_choice_parts(view);
   if (c.kind < 2 || c.kind == EIDOS_UI_STACK || (c.kind >= EIDOS_UI_SCROLL && c.kind <= EIDOS_UI_CANVAS))
     SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)this);
   if (c.kind == EIDOS_UI_INPUT || c.kind == EIDOS_UI_CANVAS ||
@@ -612,6 +619,17 @@ void EidosHost::create(const EidosCommand &c) {
     std::abort();
   lookup(c.id).native = native;
   lookup(c.id).extensionToken = std::move(token);
+  bool builtin = GetPropW(view, eidos_controls::Property) != nullptr;
+  builtinStateDirty |= builtin;
+  if (builtin) {
+    auto *control = reinterpret_cast<eidos_controls::Control *>(GetPropW(view, eidos_controls::Property));
+    control->appearanceContext = this;
+    control->paintBorder = [](void *context, HWND view, HDC dc) {
+      auto *host = static_cast<EidosHost *>(context);
+      auto id = (uint32_t)((UINT_PTR)GetPropW(view, L"EidosNode") - 1);
+      host->paint(host->lookup(id), dc, false);
+    };
+  }
   if (c.kind >= EIDOS_UI_TEXT && c.kind <= EIDOS_UI_TOGGLE) {
     SetPropW(view, L"EidosHost", this);
     // Nodes remain alive through synchronous HWND destruction.
@@ -1000,12 +1018,26 @@ void EidosHost::flush() {
           SetWindowTextW(n.view, text.c_str());
       }
     }
+    syncBuiltinState();
     layout();
     applying = false;
     if (pass == 63)
       schedule();
   }
   settling = false;
+}
+void EidosHost::syncBuiltinState() {
+  if (!builtinStateDirty) return;
+  builtinStateDirty = false;
+  for (auto &entry : nodes) {
+    auto &node = entry.second;
+    if (!GetPropW(node.view, eidos_controls::Property)) continue;
+    bool active = true;
+    for (Node *current = &node; current; current = current->parent < 0 ? nullptr : &lookup(current->parent)) {
+      if ((current->appearance.mask & 128) && !current->appearance.enabled) { active = false; break; }
+    }
+    if (bool(IsWindowEnabled(node.view)) != active) EnableWindow(node.view, active);
+  }
 }
 void EidosHost::schedule() {
   if (!pending) {
@@ -1144,7 +1176,7 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
   if (host && host->stopped && message != WM_DESTROY && message != WM_NCDESTROY)
     return DefWindowProcW(window, message, wparam, lparam);
   if (host && (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT ||
-               message == WM_CTLCOLORBTN)) {
+               message == WM_CTLCOLORBTN || message == WM_CTLCOLORLISTBOX)) {
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
@@ -1185,6 +1217,8 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     host->layout();
     return 0;
   }
+  if (host && (message == WM_HSCROLL || message == WM_COMMAND) && lparam &&
+      eidos_controls::notification((HWND)lparam, message, HIWORD(wparam))) return 0;
   if (message == WM_COMMAND && host && lparam) {
     host->changed((HWND)lparam, HIWORD(wparam));
     return 0;

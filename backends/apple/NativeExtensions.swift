@@ -38,7 +38,7 @@ public final class EidosNativeRegistry {
     factories[name, default: [:]][version] = factory
   }
   func factory(_ name: String, _ version: UInt32) -> Factory {
-    guard let factory = factories[name]?[version] else {
+    guard let factory = factories[name]?[version] ?? builtinControlFactory(name, version) else {
       preconditionFailure("Unsupported native extension \(name) version \(version)")
     }
     return factory
@@ -102,6 +102,9 @@ extension EidosHost {
           self.flush()
         }
       })
+    if let progress = component.view as? BuiltinProgress {
+      progress.suspended = controlsSuspended; progress.refresh()
+    }
     components[id] = component
     return component.view
   }
