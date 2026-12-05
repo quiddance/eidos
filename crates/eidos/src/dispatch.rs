@@ -148,6 +148,9 @@ pub(super) struct Dispatcher {
     closing: Cell<bool>,
 }
 impl Dispatcher {
+    pub(super) fn is_closing(&self) -> bool {
+        self.closing.get()
+    }
     fn id(&self) -> u64 {
         let id = self.next.get();
         self.next

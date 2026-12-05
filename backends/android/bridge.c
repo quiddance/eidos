@@ -482,3 +482,16 @@ JNIEXPORT jbyteArray JNICALL Java_dev_eidos_EidosViewHost_identifier(
   (void)self;
   return bytes(env, eidos_ui_identifier(app(value)));
 }
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_environmentSnapshot(
+    JNIEnv *env, jobject self, jlong value, jbyteArray payload) {
+  (void)self;
+  if (!payload || (*env)->GetArrayLength(env, payload) != 12) {
+    fail(env, "Invalid environment snapshot");
+    return;
+  }
+  uint8_t data[12];
+  (*env)->GetByteArrayRegion(env, payload, 0, 12, (jbyte *)data);
+  if ((*env)->ExceptionCheck(env)) return;
+  check(env, app(value), eidos_ui_environment(app(value), (EidosBytes){data, 12}));
+}

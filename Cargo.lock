@@ -75,6 +75,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-environment-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-file-workbench"
 version = "0.1.0"
 dependencies = [

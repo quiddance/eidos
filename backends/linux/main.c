@@ -4,6 +4,7 @@
 #include "layout.h"
 #include "controls.h"
 #include "images.h"
+#include "environment.h"
 #include <stdlib.h>
 #include "system_services.h"
 typedef struct WakeToken WakeToken;
@@ -55,6 +56,7 @@ typedef struct {
 struct EidosHost {
   EidosServices *services;
   ImagePool *images;
+  EidosEnvironment *environment;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -552,6 +554,7 @@ static void flush(EidosHost *h) {
   if (h->closed || h->settling)
     return;
   h->settling = TRUE;
+  check(h, environment_deliver(h->environment, h->app));
   for (unsigned pass = 0; pass < 64; pass++) {
     h->applying = 1;
     EidosCommands batch = {0};
@@ -771,7 +774,7 @@ static void metrics_changed(GObject *object, GParamSpec *property,
   (void)property;
   EidosRoot *root = context;
   check(root->host, eidos_ui_invalidate_measurements(root->host->app));
-  layout(root->host);
+  flush(root->host);
 }
 static gint descending_ids(gconstpointer a, gconstpointer b) {
   uint32_t left = GPOINTER_TO_UINT(a), right = GPOINTER_TO_UINT(b);
@@ -789,6 +792,7 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  environment_close(h->environment); h->environment = NULL;
   images_close(h->images); h->images = NULL;
   services_close(h->services);
   h->services = NULL;
@@ -880,6 +884,7 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
   g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
                    h->root);
   GtkSettings *settings = gtk_widget_get_settings(h->root);
+  h->environment = environment_create(settings, wake_schedule, h->wake);
   const char *properties[] = {"notify::gtk-application-prefer-dark-theme",
                               "notify::gtk-theme-name", "notify::gtk-font-name",
                               "notify::gtk-xft-dpi"};

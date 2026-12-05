@@ -53,9 +53,9 @@ func string(_ bytes: EidosBytes) -> String {
 public final class EidosHost: NSObject {
   let app: OpaquePointer
   #if os(macOS)
-    public let root: NativeView = FlippedView()
+    public let root: NativeView = EnvironmentRootView()
   #else
-    public let root = UIView()
+    public let root: NativeView = EnvironmentRootView()
   #endif
   var views: [UInt32: NativeView] = [:]
   var kinds: [UInt32: UInt32] = [:]
@@ -71,6 +71,7 @@ public final class EidosHost: NSObject {
     var defaultClipping: [UInt32: Bool] = [:]
   #endif
   var enabledDirty = false
+  private var environment: NativeEnvironment?
   var applying = false
   var pumping = false
   private var imagePool: NativeImages?
@@ -124,6 +125,9 @@ public final class EidosHost: NSObject {
         DispatchQueue.main.async { [weak self] in self?.invalidate() }
       }
     #endif
+    environment = NativeEnvironment(host: self)
+    (root as? EnvironmentRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
+    environment?.initial()
     flush()
   }
   deinit {
@@ -139,6 +143,8 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    environment?.close()
+    (root as? EnvironmentRootView)?.environmentChanged = nil
     imagePool?.close()
     systemServices?.close()
     #if !os(macOS)
@@ -161,6 +167,7 @@ public final class EidosHost: NSObject {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     check(eidos_ui_lifecycle(app, event))
+    environment?.refresh()
     if event == UInt32(EIDOS_BACKGROUND) || event == UInt32(EIDOS_FOREGROUND) {
       controlsSuspended = event == UInt32(EIDOS_BACKGROUND)
       for component in components.values {
@@ -396,7 +403,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume(); imagePool?.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()

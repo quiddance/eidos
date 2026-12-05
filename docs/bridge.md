@@ -77,3 +77,9 @@ Application code uses the typed [system service API](system-services.md), withou
 `EIDOS_IMAGE_REGISTER` uses the existing command fields: `id` is the resource identifier, `index` is version 1, `kind` selects PNG or JPEG, and `text` borrows the encoded bytes. Resource identifiers have a separate namespace from view and service identifiers. Rust retains the immutable source through the borrowed batch; the host copies its bytes before releasing that batch. Image bindings use small native-extension payloads containing the resource identifier, binding revision, fit and description. Fit or description changes do not resend the image bytes.
 
 `EIDOS_IMAGE_RELEASE` follows the update or removal that drops the final binding. Start bounded asynchronous decoding after the borrowed batch ends, so a release can cancel queued work before it starts. Active jobs retain their buffers and reservations until their workers retire. Deliver status on the owning UI loop and discard results for retired bindings or closed hosts. See the [native image contract](native-images-contract.md) for payload layouts, limits and cancellation rules.
+
+## Environment snapshots
+
+Call `eidos_ui_environment` with exactly 12 little-endian bytes: a `u32` version of 1, a `u32` color preference (0 unknown, 1 light, 2 dark), and a `u32` motion preference (0 unknown, 1 allow, 2 reduce). The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
+
+Deliver outside borrowed batches and layout callbacks. Environment effects can mount or remove views, so drain resulting commands before measuring. Equal snapshots have no effect; valid snapshots after `Closing` are ignored. Dispose native observers and queued deliveries during host teardown. Application code reads the scoped memo described in [Native environment preferences](environment.md).

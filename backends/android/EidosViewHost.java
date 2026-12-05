@@ -24,6 +24,7 @@ public final class EidosViewHost extends ContextWrapper {
   static { System.loadLibrary("eidos_app"); }
   private long app;
   private final SystemServices services;
+  private NativeEnvironment environment;
   private NativeImages imagePool;
   private NativeImages images() { if (imagePool == null) imagePool = new NativeImages(this); return imagePool; }
   public boolean imagePrepare(int id, int version, int format, long length) { return images().prepare(id, version, format, length); }
@@ -61,6 +62,7 @@ public final class EidosViewHost extends ContextWrapper {
     mainThread();
     if (!closed) {
       lifecycle(app, event);
+      environment.refresh();
       if (event == 1 || event == 2) {
         controlsSuspended = event == 2;
         for (Node node : nodes.values()) {
@@ -80,6 +82,11 @@ public final class EidosViewHost extends ContextWrapper {
   }
 
   static final class NativeContainer extends FrameLayout {
+    Runnable environmentChanged;
+    @Override protected void onConfigurationChanged(android.content.res.Configuration configuration) {
+      super.onConfigurationChanged(configuration);
+      if (environmentChanged != null) environmentChanged.run();
+    }
     final boolean fixedExtent;
     NativeContainer(android.content.Context context) { this(context, false); }
     NativeContainer(android.content.Context context, boolean fixedExtent) {
@@ -160,6 +167,9 @@ public final class EidosViewHost extends ContextWrapper {
       }
     });
     wakeHandle = setWake(app);
+    environment = new NativeEnvironment(this);
+    root.environmentChanged = () -> environment.refresh();
+    environment.initial();
     flush();
     root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
       if (!closed && (r - l != or - ol || b - t != ob - ot))
@@ -177,6 +187,8 @@ public final class EidosViewHost extends ContextWrapper {
       failure = error.toString();
     }
     closed = true;
+    root.environmentChanged = null;
+    environment.close();
     if (imagePool != null) imagePool.close();
     services.close();
     try {
@@ -516,6 +528,10 @@ public final class EidosViewHost extends ContextWrapper {
     ((NativeCanvas)nodes.get(id).view)
         .replace(width, height, ops, colors, args, texts);
   }
+  private native void environmentSnapshot(long app, byte[] bytes);
+  void environmentChanged(byte[] bytes) {
+    if (servicesReady()) { environmentSnapshot(app, bytes); flush(); }
+  }
   boolean servicesReady() { return !closed && !applying && !pumping; }
   private void flush() {
     if (closed)
@@ -550,6 +566,7 @@ public final class EidosViewHost extends ContextWrapper {
       applying = false;
       pumping = false;
       services.resume();
+      if (environment != null) environment.resume();
       if (imagePool != null) imagePool.resume();
     }
   }

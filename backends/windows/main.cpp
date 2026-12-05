@@ -12,6 +12,7 @@
 #include <oleacc.h>
 #include "controls.h"
 #include "images.h"
+#include "environment.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -454,6 +455,7 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
       throw std::runtime_error("GDI+ startup failed");
     services = std::make_shared<EidosServices>(app, root, wakeToken.generation, serviceOwnerReady);
     images = std::make_shared<eidos_images::Pool>(root, wakeToken.generation, imageOwnerReady);
+    environment = std::make_unique<eidos_environment::Observation>(root, wakeToken.generation);
     refreshMetrics();
     flush();
     check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
@@ -487,6 +489,7 @@ void EidosHost::shutdown() noexcept {
     return;
   stopped = true;
   if (services) services->close();
+  if (environment) environment->close();
   if (images) images->close();
   if (!eidos_ui_lifecycle(app, EIDOS_CLOSING)) {
     auto error = eidos_ui_last_error(app);
@@ -945,6 +948,7 @@ void EidosHost::flush() {
   if (settling)
     return;
   settling = true;
+  if (environment) check(app, environment->deliver(app));
   for (unsigned pass = 0; pass < 64; pass++) {
     applying = true;
     EidosCommands batch = {};
@@ -1210,6 +1214,7 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     return 0;
   }
   if (message == WM_ACTIVATE && host && !host->stopped) {
+    host->environment->wake->mark();
     check(host->app, eidos_ui_lifecycle(host->app, LOWORD(wparam) == WA_INACTIVE
                                                        ? EIDOS_DEACTIVATE
                                                        : EIDOS_ACTIVATE));
@@ -1232,9 +1237,10 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     host->layout();
     return 0;
   }
-  if ((message == WM_SETTINGCHANGE || message == WM_FONTCHANGE) && host) {
+  if ((message == WM_SETTINGCHANGE || message == WM_FONTCHANGE || message == WM_THEMECHANGED) && host) {
+    host->environment->wake->mark();
     host->refreshMetrics();
-    host->layout();
+    host->flush();
   }
   if (message == WM_SIZE && host) {
     host->layout();
@@ -1416,6 +1422,7 @@ extern "C" int eidos_windows_host_drain(EidosHost *host) {
 }
 extern "C" int eidos_windows_host_lifecycle(EidosHost *host, uint32_t event) {
   return embeddedCall(host, [&] {
+    host->environment->wake->mark();
     check(host->app, eidos_ui_lifecycle(host->app, event));
     host->flush();
   });

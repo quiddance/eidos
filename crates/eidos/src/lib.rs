@@ -1,4 +1,6 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod environment;
+pub use environment::*;
 mod image;
 pub use image::*;
 mod controls;
@@ -220,6 +222,7 @@ struct Inner {
     services: system::Services,
     images: image::Pool,
     viewport: Signal<Viewport>,
+    environment: Signal<Option<Environment>>,
     layout_awaiting_updates: bool,
 }
 impl Inner {
@@ -382,6 +385,7 @@ impl Ui {
             services: system::Services::default(),
             images: image::Pool::default(),
             viewport: signal(Viewport { width, height }),
+            environment: signal(None),
             layout_awaiting_updates: false,
         }));
         let mut ui = Self {

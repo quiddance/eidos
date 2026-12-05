@@ -156,6 +156,13 @@ int32_t eidos_ui_invalidate_node(EidosUi *app, uint32_t id);
 enum { EIDOS_LAUNCH=0, EIDOS_FOREGROUND=1, EIDOS_BACKGROUND=2,
        EIDOS_ACTIVATE=3, EIDOS_DEACTIVATE=4, EIDOS_CLOSING=5 };
 int32_t eidos_ui_lifecycle(EidosUi *app, uint32_t event);
+/* Environment is exactly 12 little-endian bytes: u32 version=1,
+ * u32 preferred color scheme (0=unknown, 1=light, 2=dark),
+ * u32 reduced motion (0=unknown, 1=allow, 2=reduce).
+ * Deliver on the owning thread outside borrowed batches/layout. Changes may
+ * mount/unmount views; drain native updates before measuring. Equal snapshots
+ * are ignored; valid snapshots after Closing are ignored. */
+int32_t eidos_ui_environment(EidosUi *app, EidosBytes snapshot);
 /* Wakes may run on producer threads. Callback MUST only enqueue a later UI-thread
  * dispatch; never call the bridge synchronously or wait for the UI thread.
  * clear_waker waits for in-flight callbacks. Call it before freeing context, then

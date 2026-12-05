@@ -316,6 +316,9 @@ mod rust_project_tests {
             );
             assert_eq!(metadata["identifier"], "dev.eidos.tasks");
             assert!(out.join("eidos_ui.h").is_file());
+            assert!(std::fs::read_to_string(out.join("eidos_ui.h"))
+                .unwrap()
+                .contains("eidos_ui_environment(EidosUi *app, EidosBytes snapshot)"));
             let service_source = match target {
                 Target::Macos | Target::Ios | Target::Ipados => "SystemServices.swift",
                 Target::Android => "SystemServices.java",

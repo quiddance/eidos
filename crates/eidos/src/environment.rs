@@ -1,0 +1,260 @@
+//! Read-only native appearance and motion preferences.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorScheme {
+    Light,
+    Dark,
+}
+
+/// Native preferences, not a guarantee that all native controls use this palette.
+/// An unknown field is `None`; absence of the first snapshot is represented by
+/// the outer `Option` returned by `Ui::environment`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Environment {
+    pub preferred_color_scheme: Option<ColorScheme>,
+    pub reduced_motion: Option<bool>,
+}
+
+impl Ui {
+    /// Observes the host's preferences with an ordinary scoped, read-only memo.
+    pub fn environment(&self) -> Memo<Option<Environment>> {
+        let environment = self.inner.borrow().environment.clone();
+        memo(move || environment.get())
+    }
+}
+
+fn decode(bytes: &[u8]) -> Result<Environment, String> {
+    if bytes.len() != 12 {
+        return Err("environment snapshot must contain 12 bytes".into());
+    }
+    let word = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    if word(0) != 1 {
+        return Err("unsupported environment snapshot version".into());
+    }
+    let preferred_color_scheme = match word(4) {
+        0 => None,
+        1 => Some(ColorScheme::Light),
+        2 => Some(ColorScheme::Dark),
+        _ => return Err("invalid environment color scheme".into()),
+    };
+    let reduced_motion = match word(8) {
+        0 => None,
+        1 => Some(false),
+        2 => Some(true),
+        _ => return Err("invalid environment motion preference".into()),
+    };
+    Ok(Environment {
+        preferred_color_scheme,
+        reduced_motion,
+    })
+}
+
+/// # Safety
+/// `app` must be live and on its owning thread. A non-null snapshot pointer must
+/// address `snapshot.len` readable bytes. Call outside borrowed update batches.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_environment(app: *mut Ui, snapshot: Bytes) -> i32 {
+    boundary(app, |ui| {
+        if snapshot.len != 12 || snapshot.data.is_null() {
+            return Err("environment snapshot must contain 12 readable bytes".into());
+        }
+        let value = decode(std::slice::from_raw_parts(snapshot.data, snapshot.len))?;
+        let environment = {
+            let inner = ui.inner.borrow();
+            if inner.dispatcher.is_closing() {
+                return Ok(());
+            }
+            inner.environment.clone()
+        };
+        if environment.get() != Some(value) {
+            environment.set(Some(value));
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(version: u32, color: u32, motion: u32) -> [u8; 12] {
+        let mut bytes = [0; 12];
+        bytes[..4].copy_from_slice(&version.to_le_bytes());
+        bytes[4..8].copy_from_slice(&color.to_le_bytes());
+        bytes[8..].copy_from_slice(&motion.to_le_bytes());
+        bytes
+    }
+    fn send(ui: &mut Ui, bytes: &[u8]) -> i32 {
+        unsafe {
+            eidos_ui_environment(
+                ui,
+                Bytes {
+                    data: bytes.as_ptr(),
+                    len: bytes.len(),
+                },
+            )
+        }
+    }
+    fn app() -> Ui {
+        Ui::new("Environment", "dev.eidos.environment", 100., 100.)
+    }
+
+    #[test]
+    fn all_supported_fields_and_unknowns_decode() {
+        for color in 0..=2 {
+            for motion in 0..=2 {
+                let value = decode(&snapshot(1, color, motion)).unwrap();
+                assert_eq!(
+                    value.preferred_color_scheme,
+                    [None, Some(ColorScheme::Light), Some(ColorScheme::Dark)][color as usize]
+                );
+                assert_eq!(
+                    value.reduced_motion,
+                    [None, Some(false), Some(true)][motion as usize]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_snapshots_preserve_the_last_value() {
+        let mut ui = app();
+        let observed = ui.environment();
+        assert_eq!(observed.get(), None);
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 2)), 1);
+        let before = observed.get();
+        for bytes in [
+            vec![],
+            vec![0; 11],
+            vec![0; 13],
+            snapshot(2, 1, 2).to_vec(),
+            snapshot(1, 3, 2).to_vec(),
+            snapshot(1, 1, 3).to_vec(),
+        ] {
+            assert_eq!(send(&mut ui, &bytes), 0);
+            assert_eq!(observed.get(), before);
+        }
+        assert_eq!(
+            unsafe {
+                eidos_ui_environment(
+                    &mut ui,
+                    Bytes {
+                        data: std::ptr::null(),
+                        len: 12,
+                    },
+                )
+            },
+            0
+        );
+        assert_eq!(observed.get(), before);
+    }
+
+    #[test]
+    fn snapshots_are_atomic_equal_filtered_and_batch_with_other_state() {
+        let mut ui = app();
+        let environment = ui.environment();
+        let other = signal(0);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let output = seen.clone();
+        let read = other.clone();
+        let _effect = effect(move || output.borrow_mut().push((environment.get(), read.get())));
+        let bytes = snapshot(1, 2, 2);
+        batch(|| {
+            assert_eq!(send(&mut ui, &bytes), 1);
+            other.set(1);
+            assert_eq!(send(&mut ui, &bytes), 1);
+        });
+        assert_eq!(seen.borrow().len(), 2);
+        assert_eq!(
+            seen.borrow()[1],
+            (
+                Some(Environment {
+                    preferred_color_scheme: Some(ColorScheme::Dark),
+                    reduced_motion: Some(true)
+                }),
+                1
+            )
+        );
+        assert_eq!(send(&mut ui, &bytes), 1);
+        assert_eq!(seen.borrow().len(), 2);
+        assert_eq!(send(&mut ui, &snapshot(1, 0, 0)), 1);
+        assert_eq!(
+            seen.borrow().last().unwrap().0,
+            Some(Environment {
+                preferred_color_scheme: None,
+                reduced_motion: None
+            })
+        );
+    }
+
+    #[test]
+    fn reactive_mounts_and_child_contexts_do_not_borrow_or_close_the_host() {
+        let mut ui = app();
+        let environment = ui.environment();
+        ui.show_when(
+            move || {
+                environment
+                    .get()
+                    .is_some_and(|e| e.reduced_motion == Some(true))
+            },
+            |ui| {
+                ui.text(|| "Reduced motion".into());
+            },
+        );
+        ui.column(Style::default(), |ui| {
+            ui.text(|| "Sibling".into());
+        });
+        let original = ui.inner.borrow().nodes.len();
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 2)), 1);
+        assert!(ui.inner.borrow().nodes.len() > original);
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 1)), 1);
+        assert_eq!(ui.inner.borrow().nodes.len(), original);
+    }
+
+    #[test]
+    fn scoped_observers_retire_and_valid_updates_after_closing_are_ignored() {
+        let mut ui = app();
+        let scope = Scope::new();
+        let count = Rc::new(Cell::new(0));
+        let output = count.clone();
+        scope.run(|| {
+            let environment = ui.environment();
+            effect(move || {
+                let _ = environment.get();
+                output.set(output.get() + 1);
+            });
+        });
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 1)), 1);
+        assert_eq!(count.get(), 2);
+        drop(scope);
+        assert_eq!(send(&mut ui, &snapshot(1, 2, 2)), 1);
+        assert_eq!(count.get(), 2);
+        let observed = ui.environment();
+        let before = observed.get();
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        assert_eq!(send(&mut ui, &snapshot(1, 0, 0)), 1);
+        assert_eq!(observed.get(), before);
+        // A retained read-only memo does not retain the native UI tree.
+        let inner = Rc::downgrade(&ui.inner);
+        drop(ui);
+        assert!(inner.upgrade().is_none());
+        assert_eq!(observed.get(), before);
+    }
+
+    #[test]
+    fn wrong_thread_and_reentrant_boundaries_cannot_update_the_snapshot() {
+        let mut ui = app();
+        let bytes = snapshot(1, 2, 2);
+        ui.busy.set(true);
+        assert_eq!(send(&mut ui, &bytes), 0);
+        ui.busy.set(false);
+        let owner = ui.owner;
+        ui.owner = std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap();
+        assert_eq!(send(&mut ui, &bytes), 0);
+        ui.owner = owner;
+        assert_eq!(ui.environment().get(), None);
+    }
+}
