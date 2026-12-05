@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-APPS = ('virtual-records', 'drawing-studio', 'state-lab', 'task-manager', 'form', 'dashboard', 'appearance', 'native-studio', 'async-catalog')
+APPS = ('virtual-records', 'drawing-studio', 'state-lab', 'task-manager', 'form', 'dashboard', 'appearance', 'native-studio', 'async-catalog', 'system-services')
 TARGETS = ('macos', 'ios-simulator', 'ipados-simulator', 'android', 'linux', 'windows')
 
 

@@ -15,6 +15,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <windows.h>
+struct EidosServices;
 struct EidosHost {
   struct ExtensionToken {
     EidosHost *host;
@@ -55,6 +56,7 @@ struct EidosHost {
     EidosNativeView native{};
     std::unique_ptr<ExtensionToken> extensionToken;
   };
+  std::shared_ptr<EidosServices> services;
   EidosUi *app;
   HWND root;
   HFONT font = nullptr;

@@ -318,6 +318,7 @@ pub unsafe extern "C" fn eidos_ui_lifecycle(app: *mut Ui, event: u32) -> i32 {
             return Ok(());
         }
         if event == Lifecycle::Closing {
+            system::close(ui);
             dispatcher.closing.set(true);
             dispatcher.close();
         }

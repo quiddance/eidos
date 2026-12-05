@@ -3,6 +3,7 @@
 #include "host.h"
 #include "layout.h"
 #include <stdlib.h>
+#include "system_services.h"
 typedef struct WakeToken WakeToken;
 typedef struct {
   WakeToken *wake;
@@ -50,6 +51,7 @@ typedef struct {
   double pointer_x, pointer_y;
 } Node;
 struct EidosHost {
+  EidosServices *services;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -71,6 +73,10 @@ struct WakeToken {
   guint source_id;
   GPtrArray *deliveries;
 };
+static gboolean services_ready(void *context) {
+  WakeToken *wake = context;
+  return wake->host && !wake->host->applying && !wake->host->settling;
+}
 static WakeToken *wake_ref(WakeToken *wake) {
   g_atomic_int_inc(&wake->references);
   return wake;
@@ -548,6 +554,10 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_SERVICE_REQUEST || c->op == EIDOS_SERVICE_CANCEL) {
+        services_command(h->services, c);
+        continue;
+      }
       if (c->op == EIDOS_CREATE) {
         create(h, c);
         continue;
@@ -762,6 +772,8 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  services_close(h->services);
+  h->services = NULL;
   g_mutex_lock(&h->wake->lock);
   h->wake->host = NULL;
   for (guint i = 0; i < h->wake->deliveries->len; i++)
@@ -844,6 +856,8 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
   h->wake->context = g_main_context_ref_thread_default();
   h->root = g_object_ref_sink(g_object_new(eidos_root_get_type(), NULL));
   ((EidosRoot *)h->root)->host = h;
+  h->services = services_create(app, gtk_widget_get_display(h->root),
+                                 h->wake->context, wake_schedule, services_ready, h->wake);
   g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
                    h->root);
   GtkSettings *settings = gtk_widget_get_settings(h->root);

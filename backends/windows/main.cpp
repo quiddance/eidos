@@ -53,6 +53,8 @@ static void check(EidosUi *app, int ok) {
 }
 static void recordError(const char *error) { embeddingError = error; }
 
+#include "system_services.h"
+
 static COLORREF blend(uint32_t rgba, COLORREF base) {
   unsigned alpha = rgba & 255;
   return RGB(
@@ -435,6 +437,7 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
     Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) != Gdiplus::Ok)
       throw std::runtime_error("GDI+ startup failed");
+    services = std::make_shared<EidosServices>(app, root, wakeToken.generation);
     refreshMetrics();
     flush();
     check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
@@ -467,6 +470,7 @@ void EidosHost::shutdown() noexcept {
   if (stopped)
     return;
   stopped = true;
+  if (services) services->close();
   if (!eidos_ui_lifecycle(app, EIDOS_CLOSING)) {
     auto error = eidos_ui_last_error(app);
     embeddingError.assign(reinterpret_cast<const char *>(error.data),
@@ -909,6 +913,11 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op == EIDOS_SERVICE_REQUEST || c.op == EIDOS_SERVICE_CANCEL) {
+        services->capture(c);
+        schedule();
+        continue;
+      }
       if (c.op == EIDOS_CREATE) {
         create(c);
         continue;
@@ -984,6 +993,8 @@ void EidosHost::pump() {
   if (stopped || applying || settling)
     return;
   check(app, eidos_ui_dispatch(app));
+  flush();
+  services->drain(app);
   flush();
   auto events = std::move(extensionEvents);
   extensionEvents.clear();

@@ -15,7 +15,7 @@ source = Path(sys.argv[1]).resolve()
 serial = sys.argv[2]
 identifier = json.loads((source / 'eidos-build.json').read_text(encoding='utf-8'))['identifier']
 mode = sys.argv[3] if len(sys.argv) > 3 else 'tasks'
-class_name = {'tasks': 'TasksInstrumentation', 'appearance': 'AppearanceInstrumentation', 'features': 'VirtualDrawingInstrumentation', 'integration': 'NativeIntegrationInstrumentation'}[mode]
+class_name = {'tasks': 'TasksInstrumentation', 'appearance': 'AppearanceInstrumentation', 'features': 'VirtualDrawingInstrumentation', 'integration': 'NativeIntegrationInstrumentation', 'services': 'SystemServicesInstrumentation'}[mode]
 with tempfile.TemporaryDirectory(prefix='eidos-android-test-') as directory:
     build = Path(directory)
     classes = build / 'classes'; classes.mkdir()
@@ -31,5 +31,7 @@ with tempfile.TemporaryDirectory(prefix='eidos-android-test-') as directory:
     run(adb, '-s', serial, 'install', '-r', apk)
     import subprocess
     result = subprocess.check_output([str(adb), '-s', serial, 'shell', 'am', 'instrument', '-w', 'dev.eidos.test/.' + class_name], text=True)
+    if mode == 'services':
+        (source / 'build/services-check-runtime.log').write_text(result)
     print(result)
     if ('Eidos ' + mode + ' PASS') not in result: raise SystemExit(1)

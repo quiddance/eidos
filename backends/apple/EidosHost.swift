@@ -83,6 +83,13 @@ public final class EidosHost: NSObject {
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
   var closed = false
+  private var systemServices: SystemServices?
+  var services: SystemServices {
+    if let systemServices { return systemServices }
+    let services = SystemServices(host: self)
+    systemServices = services
+    return services
+  }
   let ownsApplication: Bool
   private var wake: EidosWakeToken!
   public override convenience init() {
@@ -129,6 +136,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    systemServices?.close()
     #if !os(macOS)
       if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
       fontObserver = nil
@@ -376,7 +384,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false }
+    defer { pumping = false; systemServices?.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -393,12 +401,13 @@ public final class EidosHost: NSObject {
   }
   @discardableResult func applyUpdates() -> Int {
     applying = true
-    defer { applying = false }
+    defer { applying = false; systemServices?.resume() }
     var batch = EidosCommands()
     check(eidos_ui_updates(app, &batch))
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
+        case 9, 10: services.command(command)
         case 8:
           guard let component = components[command.id] else {
             preconditionFailure("Unknown extension")

@@ -1,5 +1,7 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
 mod dispatch;
+mod system;
+pub use system::*;
 mod drawing;
 mod extension;
 pub use dispatch::*;
@@ -323,6 +325,7 @@ struct Inner {
     frames: Vec<Frame>,
     previous: BTreeMap<u32, Frame>,
     dispatcher: Rc<dispatch::Dispatcher>,
+    services: system::Services,
 }
 impl Inner {
     fn remove(&mut self, id: u32) -> Vec<Node> {
@@ -416,6 +419,9 @@ pub struct Ui {
 }
 impl Drop for Ui {
     fn drop(&mut self) {
+        if self.scope.is_some() {
+            system::close(self);
+        }
         // Dispose the scope in one pass before node handles unregister individually.
         if let Some(scope) = self.scope.take() {
             scope.dispose();
@@ -472,6 +478,7 @@ impl Ui {
             frames: Vec::new(),
             previous: BTreeMap::new(),
             dispatcher: Rc::new(dispatch::Dispatcher::default()),
+            services: system::Services::default(),
         }));
         let mut ui = Self {
             inner,

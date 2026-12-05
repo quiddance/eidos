@@ -11,6 +11,28 @@ typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
 enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8 };
 enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
+/* Service IDs occupy a separate namespace from view IDs. Copy text/label before
+ * releasing the batch; schedule work AND replies later on the owning UI loop.
+ * CANCEL removes queued work; never execute a canceled queued request. Teardown
+ * cancels native work/deliveries before destroying the Rust application. */
+enum { EIDOS_SERVICE_REQUEST=9, EIDOS_SERVICE_CANCEL=10 };
+enum { EIDOS_SERVICE_CAPABILITIES=0, EIDOS_SERVICE_READ_CLIPBOARD_TEXT=1,
+       EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT=2, EIDOS_SERVICE_OPEN_URL=3,
+       EIDOS_SERVICE_READ_PREFERENCE=4, EIDOS_SERVICE_WRITE_PREFERENCE=5,
+       EIDOS_SERVICE_REMOVE_PREFERENCE=6 };
+enum { EIDOS_SERVICE_OK=0, EIDOS_SERVICE_ABSENT=1, EIDOS_SERVICE_CANCELLED=2,
+       EIDOS_SERVICE_UNSUPPORTED=3, EIDOS_SERVICE_DENIED=4,
+       EIDOS_SERVICE_UNAVAILABLE=5, EIDOS_SERVICE_INVALID_INPUT=6,
+       EIDOS_SERVICE_FAILED=7 };
+/* kind is the service operation; text is clipboard text, URL, or preference key;
+ * label is the value for WRITE_PREFERENCE. Preferences are app-scoped, not secrets.
+ * Success: capabilities = exactly 8 LE bytes, operation support bits 1..6;
+ * text reads = strict UTF-8, absent = empty payload/status ABSENT; unit = empty.
+ * Errors carry UTF-8 messages. Limits: clipboard/results 1 MiB, preference values
+ * 64 KiB, URL 8192 bytes; keys 1..128 ASCII alphanumeric or . _ -; no text NUL.
+ * URL opening must use native parsing and launch APIs, never a shell.
+ * Replies are exactly once; unknown/canceled/duplicate IDs are ignored. */
+int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, EidosBytes payload);
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,

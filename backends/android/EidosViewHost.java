@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class EidosViewHost extends ContextWrapper {
   static { System.loadLibrary("eidos_app"); }
   private long app;
+  private final SystemServices services;
   private NativeContainer root;
   private final EidosNativeRegistry registry;
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -103,6 +104,11 @@ public final class EidosViewHost extends ContextWrapper {
     int left, top, right, bottom;
   }
   private final HashMap<Integer, Node> nodes = new HashMap<>();
+  private native void serviceResult(long app, int id, int status, byte[] payload);
+  public void service(int op, int id, int kind, byte[] primary, byte[] secondary) {
+    services.command(op, id, kind, primary, secondary);
+  }
+  private native byte[] identifier(long app);
   private native long create();
   private native void destroy(long app);
   private native long setWake(long app);
@@ -132,6 +138,12 @@ public final class EidosViewHost extends ContextWrapper {
     this.registry = registry;
     app = application == 0 ? create() : application;
     root = new NativeContainer(this);
+    services = new SystemServices(context, this, decode(identifier(app)), (id, status, payload) -> {
+      if (!closed) {
+        serviceResult(app, id, status, payload);
+        flush();
+      }
+    });
     wakeHandle = setWake(app);
     flush();
     root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -150,6 +162,7 @@ public final class EidosViewHost extends ContextWrapper {
       failure = error.toString();
     }
     closed = true;
+    services.close();
     try {
       clearWake(app, wakeHandle);
     } catch (RuntimeException error) {
@@ -477,6 +490,7 @@ public final class EidosViewHost extends ContextWrapper {
     ((NativeCanvas)nodes.get(id).view)
         .replace(width, height, ops, colors, args, texts);
   }
+  boolean servicesReady() { return !closed && !applying && !pumping; }
   private void flush() {
     if (closed)
       return;
@@ -509,6 +523,7 @@ public final class EidosViewHost extends ContextWrapper {
     } finally {
       applying = false;
       pumping = false;
+      services.resume();
     }
   }
   public float[] measure(int id, float width, float height) {

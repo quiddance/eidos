@@ -1,6 +1,6 @@
 # Interactive apps
 
-The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and Android. Each app has its own identifier and keeps its state in memory until it closes.
+The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and Android. Each app has its own identifier. Most examples keep state in memory; System Services also stores application preferences.
 
 | App | Try it | Identifier |
 | --- | --- | --- |
@@ -12,13 +12,14 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos Accounts | Change account data and inspect the derived dashboard totals. | `dev.eidos.dashboard` |
 | Eidos Native Studio | Change a platform slider, disable it, and unmount or remount its native extension. | `dev.eidos.nativestudio` |
 | Eidos Async Catalog | Load records on a worker, inspect progress, cancel, replace a request, and retry a failure. | `dev.eidos.asynccatalog` |
+| Eidos System Services | Copy and paste text, save and load preferences across relaunch, open a URL, inspect capabilities and cancel a scoped read. | `dev.eidos.systemservices` |
 | Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
 
 The [Eidos Browser](rust-browser/README.md) example uses a separate Chromium host and includes local pages with links, forms and scrolling content. It is not part of the review-app launcher.
 
 ## Build and open
 
-Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds all nine apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.
+Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds all ten apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.
 
 ```sh
 python3 scripts/review-apps.py macos

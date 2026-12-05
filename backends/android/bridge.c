@@ -93,12 +93,28 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
       (*env)->GetMethodID(env, cls, "extension", "(III[B[BI[B)V");
   if (!extension)
     return 0;
+  jmethodID service = (*env)->GetMethodID(env, cls, "service", "(III[B[B)V");
+  if (!service)
+    return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == EIDOS_SERVICE_REQUEST || c->op == EIDOS_SERVICE_CANCEL) {
+      if ((*env)->PushLocalFrame(env, 2) < 0)
+        return 0;
+      jbyteArray primary = bytes(env, c->text);
+      jbyteArray secondary = bytes(env, c->label);
+      if (!(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, self, service, (jint)c->op, (jint)c->id,
+                              (jint)c->kind, primary, secondary);
+      (*env)->PopLocalFrame(env, NULL);
+      if ((*env)->ExceptionCheck(env))
+        return 0;
+      continue;
+    }
     if (c->op == EIDOS_SET_EXTENSION ||
         (c->op == EIDOS_CREATE && c->kind == EIDOS_UI_EXTENSION)) {
       if ((*env)->PushLocalFrame(env, 4) < 0)
@@ -413,4 +429,27 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_extensionEvent(
                                  (EidosBytes){(uint8_t *)data, (size_t)len}));
   if (data)
     (*env)->ReleaseByteArrayElements(env, payload, data, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_serviceResult(
+    JNIEnv *env, jobject self, jlong value, jint id, jint status, jbyteArray payload) {
+  (void)self;
+  if (!payload) {
+    fail(env, "Missing service result payload");
+    return;
+  }
+  jsize len = (*env)->GetArrayLength(env, payload);
+  jbyte *data = len ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+  if (len && !data)
+    return;
+  check(env, app(value), eidos_ui_service_result(app(value), (uint32_t)id,
+      (uint32_t)status, (EidosBytes){(const uint8_t *)data, (size_t)len}));
+  if (data)
+    (*env)->ReleaseByteArrayElements(env, payload, data, JNI_ABORT);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_eidos_EidosViewHost_identifier(
+    JNIEnv *env, jobject self, jlong value) {
+  (void)self;
+  return bytes(env, eidos_ui_identifier(app(value)));
 }

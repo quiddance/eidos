@@ -52,7 +52,7 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 
 ## Explore the apps
 
-Use the [interactive app guide](examples/README.md) to build the nine-app review set, install it on simulators, and open the apps on each platform.
+Use the [interactive app guide](examples/README.md) to build the ten-app review set, install it on simulators, and open the apps on each platform.
 
 | App | What to try |
 | --- | --- |
@@ -65,6 +65,7 @@ Use the [interactive app guide](examples/README.md) to build the nine-app review
 | [Dashboard](examples/rust-dashboard) | Search and sort records, switch destinations, select details, and refresh records |
 | [Native Studio](examples/rust-native-studio) | Register platform sliders with typed binary properties and events |
 | [Async Catalog](examples/rust-async-catalog) | Deliver worker progress, cancel requests, and discard stale results |
+| [System Services](examples/rust-system-services) | Copy and paste text, persist preferences, open URLs and cancel scoped requests |
 | [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
 | [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |

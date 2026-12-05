@@ -135,6 +135,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-system-services"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-task-manager"
 version = "0.1.0"
 dependencies = [

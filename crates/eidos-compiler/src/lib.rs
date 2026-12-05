@@ -316,6 +316,15 @@ mod rust_project_tests {
             );
             assert_eq!(metadata["identifier"], "dev.eidos.tasks");
             assert!(out.join("eidos_ui.h").is_file());
+            let service_source = match target {
+                Target::Macos | Target::Ios | Target::Ipados => "SystemServices.swift",
+                Target::Android => "SystemServices.java",
+                Target::Windows | Target::Linux => "system_services.h",
+            };
+            assert!(
+                out.join(service_source).is_file(),
+                "missing {service_source}"
+            );
             assert!(!out.join("generated_app.c").exists());
             if target == Target::Android {
                 assert!(std::fs::read_to_string(out.join("AndroidManifest.xml"))

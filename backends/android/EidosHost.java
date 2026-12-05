@@ -36,8 +36,10 @@ public final class EidosHost extends Activity {
   }
   @Override
   public void onDestroy() {
-    if (viewHost != null)
-      viewHost.close();
+    if (viewHost != null) {
+      String failure = viewHost.close();
+      if (failure != null) android.util.Log.e("Eidos", failure);
+    }
     super.onDestroy();
   }
 }

@@ -57,3 +57,13 @@ The ABI is currently source-coupled: build the Rust library, generated header, a
 Kind `EIDOS_UI_NATIVE` identifies a registered native extension. Construction carries its name, version, and borrowed binary properties; property commands replace the complete payload. Copy bytes before mutating calls. Send validated native events with `eidos_ui_extension_event`, and notify intrinsic-size changes with `eidos_ui_invalidate_node`. Dispose native callbacks when removing the component.
 
 Install a thread-safe wake callback with `eidos_ui_set_waker`. It schedules work on the owning UI loop; it must not call Rust inline from a worker. Call `eidos_ui_dispatch` on the UI thread, then drain resulting native commands and layout. Remove the waker before disposing the host. Forward application state through `eidos_ui_lifecycle`. The [integration guide](native-integration.md) covers scoped channels and host ownership.
+
+## System service requests
+
+`EIDOS_SERVICE_REQUEST` uses the existing command record: `id` identifies a request, `kind` selects its operation, and `text` and `label` carry the operands. Request IDs have a separate namespace from view IDs. `EIDOS_SERVICE_CANCEL` cancels a request. Neither operation creates or updates a view.
+
+Copy service operands before releasing the borrowed batch. Defer work and replies to the native event loop so a service cannot reenter Rust while the host is applying a batch. Remove cancelled queued work before execution. Native teardown cancels outstanding work and deliveries before destroying the application pointer.
+
+Return results through `eidos_ui_service_result`. Capability results are an eight-byte little-endian operation bitmask. String results and error messages are UTF-8; unit results and absent values have empty payloads. The header defines operation codes, result statuses and payload limits. Service statuses differ from the bridge function's own `1`/`0` success result. Rust validates payloads and suppresses duplicate, cancelled and unknown replies.
+
+Application code uses the typed [system service API](system-services.md), without native request identifiers.
