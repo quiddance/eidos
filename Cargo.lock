@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-editor-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-environment-lab"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +180,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-picker-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-profile-form"
 version = "0.1.0"
 dependencies = [
@@ -181,6 +195,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-showcase"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-split-lab"
 version = "0.1.0"
 dependencies = [
  "eidos",

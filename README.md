@@ -71,6 +71,9 @@ Use the [interactive app guide](examples/README.md) to build the interactive rev
 | [Focus Lab](examples/rust-focus-lab) | Request and observe native focus across controls and conditional views |
 | [Environment Lab](examples/rust-environment-lab) | Observe native color and motion preferences in a reactive custom preview |
 | [Image Gallery](examples/rust-image-gallery) | Share image sources, change content fit, and observe native decoding |
+| [Editor Lab](examples/rust-editor-lab) | Edit multiline text, apply formatting, observe native selection and composition |
+| [Picker Lab](examples/rust-picker-lab) | Choose civil dates, times and RGB colors with reactive bounds |
+| [Split Lab](examples/rust-split-lab) | Resize nested panes, collapse and restore their retained editors |
 | [Controls Lab](examples/rust-controls-lab) | Edit native sliders and choices, change their models, and switch progress modes |
 | [Native Studio](examples/rust-native-studio) | Register platform sliders with typed binary properties and events |
 | [Async Catalog](examples/rust-async-catalog) | Deliver worker progress, cancel requests, and discard stale results |

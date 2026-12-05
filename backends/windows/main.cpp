@@ -11,6 +11,9 @@
 #include <initguid.h>
 #include <oleacc.h>
 #include "controls.h"
+#include "editor.h"
+#include "pickers.h"
+#include "divider.h"
 #include "images.h"
 #include "environment.h"
 #include "focus.h"
@@ -135,8 +138,13 @@ void EidosHost::appearance(Node &node, EidosAppearance value) {
     node.fontOwner = recentFont;
     node.customFont = (HFONT)node.fontOwner.get();
   }
-  SendMessageW(node.view, WM_SETFONT,
-               (WPARAM)(node.customFont ? node.customFont : font), TRUE);
+  // shortcut: RichEdit automatic foreground stays native; add an override only when it preserves explicit runs and undo.
+  if (node.native.update == eidos_editor::update)
+    eidos_editor::appearance(*static_cast<eidos_editor::Editor *>(node.native.state),
+                            node.customFont ? node.customFont : font, backgroundColor(node));
+  else
+    SendMessageW(node.view, WM_SETFONT,
+                 (WPARAM)(node.customFont ? node.customFont : font), TRUE);
   bool backgroundChanged = (before.mask & 1) != (value.mask & 1) ||
                            before.background_rgba != value.background_rgba;
   if (backgroundChanged && node.background) {
@@ -179,6 +187,16 @@ void EidosHost::appearance(Node &node, EidosAppearance value) {
       }
       InvalidateRect(entry.second.view, nullptr, TRUE);
     }
+  if (backgroundChanged) for (auto &entry : nodes) {
+    auto &child = entry.second;
+    if (child.native.update != eidos_editor::update || child.id == node.id) continue;
+    for (int32_t ancestor = child.parent; ancestor >= 0; ancestor = lookup((uint32_t)ancestor).parent) {
+      if ((uint32_t)ancestor != node.id) continue;
+      eidos_editor::appearance(*static_cast<eidos_editor::Editor *>(child.native.state),
+                              child.customFont ? child.customFont : font, backgroundColor(child));
+      break;
+    }
+  }
   RedrawWindow(node.view, nullptr, nullptr,
                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -399,6 +417,14 @@ static LRESULT CALLBACK containerProcImpl(HWND window, UINT message,
       return 0;
     }
   }
+  if (host && message == WM_NOTIFY && lparam) {
+    auto *header = reinterpret_cast<NMHDR *>(lparam);
+    if (eidos_editor::notification(header->hwndFrom, header->code) ||
+        eidos_pickers::notify(header->hwndFrom, header->code, header)) return 0;
+  }
+  if (host && message == WM_COMMAND && lparam &&
+      (eidos_editor::notification((HWND)lparam, HIWORD(wparam)) ||
+       eidos_pickers::notify((HWND)lparam, HIWORD(wparam)))) return 0;
   if (host && (message == WM_HSCROLL || message == WM_COMMAND) && lparam &&
       eidos_controls::notification((HWND)lparam, message, HIWORD(wparam))) return 0;
   if (host && message == WM_COMMAND && lparam) {
@@ -610,6 +636,13 @@ void EidosHost::create(const EidosCommand &c) {
     auto factory = registry.factories.find({name, extension.version});
     EidosNativeRegistry::Factory resolved = factory != registry.factories.end()
         ? factory->second : EidosNativeRegistry::Factory{eidos_controls::factory(name, extension.version), nullptr};
+    if (!resolved.create && extension.version == 1) {
+      if (name == "dev.eidos.editor") resolved = {eidos_editor::create, nullptr};
+      else if (name == "dev.eidos.date-picker") resolved = {eidos_pickers::date, nullptr};
+      else if (name == "dev.eidos.time-picker") resolved = {eidos_pickers::time, nullptr};
+      else if (name == "dev.eidos.color-picker") resolved = {eidos_pickers::color, nullptr};
+      else if (name == "dev.eidos.split-divider") resolved = {eidos_divider::create, nullptr};
+    }
     if (!resolved.create && name == "dev.eidos.image" && extension.version == 1)
       resolved = {eidos_images::create, images.get()};
     if (!resolved.create)
@@ -662,7 +695,10 @@ void EidosHost::create(const EidosCommand &c) {
     if (FAILED(result))
       std::abort();
   }
-  SendMessageW(view, WM_SETFONT, (WPARAM)font, TRUE);
+  if (native.update == eidos_editor::update)
+    eidos_editor::appearance(*static_cast<eidos_editor::Editor *>(native.state),font,GetSysColor(COLOR_WINDOW));
+  else
+    SendMessageW(view, WM_SETFONT, (WPARAM)font, TRUE);
   if (c.kind == EIDOS_UI_TOGGLE)
     SendMessageW(view, BM_SETCHECK, c.checked ? BST_CHECKED : BST_UNCHECKED, 0);
   if (!nodes.emplace(c.id, Node{c.id, c.kind, c.parent, view}).second)
@@ -1377,6 +1413,14 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     host->layout();
     return 0;
   }
+  if (host && message == WM_NOTIFY && lparam) {
+    auto *header = reinterpret_cast<NMHDR *>(lparam);
+    if (eidos_editor::notification(header->hwndFrom, header->code) ||
+        eidos_pickers::notify(header->hwndFrom, header->code, header)) return 0;
+  }
+  if (host && message == WM_COMMAND && lparam &&
+      (eidos_editor::notification((HWND)lparam, HIWORD(wparam)) ||
+       eidos_pickers::notify((HWND)lparam, HIWORD(wparam)))) return 0;
   if (host && (message == WM_HSCROLL || message == WM_COMMAND) && lparam &&
       eidos_controls::notification((HWND)lparam, message, HIWORD(wparam))) return 0;
   if (message == WM_COMMAND && host && lparam) {

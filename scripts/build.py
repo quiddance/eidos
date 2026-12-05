@@ -261,7 +261,7 @@ def windows(source):
     registration(source, 'windows')
     external = native_config(source).get('entry') == 'external'
     executable = build / ('EidosHost.dll' if external else 'Eidos.exe')
-    run('cl', *(['/LD', '/DEIDOS_EXTERNAL_HOST'] if external else []), '/utf-8', '/O2', '/nologo', '/std:c++17', '/EHsc', '/DUNICODE', '/D_UNICODE', '/I' + str(ROOT / 'include'), '/I' + str(source), *['/I' + str(package_file(source, path)) for path in native_config(source).get('sources', [])], source / 'main.cpp', *extra, library, 'user32.lib', 'comctl32.lib', 'Ninput.lib', 'gdi32.lib', 'advapi32.lib', 'userenv.lib', 'ws2_32.lib', 'ntdll.lib', 'bcrypt.lib', 'synchronization.lib', 'ole32.lib', 'oleacc.lib', 'uuid.lib', 'shell32.lib', 'windowscodecs.lib', '/link', '/MANIFEST:EMBED', '/MANIFESTINPUT:' + str(source / 'eidos.manifest'), '/SUBSYSTEM:WINDOWS', '/OUT:' + str(executable), cwd=build)
+    run('cl', *(['/LD', '/DEIDOS_EXTERNAL_HOST'] if external else []), '/utf-8', '/O2', '/nologo', '/std:c++17', '/EHsc', '/DUNICODE', '/D_UNICODE', '/I' + str(ROOT / 'include'), '/I' + str(source), *['/I' + str(package_file(source, path)) for path in native_config(source).get('sources', [])], source / 'main.cpp', *extra, library, 'user32.lib', 'comctl32.lib', 'Ninput.lib', 'gdi32.lib', 'advapi32.lib', 'userenv.lib', 'ws2_32.lib', 'ntdll.lib', 'bcrypt.lib', 'synchronization.lib', 'ole32.lib', 'oleaut32.lib', 'comdlg32.lib', 'imm32.lib', 'oleacc.lib', 'uuid.lib', 'shell32.lib', 'windowscodecs.lib', '/link', '/MANIFEST:EMBED', '/MANIFESTINPUT:' + str(source / 'eidos.manifest'), '/SUBSYSTEM:WINDOWS', '/OUT:' + str(executable), cwd=build)
     print(executable)
 
 def latest(directory):

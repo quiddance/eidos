@@ -15,12 +15,17 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos Focus Lab | Request focus for native controls, disable a target and remove a conditional field. | `dev.eidos.focuslab` |
 | Eidos Environment Lab | Observe native preferences, switch the custom palette and start or stop a motion-aware progress preview. | `dev.eidos.environmentlab` |
 | Eidos Image Gallery | Share PNG/JPEG sources, change fit, remount views and open an image file. | `dev.eidos.imagegallery` |
+| [Eidos Editor Lab](rust-editor-lab/README.md) | Edit Unicode text, format selections and observe native composition. | `dev.eidos.editorlab` |
+| [Eidos Picker Lab](rust-picker-lab/README.md) | Choose dates, times and RGB colors, then change the allowed bounds. | `dev.eidos.pickerlab` |
+| [Eidos Split Lab](rust-split-lab/README.md) | Resize nested panes and retain edited documents through collapse and restoration. | `dev.eidos.splitlab` |
 | Eidos Controls Lab | Change fractional ranges, reorder choices and switch native progress modes. | `dev.eidos.controlslab` |
 | Eidos Native Studio | Change a platform slider, disable it, and unmount or remount its native extension. | `dev.eidos.nativestudio` |
 | Eidos Async Catalog | Load records on a worker, inspect progress, cancel, replace a request, and retry a failure. | `dev.eidos.asynccatalog` |
 | Eidos System Services | Copy and paste text, save and load preferences across relaunch, open a URL, inspect capabilities and cancel a scoped read. | `dev.eidos.systemservices` |
 | Eidos Layout Lab | Resize the native viewport, switch grid columns, span a card, wrap rows and position an overlay. | `dev.eidos.layoutlab` |
 | Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
+
+See the [editing guide](../docs/editing.md) for editor ranges, picker values and split geometry.
 
 See the [interaction guide](../docs/interactions.md) for gesture options, transfer bounds and platform behavior.
 

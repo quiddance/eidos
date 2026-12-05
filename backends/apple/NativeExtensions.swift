@@ -53,7 +53,7 @@ public final class EidosNativeRegistry {
     factories[name, default: [:]][version] = factory
   }
   func factory(_ name: String, _ version: UInt32, fallback: Factory? = nil) -> Factory {
-    guard let factory = factories[name]?[version] ?? fallback ?? builtinControlFactory(name, version) else {
+    guard let factory = factories[name]?[version] ?? fallback ?? builtinControlFactory(name, version) ?? builtinEditorFactory(name, version) ?? builtinPickerFactory(name, version) ?? builtinSplitFactory(name, version) else {
       preconditionFailure("Unsupported native extension \(name) version \(version)")
     }
     return factory

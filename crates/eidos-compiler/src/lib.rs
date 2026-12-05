@@ -332,6 +332,23 @@ mod rust_project_tests {
                 Target::Windows | Target::Linux => "dialogs.h",
             };
             assert!(out.join(dialogs_source).is_file());
+            let editing_sources: &[&str] = match target {
+                Target::Macos | Target::Ios | Target::Ipados => &[
+                    "NativeEditor.swift",
+                    "NativePickers.swift",
+                    "NativeSplit.swift",
+                ],
+                Target::Android => &[
+                    "NativeEditor.java",
+                    "NativePickers.java",
+                    "NativeSplitDivider.java",
+                ],
+                Target::Windows | Target::Linux => &["editor.h", "pickers.h", "divider.h"],
+            };
+            for source in editing_sources {
+                assert!(out.join(source).is_file(), "missing {source}");
+            }
+
             let header = std::fs::read_to_string(out.join("eidos_ui.h")).unwrap();
             for export in [
                 "eidos_ui_pointer_v2",

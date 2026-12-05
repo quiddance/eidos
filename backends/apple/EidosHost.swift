@@ -669,6 +669,9 @@ public final class EidosHost: NSObject {
         scroll.backgroundColor = has(0) ? color(style.background_rgba) : .controlBackgroundColor
         scroll.contentView.backgroundColor = scroll.backgroundColor
       }
+      if let editor = (view as? NativeEditorContainer)?.editorOwner {
+        editor.appearance(fontSize: has(3) ? CGFloat(style.font_size) : nil, foreground: has(1) ? color(style.foreground_rgba) : nil)
+      }
       if let control = view as? NSControl, let base = defaultFonts[id] {
         control.font =
           has(3) ? NSFont(descriptor: base.fontDescriptor, size: CGFloat(style.font_size)) : base
@@ -704,6 +707,9 @@ public final class EidosHost: NSObject {
       view.layer.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
       view.layer.masksToBounds = has(5) || (defaultClipping[id] ?? false)
       view.alpha = has(6) ? CGFloat(style.opacity) : 1
+      if let editor = (view as? NativeEditorTextView)?.editorOwner {
+        editor.appearance(fontSize: has(3) ? CGFloat(style.font_size) : nil, foreground: has(1) ? color(style.foreground_rgba) : nil)
+      }
       if let label = view as? UILabel {
         // UILabel may retain an opaque backing when nil replaces its clear default.
         label.isOpaque = false
@@ -762,6 +768,7 @@ public final class EidosHost: NSObject {
         }
         current = parents[UInt32(current)] ?? -1
       }
+      (view as? NativeEditingEnabled)?.editingEnabled(enabled)
       #if os(macOS)
         (view as? NativeCanvas)?.enabled = enabled
         (view as? BuiltinProgress)?.setAccessibilityEnabled(enabled)

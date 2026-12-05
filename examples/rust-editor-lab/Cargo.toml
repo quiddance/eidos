@@ -1,0 +1,14 @@
+[package]
+name = "eidos-editor-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Editor Lab"
+identifier = "dev.eidos.editorlab"
+width = 640
+height = 760

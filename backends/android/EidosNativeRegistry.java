@@ -38,6 +38,15 @@ public final class EidosNativeRegistry {
     Factory factory = versions == null ? null : versions.get(version);
     if (factory == null) factory = fallback;
     if (factory == null) factory = NativeControls.factory(name, version);
+    if (factory == null && version == 1) {
+      switch (name) {
+        case "dev.eidos.editor": factory = NativeEditor::new; break;
+        case "dev.eidos.date-picker": factory = (c,l,p,e,i) -> new NativePickers(c,l,NativePickers.DATE,p,e); break;
+        case "dev.eidos.time-picker": factory = (c,l,p,e,i) -> new NativePickers(c,l,NativePickers.TIME,p,e); break;
+        case "dev.eidos.color-picker": factory = (c,l,p,e,i) -> new NativePickers(c,l,NativePickers.COLOR,p,e); break;
+        case "dev.eidos.split-divider": factory = (c,l,p,e,i) -> new NativeSplitDivider(c,l,p,e); break;
+      }
+    }
     if (factory == null)
       throw new IllegalStateException("Unsupported native extension " + name +
                                       " version " + version);

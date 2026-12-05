@@ -3,6 +3,9 @@
 #include "host.h"
 #include "layout.h"
 #include "controls.h"
+#include "editor.h"
+#include "pickers.h"
+#include "divider.h"
 #include "images.h"
 #include "environment.h"
 #include <stdlib.h>
@@ -292,6 +295,13 @@ static void create(EidosHost *h, const EidosCommand *c) {
         g_hash_table_lookup(h->registry->factories, key);
     if (!factory)
       factory = builtin_control_factory(name, c->native_extension.version);
+    if (!factory && c->native_extension.version == 1) {
+      if (!strcmp(name, "dev.eidos.editor")) factory = builtin_editor;
+      else if (!strcmp(name, "dev.eidos.date-picker")) factory = builtin_date;
+      else if (!strcmp(name, "dev.eidos.time-picker")) factory = builtin_time;
+      else if (!strcmp(name, "dev.eidos.color-picker")) factory = builtin_color;
+      else if (!strcmp(name, "dev.eidos.split-divider")) factory = builtin_divider;
+    }
     gboolean image = !factory && !strcmp(name, "dev.eidos.image") && c->native_extension.version == 1;
     if (!factory && !image)
       g_error("Unsupported native extension %s", key);
