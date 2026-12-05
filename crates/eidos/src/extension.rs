@@ -19,9 +19,9 @@ pub struct ExtensionView {
     pub properties: Bytes,
 }
 pub(super) struct Snapshot {
-    name: &'static str,
-    version: u32,
-    properties: Vec<u8>,
+    pub(super) name: &'static str,
+    pub(super) version: u32,
+    pub(super) properties: Vec<u8>,
 }
 impl Snapshot {
     pub(super) fn view(&self) -> ExtensionView {
@@ -39,8 +39,71 @@ type ExtensionHandler = Rc<RefCell<dyn FnMut(&[u8]) -> Result<(), String>>>;
 pub(super) struct ExtensionState {
     snapshot: Rc<Snapshot>,
     handler: ExtensionHandler,
+    observes_disabled: bool,
+}
+pub(super) fn set_properties(
+    inner: &mut Inner,
+    id: u32,
+    name: &'static str,
+    version: u32,
+    properties: Vec<u8>,
+) {
+    let Some(node) = inner.nodes.get_mut(&id) else {
+        return;
+    };
+    let extension = node.native_extension.as_mut().unwrap();
+    if extension.snapshot.properties == properties {
+        return;
+    }
+    let snapshot = Rc::new(Snapshot {
+        name,
+        version,
+        properties,
+    });
+    extension.snapshot = snapshot.clone();
+    let layout = node.layout;
+    inner.tree.mark_dirty(layout).unwrap();
+    inner.pending.push(OwnedCommand {
+        op: 8,
+        id,
+        kind: 9,
+        parent: -1,
+        native_extension: Some(snapshot),
+        ..OwnedCommand::default()
+    });
 }
 impl Ui {
+    #[track_caller]
+    pub(super) fn mount_extension(
+        &mut self,
+        label: String,
+        snapshot: Rc<Snapshot>,
+        observes_disabled: bool,
+        handler: impl FnMut(&[u8]) -> Result<(), String> + 'static,
+    ) -> Element {
+        let element = self.create(
+            9,
+            Some(self.parent),
+            Style::default(),
+            String::new(),
+            label,
+            false,
+            None,
+        );
+        let mut inner = self.inner.borrow_mut();
+        inner
+            .pending
+            .iter_mut()
+            .find(|c| c.op == 0 && c.id == element.id)
+            .unwrap()
+            .native_extension = Some(snapshot.clone());
+        inner.nodes.get_mut(&element.id).unwrap().native_extension = Some(ExtensionState {
+            snapshot,
+            handler: Rc::new(RefCell::new(handler)),
+            observes_disabled,
+        });
+        element
+    }
     /// Mounts a native factory registered by the host under E::NAME/E::VERSION.
     /// The host must reject an unsupported factory; the core has no placeholder.
     #[track_caller]
@@ -59,60 +122,16 @@ impl Ui {
             version: E::VERSION,
             properties: untrack(|| E::encode(&properties())),
         });
-        let element = self.create(
-            9,
-            Some(self.parent),
-            Style::default(),
-            String::new(),
-            label.into(),
-            false,
-            None,
-        );
-        {
-            let mut inner = self.inner.borrow_mut();
-            inner
-                .pending
-                .iter_mut()
-                .find(|c| c.op == 0 && c.id == element.id)
-                .unwrap()
-                .native_extension = Some(snapshot.clone());
-            inner.nodes.get_mut(&element.id).unwrap().native_extension = Some(ExtensionState {
-                snapshot,
-                handler: Rc::new(RefCell::new(move |bytes: &[u8]| {
-                    on_event(E::decode_event(bytes)?);
-                    Ok(())
-                })),
-            });
-        }
+        let element = self.mount_extension(label.into(), snapshot, false, move |bytes| {
+            on_event(E::decode_event(bytes)?);
+            Ok(())
+        });
         let weak = element.inner.clone();
         let id = element.id;
         let subscription = effect(move || {
             let properties = E::encode(&properties());
             let Some(inner) = weak.upgrade() else { return };
-            let mut inner = inner.borrow_mut();
-            let Some(node) = inner.nodes.get_mut(&id) else {
-                return;
-            };
-            let extension = node.native_extension.as_mut().unwrap();
-            if extension.snapshot.properties == properties {
-                return;
-            }
-            let snapshot = Rc::new(Snapshot {
-                name: E::NAME,
-                version: E::VERSION,
-                properties,
-            });
-            extension.snapshot = snapshot.clone();
-            let layout = node.layout;
-            inner.tree.mark_dirty(layout).unwrap();
-            inner.pending.push(OwnedCommand {
-                op: 8,
-                id,
-                kind: 9,
-                parent: -1,
-                native_extension: Some(snapshot),
-                ..OwnedCommand::default()
-            });
+            set_properties(&mut inner.borrow_mut(), id, E::NAME, E::VERSION, properties);
         });
         self.inner
             .borrow_mut()
@@ -138,7 +157,15 @@ pub unsafe extern "C" fn eidos_ui_extension_event(app: *mut Ui, id: u32, payload
                 .nodes
                 .get(&id)
                 .ok_or("extension event for removed node")?;
-            let mut ancestor = Some(id);
+            let extension = node
+                .native_extension
+                .as_ref()
+                .ok_or("node is not an extension")?;
+            let mut ancestor = if extension.observes_disabled {
+                None
+            } else {
+                Some(id)
+            };
             while let Some(id) = ancestor {
                 let node = &inner.nodes[&id];
                 if node.appearance.mask & (1 << 7) != 0 && node.appearance.enabled == 0 {
@@ -146,11 +173,7 @@ pub unsafe extern "C" fn eidos_ui_extension_event(app: *mut Ui, id: u32, payload
                 }
                 ancestor = node.parent;
             }
-            node.native_extension
-                .as_ref()
-                .ok_or("node is not an extension")?
-                .handler
-                .clone()
+            extension.handler.clone()
         };
         let bytes = if payload.len == 0 {
             &[]

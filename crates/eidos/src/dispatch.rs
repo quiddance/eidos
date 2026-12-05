@@ -319,6 +319,7 @@ pub unsafe extern "C" fn eidos_ui_lifecycle(app: *mut Ui, event: u32) -> i32 {
         }
         if event == Lifecycle::Closing {
             system::close(ui);
+            ui.inner.borrow_mut().images.closed = true;
             dispatcher.closing.set(true);
             dispatcher.close();
         }

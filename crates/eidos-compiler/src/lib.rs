@@ -331,6 +331,9 @@ mod rust_project_tests {
                 Target::Windows | Target::Linux => "file_dialogs.h",
             };
             assert!(out.join(file_source).is_file(), "missing {file_source}");
+            if matches!(target, Target::Windows | Target::Linux) {
+                assert!(out.join("images.h").is_file());
+            }
             assert!(!out.join("generated_app.c").exists());
             if target == Target::Android {
                 assert!(std::fs::read_to_string(out.join("AndroidManifest.xml"))

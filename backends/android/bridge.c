@@ -96,12 +96,38 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   jmethodID service = (*env)->GetMethodID(env, cls, "service", "(III[B[B)V");
   if (!service)
     return 0;
+  jmethodID image_prepare = (*env)->GetMethodID(env, cls, "imagePrepare", "(IIIJ)Z");
+  jmethodID image_register = (*env)->GetMethodID(env, cls, "imageRegister", "(I[B)V");
+  jmethodID image_release = (*env)->GetMethodID(env, cls, "imageRelease", "(I)V");
+  if (!image_prepare || !image_register || !image_release) return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == EIDOS_IMAGE_REGISTER || c->op == EIDOS_IMAGE_RELEASE) {
+      if (c->op == EIDOS_IMAGE_RELEASE) {
+        if (c->text.len != 0) { fail(env, "Image release has unexpected payload"); return 0; }
+        (*env)->CallVoidMethod(env, self, image_release, (jint)c->id);
+      } else {
+        // Ask the host pool before allocating the one owned Java copy.
+        jlong length = c->text.len && !c->text.data ? -1 :
+            c->text.len > INT64_MAX ? INT64_MAX : (jlong)c->text.len;
+        jboolean accepted = (*env)->CallBooleanMethod(env, self, image_prepare,
+            (jint)c->id, (jint)c->index, (jint)c->kind, length);
+        if ((*env)->ExceptionCheck(env)) return 0;
+        if (accepted) {
+          if ((*env)->PushLocalFrame(env, 1) < 0) return 0;
+          jbyteArray encoded = bytes(env, c->text);
+          if (!(*env)->ExceptionCheck(env))
+            (*env)->CallVoidMethod(env, self, image_register, (jint)c->id, encoded);
+          (*env)->PopLocalFrame(env, NULL);
+        }
+      }
+      if ((*env)->ExceptionCheck(env)) return 0;
+      continue;
+    }
     if (c->op == EIDOS_SERVICE_REQUEST || c->op == EIDOS_SERVICE_CANCEL) {
       if ((*env)->PushLocalFrame(env, 2) < 0)
         return 0;

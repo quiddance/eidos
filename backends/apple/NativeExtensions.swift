@@ -37,8 +37,8 @@ public final class EidosNativeRegistry {
     precondition(factories[name]?[version] == nil, "Duplicate native extension registration")
     factories[name, default: [:]][version] = factory
   }
-  func factory(_ name: String, _ version: UInt32) -> Factory {
-    guard let factory = factories[name]?[version] ?? builtinControlFactory(name, version) else {
+  func factory(_ name: String, _ version: UInt32, fallback: Factory? = nil) -> Factory {
+    guard let factory = factories[name]?[version] ?? fallback ?? builtinControlFactory(name, version) else {
       preconditionFailure("Unsupported native extension \(name) version \(version)")
     }
     return factory
@@ -78,13 +78,17 @@ extension EidosHost {
   func makeExtension(_ command: EidosCommand) -> NativeView {
     let id = command.id
     let spec = command.native_extension
-    let factory = registry.factory(string(spec.name), spec.version)
+    let isImage = string(spec.name) == "dev.eidos.image" && spec.version == 1
+    let factory = registry.factory(string(spec.name), spec.version, fallback: isImage ? images.factory() : nil)
+    let ready: (@escaping () -> Void) -> Void = { [weak self] action in
+      if isImage { self?.images.onReady(action) } else { DispatchQueue.main.async(execute: action) }
+    }
     let component = factory(
       string(command.label), data(spec.properties),
       { [weak self] payload in
         // Always defer: factories, updates and native measurement can emit while Rust arrays are borrowed.
         let owned = Data(payload)
-        DispatchQueue.main.async { [weak self] in
+        ready { [weak self] in
           guard let self, !self.closed, self.components[id] != nil else { return }
           owned.withUnsafeBytes { buffer in
             self.check(
@@ -96,7 +100,7 @@ extension EidosHost {
         }
       },
       { [weak self] in
-        DispatchQueue.main.async { [weak self] in
+        ready { [weak self] in
           guard let self, !self.closed, self.components[id] != nil else { return }
           self.check(eidos_ui_invalidate_node(self.app, id))
           self.flush()

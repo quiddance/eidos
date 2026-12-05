@@ -3,6 +3,7 @@
 #include "host.h"
 #include "layout.h"
 #include "controls.h"
+#include "images.h"
 #include <stdlib.h>
 #include "system_services.h"
 typedef struct WakeToken WakeToken;
@@ -53,6 +54,7 @@ typedef struct {
 } Node;
 struct EidosHost {
   EidosServices *services;
+  ImagePool *images;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -328,16 +330,18 @@ static void create(EidosHost *h, const EidosCommand *c) {
         g_hash_table_lookup(h->registry->factories, key);
     if (!factory)
       factory = builtin_control_factory(name, c->native_extension.version);
-    if (!factory)
+    gboolean image = !factory && !strcmp(name, "dev.eidos.image") && c->native_extension.version == 1;
+    if (!factory && !image)
       g_error("Unsupported native extension %s", key);
     g_free(name);
     g_free(key);
     n->extension_context = g_new0(ExtensionContext, 1);
     n->extension_context->wake = wake_ref(h->wake);
     n->extension_context->id = c->id;
-    n->extension =
-        factory(label, c->native_extension.properties, extension_emit,
-                extension_invalidate, n->extension_context);
+    n->extension = image
+        ? image_create(h->images, c->native_extension.properties, extension_emit, extension_invalidate, n->extension_context)
+        : factory(label, c->native_extension.properties, extension_emit,
+                  extension_invalidate, n->extension_context);
     if (!n->extension.widget || !n->extension.update || !n->extension.measure ||
         !n->extension.dispose)
       g_error("Incomplete native extension factory");
@@ -563,6 +567,9 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_IMAGE_REGISTER || c->op == EIDOS_IMAGE_RELEASE) {
+        images_command(h->images, c); continue;
+      }
       if (c->op == EIDOS_SERVICE_REQUEST || c->op == EIDOS_SERVICE_CANCEL) {
         services_command(h->services, c);
         continue;
@@ -640,6 +647,7 @@ static void flush(EidosHost *h) {
       schedule(h);
   }
   h->settling = FALSE;
+  images_drain(h->images);
 }
 static void virtual_sync(Node *n) {
   EidosHost *h = n->host;
@@ -781,6 +789,7 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  images_close(h->images); h->images = NULL;
   services_close(h->services);
   h->services = NULL;
   g_mutex_lock(&h->wake->lock);
@@ -867,6 +876,7 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
   ((EidosRoot *)h->root)->host = h;
   h->services = services_create(app, gtk_widget_get_display(h->root),
                                  h->wake->context, wake_schedule, services_ready, services_window, h->wake);
+  h->images = images_create(h->wake->context, services_ready, h->wake);
   g_signal_connect(h->root, "notify::scale-factor", G_CALLBACK(metrics_changed),
                    h->root);
   GtkSettings *settings = gtk_widget_get_settings(h->root);

@@ -1,0 +1,16 @@
+[package]
+name = "eidos-image-gallery"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Image Gallery"
+identifier = "dev.eidos.imagegallery"
+width = 640
+height = 720
+[package.metadata.eidos.apple]
+macos_entitlements = "packaging/macos.entitlements.plist"

@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <windows.h>
 struct EidosServices;
+namespace eidos_images { struct Pool; }
 struct EidosHost {
   struct ExtensionToken {
     EidosHost *host;
@@ -57,6 +58,7 @@ struct EidosHost {
     std::unique_ptr<ExtensionToken> extensionToken;
   };
   std::shared_ptr<EidosServices> services;
+  std::shared_ptr<eidos_images::Pool> images;
   EidosUi *app;
   HWND root;
   HFONT font = nullptr;

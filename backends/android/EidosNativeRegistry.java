@@ -27,8 +27,13 @@ public final class EidosNativeRegistry {
   }
   Component create(String name, int version, Context context, String label,
                    byte[] properties, Emit emit, Runnable invalidate) {
+    return create(name, version, context, label, properties, emit, invalidate, null);
+  }
+  Component create(String name, int version, Context context, String label,
+                   byte[] properties, Emit emit, Runnable invalidate, Factory fallback) {
     HashMap<Integer, Factory> versions = factories.get(name);
     Factory factory = versions == null ? null : versions.get(version);
+    if (factory == null) factory = fallback;
     if (factory == null) factory = NativeControls.factory(name, version);
     if (factory == null)
       throw new IllegalStateException("Unsupported native extension " + name +

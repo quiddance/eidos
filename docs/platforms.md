@@ -60,7 +60,7 @@ The adapter uses Win32 controls and per-monitor DPI awareness. The native compil
 
 ## Linux
 
-Install a C compiler, Rust, Python, `pkg-config`, and the GTK 4 development package. On Ubuntu:
+Install a C compiler, Rust, Python, `pkg-config`, and the development package for GTK 4.8 or later. On Ubuntu:
 
 ```sh
 sudo apt-get install build-essential pkg-config libgtk-4-dev python3

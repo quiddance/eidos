@@ -71,3 +71,9 @@ Copy service operands before releasing the borrowed batch. Defer work and replie
 Return results through `eidos_ui_service_result`. Capability results are an eight-byte little-endian operation bitmask. String results and error messages are UTF-8; unit results and absent values have empty payloads. The header defines operation codes, result statuses and payload limits. Service statuses differ from the bridge function's own `1`/`0` success result. Rust validates payloads and suppresses duplicate, cancelled and unknown replies.
 
 Application code uses the typed [system service API](system-services.md), without native request identifiers.
+
+## Native image resources
+
+`EIDOS_IMAGE_REGISTER` uses the existing command fields: `id` is the resource identifier, `index` is version 1, `kind` selects PNG or JPEG, and `text` borrows the encoded bytes. Resource identifiers have a separate namespace from view and service identifiers. Rust retains the immutable source through the borrowed batch; the host copies its bytes before releasing that batch. Image bindings use small native-extension payloads containing the resource identifier, binding revision, fit and description. Fit or description changes do not resend the image bytes.
+
+`EIDOS_IMAGE_RELEASE` follows the update or removal that drops the final binding. Start bounded asynchronous decoding after the borrowed batch ends, so a release can cancel queued work before it starts. Active jobs retain their buffers and reservations until their workers retire. Deliver status on the owning UI loop and discard results for retired bindings or closed hosts. See the [native image contract](native-images-contract.md) for payload layouts, limits and cancellation rules.

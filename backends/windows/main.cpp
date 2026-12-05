@@ -11,6 +11,7 @@
 #include <initguid.h>
 #include <oleacc.h>
 #include "controls.h"
+#include "images.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -58,6 +59,11 @@ static bool serviceOwnerReady(HWND window, UINT_PTR generation) {
   auto *host = reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window, GWLP_USERDATA));
   return host && host->wakeToken.generation == generation && !host->stopped &&
          !host->applying && !host->settling && !host->pumping;
+}
+static bool imageOwnerReady(HWND window, UINT_PTR generation) {
+  auto *host = reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+  return host && host->wakeToken.generation == generation && !host->stopped &&
+         !host->applying && !host->settling;
 }
 #include "system_services.h"
 
@@ -447,6 +453,7 @@ EidosHost::EidosHost(HWND window, EidosUi *application,
     if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) != Gdiplus::Ok)
       throw std::runtime_error("GDI+ startup failed");
     services = std::make_shared<EidosServices>(app, root, wakeToken.generation, serviceOwnerReady);
+    images = std::make_shared<eidos_images::Pool>(root, wakeToken.generation, imageOwnerReady);
     refreshMetrics();
     flush();
     check(app, eidos_ui_set_waker(app, wakeHost, &wakeToken));
@@ -480,6 +487,7 @@ void EidosHost::shutdown() noexcept {
     return;
   stopped = true;
   if (services) services->close();
+  if (images) images->close();
   if (!eidos_ui_lifecycle(app, EIDOS_CLOSING)) {
     auto error = eidos_ui_last_error(app);
     embeddingError.assign(reinterpret_cast<const char *>(error.data),
@@ -563,6 +571,8 @@ void EidosHost::create(const EidosCommand &c) {
     auto factory = registry.factories.find({name, extension.version});
     EidosNativeRegistry::Factory resolved = factory != registry.factories.end()
         ? factory->second : EidosNativeRegistry::Factory{eidos_controls::factory(name, extension.version), nullptr};
+    if (!resolved.create && name == "dev.eidos.image" && extension.version == 1)
+      resolved = {eidos_images::create, images.get()};
     if (!resolved.create)
       throw std::runtime_error("unsupported native extension: " + name +
                                " version " + std::to_string(extension.version));
@@ -619,6 +629,15 @@ void EidosHost::create(const EidosCommand &c) {
     std::abort();
   lookup(c.id).native = native;
   lookup(c.id).extensionToken = std::move(token);
+  if (native.update == eidos_images::update) {
+    auto *image = static_cast<eidos_images::View *>(native.state);
+    image->appearanceContext = this;
+    image->paintAppearance = [](void *context, HWND view, HDC dc, bool surface) {
+      auto *host = static_cast<EidosHost *>(context);
+      auto id = (uint32_t)((UINT_PTR)GetPropW(view, L"EidosNode") - 1);
+      host->paint(host->lookup(id), dc, surface);
+    };
+  }
   bool builtin = GetPropW(view, eidos_controls::Property) != nullptr;
   builtinStateDirty |= builtin;
   if (builtin) {
@@ -941,6 +960,9 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op == EIDOS_IMAGE_REGISTER || c.op == EIDOS_IMAGE_RELEASE) {
+        images->capture(c); schedule(); continue;
+      }
       if (c.op == EIDOS_SERVICE_REQUEST || c.op == EIDOS_SERVICE_CANCEL) {
         services->capture(c);
         schedule();
@@ -1025,6 +1047,7 @@ void EidosHost::flush() {
       schedule();
   }
   settling = false;
+  if (images) images->drain();
 }
 void EidosHost::syncBuiltinState() {
   if (!builtinStateDirty) return;

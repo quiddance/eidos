@@ -73,6 +73,8 @@ public final class EidosHost: NSObject {
   var enabledDirty = false
   var applying = false
   var pumping = false
+  private var imagePool: NativeImages?
+  var images: NativeImages { if imagePool == nil { imagePool = NativeImages(host: self) }; return imagePool! }
   #if !os(macOS)
     let measurements = LabelMeasurements()
     var fontObserver: NSObjectProtocol?
@@ -137,6 +139,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    imagePool?.close()
     systemServices?.close()
     #if !os(macOS)
       if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
@@ -393,7 +396,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -410,13 +413,14 @@ public final class EidosHost: NSObject {
   }
   @discardableResult func applyUpdates() -> Int {
     applying = true
-    defer { applying = false; systemServices?.resume() }
+    defer { applying = false; systemServices?.resume(); imagePool?.resume() }
     var batch = EidosCommands()
     check(eidos_ui_updates(app, &batch))
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
         case 9, 10: services.command(command)
+        case 11, 12: images.command(command)
         case 8:
           guard let component = components[command.id] else {
             preconditionFailure("Unknown extension")

@@ -16,6 +16,10 @@ enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS
  * CANCEL removes queued work; never execute a canceled queued request. Teardown
  * cancels native work/deliveries before destroying the Rust application. */
 enum { EIDOS_SERVICE_REQUEST=9, EIDOS_SERVICE_CANCEL=10 };
+/* Image resources use a separate ID namespace. REGISTER: index=version1,
+ * kind=1 PNG/2 JPEG, text=encoded bytes (1..16MiB). Copy before releasing batch.
+ * RELEASE has empty text and follows the final unbind/remove. */
+enum { EIDOS_IMAGE_REGISTER=11, EIDOS_IMAGE_RELEASE=12 };
 enum { EIDOS_SERVICE_CAPABILITIES=0, EIDOS_SERVICE_READ_CLIPBOARD_TEXT=1,
        EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT=2, EIDOS_SERVICE_OPEN_URL=3,
        EIDOS_SERVICE_READ_PREFERENCE=4, EIDOS_SERVICE_WRITE_PREFERENCE=5,

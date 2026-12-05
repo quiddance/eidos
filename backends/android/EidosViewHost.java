@@ -24,6 +24,11 @@ public final class EidosViewHost extends ContextWrapper {
   static { System.loadLibrary("eidos_app"); }
   private long app;
   private final SystemServices services;
+  private NativeImages imagePool;
+  private NativeImages images() { if (imagePool == null) imagePool = new NativeImages(this); return imagePool; }
+  public boolean imagePrepare(int id, int version, int format, long length) { return images().prepare(id, version, format, length); }
+  public void imageRegister(int id, byte[] bytes) { images().register(id, bytes); }
+  public void imageRelease(int id) { if (imagePool != null) imagePool.release(id); }
   private NativeContainer root;
   private final EidosNativeRegistry registry;
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -172,6 +177,7 @@ public final class EidosViewHost extends ContextWrapper {
       failure = error.toString();
     }
     closed = true;
+    if (imagePool != null) imagePool.close();
     services.close();
     try {
       clearWake(app, wakeHandle);
@@ -207,21 +213,26 @@ public final class EidosViewHost extends ContextWrapper {
       node.component.update(owned);
       return;
     }
+    boolean image = version == 1 && "dev.eidos.image".equals(decode(name));
     EidosNativeRegistry.Component component = registry.create(
         decode(name), version, this, decode(label), owned, payload -> {
           byte[] copy = payload.clone();
-          handler.post(() -> {
+          Runnable delivery = () -> {
             if (!closed && nodes.containsKey(id)) {
               extensionEvent(app, id, copy);
               flush();
             }
-          });
-        }, () -> handler.post(() -> {
+          };
+          if (image) images().onReady(delivery); else handler.post(delivery);
+        }, () -> {
+          Runnable delivery = () -> {
           if (!closed && nodes.containsKey(id)) {
             invalidateNode(app, id);
             flush();
           }
-        }));
+          };
+          if (image) images().onReady(delivery); else handler.post(delivery);
+        }, image ? images().factory() : null);
     pendingComponent = component;
     try {
       apply(0, id, parent, 9, null, label, false, 0);
@@ -539,6 +550,7 @@ public final class EidosViewHost extends ContextWrapper {
       applying = false;
       pumping = false;
       services.resume();
+      if (imagePool != null) imagePool.resume();
     }
   }
   public float[] measure(int id, float width, float height) {

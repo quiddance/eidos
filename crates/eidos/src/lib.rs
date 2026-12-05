@@ -1,4 +1,6 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod image;
+pub use image::*;
 mod controls;
 pub use controls::*;
 mod dispatch;
@@ -138,6 +140,7 @@ struct OwnedCommand {
     virtual_info: VirtualInfo,
     drawing: Option<Rc<Drawing>>,
     native_extension: Option<Rc<extension::Snapshot>>,
+    image_source: Option<ImageSource>,
 }
 impl OwnedCommand {
     fn view(&self) -> Command {
@@ -146,10 +149,19 @@ impl OwnedCommand {
             id: self.id,
             parent: self.parent,
             kind: self.kind,
-            text: Bytes {
-                data: self.text.as_ptr(),
-                len: self.text.len(),
-            },
+            text: self.image_source.as_ref().map_or_else(
+                || Bytes {
+                    data: self.text.as_ptr(),
+                    len: self.text.len(),
+                },
+                |source| {
+                    let bytes = source.bytes();
+                    Bytes {
+                        data: bytes.as_ptr(),
+                        len: bytes.len(),
+                    }
+                },
+            ),
             label: Bytes::of(&self.label),
             checked: self.checked as u8,
             index: self.index,
@@ -185,6 +197,7 @@ struct Node {
     canvas: Option<drawing::CanvasState>,
     virtual_state: Option<Rc<dyn virtual_list::VirtualDriver>>,
     native_extension: Option<extension::ExtensionState>,
+    image: Option<image::Binding>,
 }
 impl Drop for Node {
     fn drop(&mut self) {
@@ -205,6 +218,7 @@ struct Inner {
     previous: BTreeMap<u32, Frame>,
     dispatcher: Rc<dispatch::Dispatcher>,
     services: system::Services,
+    images: image::Pool,
     viewport: Signal<Viewport>,
     layout_awaiting_updates: bool,
 }
@@ -241,6 +255,11 @@ impl Inner {
                 appearance: Appearance::default(),
                 ..OwnedCommand::default()
             });
+            if let Some(binding) = &node.image {
+                if let Some(release) = self.images.release(binding.resource) {
+                    self.pending.push(release);
+                }
+            }
             removed.push(node);
         }
         removed
@@ -301,6 +320,7 @@ pub struct Ui {
 impl Drop for Ui {
     fn drop(&mut self) {
         if self.scope.is_some() {
+            self.inner.borrow_mut().images.closed = true;
             system::close(self);
         }
         // Dispose the scope in one pass before node handles unregister individually.
@@ -360,6 +380,7 @@ impl Ui {
             previous: BTreeMap::new(),
             dispatcher: Rc::new(dispatch::Dispatcher::default()),
             services: system::Services::default(),
+            images: image::Pool::default(),
             viewport: signal(Viewport { width, height }),
             layout_awaiting_updates: false,
         }));
@@ -451,6 +472,7 @@ impl Ui {
                 canvas: None,
                 virtual_state: None,
                 native_extension: None,
+                image: None,
             },
         );
         inner.pending.push(OwnedCommand {

@@ -89,6 +89,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-image-gallery"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-layout"
 version = "0.1.0"
 dependencies = [
