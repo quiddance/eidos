@@ -11,12 +11,15 @@ func data(_ bytes: EidosBytes) -> Data {
   return Data(bytes: pointer, count: bytes.len)
 }
 
+public enum EidosKeyboardState: UInt32 { case unknown = 0, navigation = 1, textInput = 2, composing = 3 }
+
 public final class EidosNativeComponent {
   public let view: NativeView
   let update: (Data) -> Void
   let measure: (CGSize) -> CGSize
   let dispose: () -> Void
   let requestFocus: () -> Bool
+  let keyboardState: (() -> EidosKeyboardState)?
   var iosInputFocused = false
   var focusChanged: ((Bool) -> Void)?
   public func iosInputFocusChanged(_ focused: Bool) {
@@ -27,12 +30,14 @@ public final class EidosNativeComponent {
   public init(
     view: NativeView, update: @escaping (Data) -> Void,
     measure: @escaping (CGSize) -> CGSize, requestFocus: (() -> Bool)? = nil,
+    keyboardState: (() -> EidosKeyboardState)? = nil,
     dispose: @escaping () -> Void
   ) {
     self.view = view
     self.update = update
     self.measure = measure
     self.dispose = dispose
+    self.keyboardState = keyboardState
     self.requestFocus = requestFocus ?? { [weak view] in view.map(requestNativeFocus) ?? false }
   }
 }

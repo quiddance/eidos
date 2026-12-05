@@ -91,3 +91,9 @@ Deliver outside borrowed batches and layout callbacks. Environment effects can m
 Return a snapshot through `eidos_ui_focus`: exactly 12 little-endian bytes containing `u32` version 1, a native input-owner ID and a hardware-navigation-owner ID. Zero means no owner. Map internal editors to their owning Eidos control. The two owners may differ; their order and duplication do not affect per-element membership. Unknown or removed IDs are filtered out, malformed snapshots leave state unchanged, and valid snapshots after `Closing` are ignored.
 
 Deliver outside borrowed bridge calls. Rust publishes changed observed memberships atomically and can enqueue native mutations from effects. Drain those updates before measuring. Dispose native observation and queued requests when the host closes. The [focus guide](focus.md) covers application API and platform behavior.
+
+## Scoped keyboard commands
+
+`EIDOS_SHORTCUT_UPSERT` (15) carries a private registration ID, its owning container in `parent`, and version 1 in `index`. Its 28-byte little-endian payload contains a revision (`u64`), key kind, key value, modifiers, enabled flag, and editing policy (five `u32` values). The label is separate UTF-8 text. `EIDOS_SHORTCUT_REMOVE` (16) retires that registration.
+
+Native matching consumes eligible input synchronously and queues a bounded invocation. `eidos_ui_shortcut` receives 16 little-endian bytes: version 1 (`u32`), registration ID (`u32`), and captured revision (`u64`). Delivery rechecks the current descriptor and scope; stale actions are discarded without replaying the original key. Application code uses [typed shortcuts](shortcuts.md), without registration or container identifiers.

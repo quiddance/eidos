@@ -91,3 +91,5 @@ The APK targets ARM64 devices and emulators running Android 8.0 (API 26) or late
 Set `identifier` in `[package.metadata.eidos]` and pass the same value to `Ui::new`. Use a reverse-DNS value you control, such as `com.example.counter`. Use at least two dot-separated ASCII alphanumeric segments, each starting with a letter. A segment can contain up to 63 characters; the complete identifier can contain up to 128. The identifier distinguishes installed apps and Linux application instances. Keep it stable when updating an app.
 
 `title`, `width`, and `height` in the package metadata describe the packaged app. Match them to the arguments passed to `Ui::new` so installation metadata and the running window agree.
+
+Windows character shortcuts require Windows 10 version 1607 or later. An embedded host must expose an accurate supported Windows version through its application manifest; otherwise character shortcuts remain unhandled to preserve native dead-key state.

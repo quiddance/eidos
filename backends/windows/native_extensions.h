@@ -24,6 +24,7 @@ struct EidosNativeView {
   // Releases extension state, not HWND; the host destroys the native view.
   void (*dispose)(void *) = nullptr;
   bool (*request_focus)(void *) = nullptr;
+  uint32_t (*keyboard_state)(void *) = nullptr;
 };
 using EidosNativeFactory = bool (*)(void *, HWND, EidosBytes, EidosBytes,
                                     EidosNativeCallbacks, EidosNativeView *);
@@ -61,6 +62,7 @@ EIDOS_HOST_API HWND eidos_windows_host_root(EidosHost *host);
 EIDOS_HOST_API int eidos_windows_host_resize(EidosHost *host, int width_pixels,
                                              int height_pixels);
 EIDOS_HOST_API int eidos_windows_host_drain(EidosHost *host);
+EIDOS_HOST_API int eidos_windows_host_preprocess_message(EidosHost *host, const MSG *message);
 EIDOS_HOST_API int eidos_windows_host_lifecycle(EidosHost *host,
                                                 uint32_t event);
 EIDOS_HOST_API void eidos_windows_host_dispose(EidosHost *host);

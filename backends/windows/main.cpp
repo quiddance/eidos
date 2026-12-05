@@ -14,6 +14,7 @@
 #include "images.h"
 #include "environment.h"
 #include "focus.h"
+#include "shortcuts.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -490,6 +491,8 @@ void EidosHost::shutdown() noexcept {
     return;
   stopped = true;
   if (services) services->close();
+  if (shortcuts) shortcuts->close();
+  shortcuts.reset();
   if (focus) focus->close();
   focus.reset();
   if (environment) environment->close();
@@ -611,6 +614,7 @@ void EidosHost::create(const EidosCommand &c) {
     SetWindowPos(view, HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   SetPropW(view, L"EidosNode", (HANDLE)(UINT_PTR)(c.id + 1));
+  if (shortcuts) shortcuts->trackTree(view);
   eidos_controls::tag_choice_parts(view);
   if (c.kind < 2 || c.kind == EIDOS_UI_STACK || (c.kind >= EIDOS_UI_SCROLL && c.kind <= EIDOS_UI_CANVAS))
     SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)this);
@@ -669,6 +673,7 @@ void EidosHost::remove(const EidosCommand *commands, size_t count) {
   std::unordered_set<uint32_t> removed;
   for (size_t i = 0; i < count; i++)
     removed.insert(commands[i].id);
+  if (shortcuts) for (size_t i = 0; i < count; ++i) shortcuts->removeNode(commands[i].id);
   for (size_t i = 0; i < count; i++)
     disposeExtension(lookup(commands[i].id));
   for (size_t i = 0; i < count; i++) {
@@ -967,6 +972,13 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op == EIDOS_SHORTCUT_UPSERT || c.op == EIDOS_SHORTCUT_REMOVE) {
+        if (!shortcuts) {
+          shortcuts = std::make_shared<eidos_shortcuts::Coordinator>(this);
+          shortcuts->trackTree(root);
+        }
+        shortcuts->capture(c); continue;
+      }
       if (c.op == EIDOS_REQUEST_FOCUS || c.op == EIDOS_OBSERVE_FOCUS) {
         if (!focus) focus = std::make_shared<eidos_focus::Observation>(this);
         focus->capture(c);
@@ -1061,6 +1073,7 @@ void EidosHost::flush() {
   settling = false;
   if (images) images->drain();
   if (focus) focus->schedule();
+  if (shortcuts) shortcuts->schedule();
 }
 void EidosHost::syncBuiltinState() {
   if (!builtinStateDirty) return;
@@ -1089,6 +1102,7 @@ void EidosHost::pump() {
   struct PumpingGuard { EidosHost *host; ~PumpingGuard() {
     host->pumping = false;
     if (host->focus) host->focus->schedule();
+    if (host->shortcuts) host->shortcuts->schedule();
   } } guard{this};
   check(app, eidos_ui_dispatch(app));
   flush();
@@ -1220,6 +1234,13 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     if (brush)
       return (LRESULT)brush;
   }
+  if (message == WM_APP + 4 && host) {
+    if (wparam == host->wakeToken.generation) {
+      auto shortcuts = host->shortcuts;
+      if (shortcuts) shortcuts->drain();
+    }
+    return 0;
+  }
   if (message == WM_APP + 3 && host) {
     if (wparam == host->wakeToken.generation) {
       auto focus = host->focus;
@@ -1346,7 +1367,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   ShowWindow(window, show);
   MSG message;
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-    if (!IsDialogMessageW(window, &message)) {
+    if (!eidos_windows_host_preprocess_message(reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window, GWLP_USERDATA)), &message) && !IsDialogMessageW(window, &message)) {
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }
@@ -1452,4 +1473,14 @@ extern "C" void eidos_windows_host_dispose(EidosHost *host) {
 }
 extern "C" const char *eidos_windows_host_error() {
   return embeddingError.c_str();
+}
+
+extern "C" int eidos_windows_host_preprocess_message(EidosHost *host, const MSG *message) {
+  if (!host || !message || host->stopped || !host->shortcuts) return 0;
+  auto shortcuts = host->shortcuts;
+  try { return shortcuts->preprocess(*message) ? 1 : 0; }
+  catch (const std::exception &error) { recordError(error.what()); }
+  catch (...) { recordError("native shortcut preprocessing failed"); }
+  if (shortcuts->host) shortcuts->host->shutdown();
+  return 0;
 }

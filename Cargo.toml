@@ -15,6 +15,7 @@ members = [
     "examples/rust-image-gallery",
     "examples/rust-environment-lab",
     "examples/rust-focus-lab",
+    "examples/rust-keyboard-lab",
     "examples/rust-strings",
     "examples/rust-appearance",
     "examples/rust-showcase",

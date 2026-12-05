@@ -7,8 +7,10 @@ public final class EidosNativeRegistry {
   public interface Emit {
     void send(byte[] payload);
   }
+  public enum KeyboardState { UNKNOWN, NAVIGATION, TEXT_INPUT, COMPOSING }
   public interface Component {
     View view();
+    default KeyboardState keyboardState() { return KeyboardState.UNKNOWN; }
     default boolean requestFocus() { return view().requestFocus(); }
     void update(byte[] properties);
     float[] measure(float width, float height);

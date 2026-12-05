@@ -179,6 +179,30 @@ final class NativeFocus {
     #endif
   }
 
+  func keyboardOrigin() -> (view: NativeView, owner: UInt32)? {
+    guard let host, !host.closed else { return nil }
+    let state = snapshot()
+    #if os(macOS)
+    guard let view = host.root.window?.firstResponder as? NSView else { return nil }
+    if let editor = view as? NSText, editor.isFieldEditor {
+      return state[1] == 0 ? nil : (view, state[1])
+    }
+    #else
+    let view: UIView?
+    if inputView?.isFirstResponder == true { view = inputView }
+    else if host.components[customInput]?.iosInputFocused == true { view = host.components[customInput]?.view }
+    else { view = UIFocusSystem.focusSystem(for: host.root)?.focusedItem as? UIView }
+    guard let view else { return nil }
+    #endif
+    guard view === host.root || view.isDescendant(of: host.root) else { return nil }
+    var current: NativeView? = view
+    while let item = current, item !== host.root {
+      if let id = owners[ObjectIdentifier(item)] { return (view, id) }
+      current = item.superview
+    }
+    return (view, 0)
+  }
+
   private func deliver() {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false

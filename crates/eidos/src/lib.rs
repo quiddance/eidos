@@ -1,4 +1,6 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod shortcuts;
+pub use shortcuts::*;
 mod focus;
 pub use focus::*;
 mod environment;
@@ -226,10 +228,16 @@ struct Inner {
     viewport: Signal<Viewport>,
     environment: Signal<Option<Environment>>,
     focus: focus::State,
+    shortcuts: shortcuts::State,
     layout_awaiting_updates: bool,
 }
 impl Inner {
-    fn remove(&mut self, id: u32, focus_changes: &mut Vec<Signal<bool>>) -> Vec<Node> {
+    fn remove(
+        &mut self,
+        id: u32,
+        focus_changes: &mut Vec<Signal<bool>>,
+        shortcut_retirements: &mut Vec<Rc<shortcuts::Registration>>,
+    ) -> Vec<Node> {
         let children: Vec<_> = self
             .nodes
             .get(&id)
@@ -244,10 +252,12 @@ impl Inner {
             .unwrap_or_default();
         let mut removed = Vec::new();
         for child in children {
-            removed.extend(self.remove(child, focus_changes));
+            removed.extend(self.remove(child, focus_changes, shortcut_retirements));
         }
         if let Some(node) = self.nodes.remove(&id) {
             self.focus.remove(id, focus_changes);
+            self.shortcuts
+                .remove_container(id, &mut self.pending, shortcut_retirements);
             self.tree.remove(node.layout).expect("existing layout node");
             self.previous.remove(&id);
             self.pending.push(OwnedCommand {
@@ -314,9 +324,15 @@ impl Inner {
 }
 fn remove_nodes(inner: &Rc<RefCell<Inner>>, id: u32) {
     let mut focus_changes = Vec::new();
-    let removed = inner.borrow_mut().remove(id, &mut focus_changes);
+    let mut shortcut_retirements = Vec::new();
+    let removed = inner
+        .borrow_mut()
+        .remove(id, &mut focus_changes, &mut shortcut_retirements);
     // Retire node effects before notifying surviving focus observers.
     drop(removed);
+    for registration in shortcut_retirements {
+        registration.dispose();
+    }
     batch(|| {
         for focused in focus_changes {
             focused.set(false);
@@ -340,6 +356,7 @@ impl Drop for Ui {
         if self.scope.is_some() {
             self.inner.borrow_mut().images.closed = true;
             system::close(self);
+            shortcuts::close(&self.inner);
             focus::close(&self.inner);
         }
         // Dispose the scope in one pass before node handles unregister individually.
@@ -403,6 +420,7 @@ impl Ui {
             viewport: signal(Viewport { width, height }),
             environment: signal(None),
             focus: focus::State::default(),
+            shortcuts: shortcuts::State::default(),
             layout_awaiting_updates: false,
         }));
         let mut ui = Self {

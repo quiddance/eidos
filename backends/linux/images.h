@@ -314,5 +314,5 @@ static EidosNativeComponent image_create(ImagePool *pool, EidosBytes properties,
   gtk_picture_set_can_shrink(GTK_PICTURE(v->widget), TRUE); gtk_widget_set_overflow(v->widget, GTK_OVERFLOW_HIDDEN);
   gtk_widget_set_focusable(v->widget, FALSE); v->emit = emit; v->invalidate = invalidate; v->context = context;
   g_ptr_array_add(pool->views, v); image_update(v, properties);
-  return (EidosNativeComponent){v->widget, v, image_update, image_measure, image_dispose, NULL};
+  return (EidosNativeComponent){v->widget, v, image_update, image_measure, image_dispose, NULL, NULL};
 }

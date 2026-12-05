@@ -26,11 +26,22 @@ public final class EidosViewHost extends ContextWrapper {
   private final SystemServices services;
   private NativeEnvironment environment;
   private NativeFocus focus;
+  private NativeShortcuts shortcuts;
+  public void shortcutCommand(int op,int id,int parent,int version,byte[] bytes,byte[] label) {
+    if(shortcuts==null) {
+      ensureFocusOwners(); shortcuts=new NativeShortcuts(this); root.shortcuts=shortcuts;
+    }
+    shortcuts.command(op,id,parent,version,bytes,label);
+  }
+  private void ensureFocusOwners() {
+    if(focusOwners!=null)return;
+    focusOwners=new java.util.IdentityHashMap<>();
+    for(java.util.Map.Entry<Integer,Node> entry:nodes.entrySet())focusOwners.put(entry.getValue().view,entry.getKey());
+  }
   private java.util.IdentityHashMap<View, Integer> focusOwners;
   public void focusCommand(int op, int id) {
     if (focus == null) {
-      focusOwners = new java.util.IdentityHashMap<>();
-      for (java.util.Map.Entry<Integer, Node> entry : nodes.entrySet()) focusOwners.put(entry.getValue().view, entry.getKey());
+      ensureFocusOwners();
       focus = new NativeFocus(this);
     }
     focus.command(op, id);
@@ -93,6 +104,13 @@ public final class EidosViewHost extends ContextWrapper {
   }
 
   static final class NativeContainer extends FrameLayout {
+    NativeShortcuts shortcuts;
+    @Override public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) {
+      return shortcuts!=null&&shortcuts.handle(event,false) || super.dispatchKeyShortcutEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+      return shortcuts!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&shortcuts.handle(event,true) || super.dispatchKeyEvent(event);
+    }
     Runnable environmentChanged;
     @Override protected void onConfigurationChanged(android.content.res.Configuration configuration) {
       super.onConfigurationChanged(configuration);
@@ -199,7 +217,10 @@ public final class EidosViewHost extends ContextWrapper {
     }
     closed = true;
     root.environmentChanged = null;
-    if (focus != null) { focus.close(); focusOwners.clear(); }
+    if(shortcuts!=null)shortcuts.close();
+    root.shortcuts=null;
+    if (focus != null) focus.close();
+    if(focusOwners!=null)focusOwners.clear();
     environment.close();
     if (imagePool != null) imagePool.close();
     services.close();
@@ -411,7 +432,9 @@ public final class EidosViewHost extends ContextWrapper {
       } else if (op == 1) {
         disconnect(node);
         ((ViewGroup)node.view.getParent()).removeView(node.view);
-        if (focus != null) { focus.removed(id); focusOwners.remove(node.view); }
+        if(shortcuts!=null)shortcuts.removedNode(id);
+        if (focus != null) focus.removed(id);
+        if(focusOwners!=null)focusOwners.remove(node.view);
         nodes.remove(id);
         pendingScroll.remove(id);
       } else if (op == 2 && node.view instanceof TextView) {
@@ -542,6 +565,30 @@ public final class EidosViewHost extends ContextWrapper {
     ((NativeCanvas)nodes.get(id).view)
         .replace(width, height, ops, colors, args, texts);
   }
+  int[] shortcutPath(View origin) {
+    View view=origin;Integer id=null;boolean inside=false;
+    while(view!=null) {
+      if(!view.isEnabled()||view.getVisibility()!=View.VISIBLE||view.getAlpha()==0)return null;
+      if(id==null&&focusOwners!=null)id=focusOwners.get(view);
+      if(view==root)inside=true;
+      view=view.getParent() instanceof View?(View)view.getParent():null;
+    }
+    if(!inside)return null;
+    java.util.ArrayList<Integer> path=new java.util.ArrayList<>();int current=id==null?0:id;
+    while(current>=0) {Node node=nodes.get(current);if(node==null||!node.enabled||!node.view.isShown())return null;path.add(current);current=node.parent;}
+    return path.stream().mapToInt(Integer::intValue).toArray();
+  }
+  int shortcutKeyboardState(View view,int id) {
+    Node node=nodes.get(id);if(node==null)return 0;
+    if(view instanceof NativeControls.Slider || view instanceof NativeControls.Choice)return 1;
+    if(node.component!=null) {
+      EidosNativeRegistry.KeyboardState state=node.component.keyboardState();
+      return state==null?0:state.ordinal();
+    }
+    return view==root||node.kind==3||node.kind==5?1:0;
+  }
+  private native void shortcutSnapshot(long app,byte[] bytes);
+  void shortcutInvoked(byte[] bytes) {if(servicesReady()){shortcutSnapshot(app,bytes);flush();}}
   int focusOwner(View view) {
     while (view != null && view != root) {
       Integer id = focusOwners == null ? null : focusOwners.get(view);
@@ -608,6 +655,7 @@ public final class EidosViewHost extends ContextWrapper {
       services.resume();
       if (environment != null) environment.resume();
       if (focus != null) focus.resume();
+      if(shortcuts!=null)shortcuts.resume();
       if (imagePool != null) imagePool.resume();
     }
   }

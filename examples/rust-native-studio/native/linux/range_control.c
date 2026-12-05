@@ -68,7 +68,7 @@ static EidosNativeComponent create(const char *label, EidosBytes properties,
   range->context = event_context;
   update(range, properties);
   g_signal_connect(range->view, "value-changed", G_CALLBACK(changed), range);
-  return (EidosNativeComponent){range->view, range, update, measure, dispose, NULL};
+  return (EidosNativeComponent){range->view, range, update, measure, dispose, NULL, NULL};
 }
 void register_range_control(EidosNativeRegistry *registry) {
   eidos_native_registry_register(registry, "dev.eidos.example.range", 1,

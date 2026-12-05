@@ -11,6 +11,7 @@ typedef struct {
   EidosUiSize (*measure)(void *context, float width, float height);
   void (*dispose)(void *context);
   gboolean (*request_focus)(void *context);
+  uint32_t (*keyboard_state)(void *context);
 } EidosNativeComponent;
 typedef EidosNativeComponent (*EidosNativeFactory)(
     const char *label, EidosBytes properties, EidosNativeEmit emit,

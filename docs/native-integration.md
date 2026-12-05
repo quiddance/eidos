@@ -117,3 +117,24 @@ info_plist = { NSCameraUsageDescription = "Capture images for this document." }
 Replace the identity and profile with values issued for the application's identifier. Native Studio's Windows trackbar and Android SeekBar use integral steps; Apple and GTK slider events retain fractional values.
 
 Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space; conditional containers otherwise keep their content-based size.
+
+## Forward scoped keyboard commands
+
+Generated applications route keyboard commands to their host. An embedding application must preserve that routing without changing the native first responder.
+
+On macOS, call `EidosHost.handleKeyEvent(_ event: NSEvent) -> Bool` from the owning window's `performKeyEquivalent` for Command chords and from `sendEvent` for Escape. Stop forwarding when it returns true; otherwise continue native handling. This explicit window route lets Escape reach the host without a global event monitor.
+
+On iOS and iPadOS, the owning view controller exposes `host.shortcutKeyCommands` from `keyCommands`, forwards command eligibility to `host.canPerformShortcut(_:)` from `canPerformAction`, and forwards its command selector to `host.performShortcut(_:)`. The generated view controller shows the complete forwarding pattern. UIKit chooses commands through its responder chain; changing eligibility after native acceptance can discard an action but cannot replay its original key.
+
+On Windows, call `eidos_windows_host_preprocess_message(EidosHost *host, const MSG *message)` before `TranslateMessage` or `IsDialogMessage` for that host's own UI-thread messages. A return value of 1 means consumed; 0 continues normal handling. No thread-wide or global keyboard hook is installed. Character shortcuts require Windows 10 version 1607 or later and a Windows 10 `supportedOS` entry in the embedding application's compatibility manifest. Without that manifest entry they remain unhandled, including on Windows 11. Generated applications include the entry.
+
+Custom native components report whether their focused editor is navigating, editing text, or composing through their keyboard-state hook:
+
+| Platform | Hook | Values |
+|---|---|---|
+| Swift | `EidosNativeComponent` initializer argument `keyboardState: () -> EidosKeyboardState` | `.unknown`, `.navigation`, `.textInput`, `.composing` |
+| Android | `Component.keyboardState(): EidosNativeRegistry.KeyboardState` | `UNKNOWN`, `NAVIGATION`, `TEXT_INPUT`, `COMPOSING` |
+| Windows | `EidosNativeView.keyboard_state`, a `uint32_t (*)(void *)` callback | `EIDOS_KEYBOARD_UNKNOWN`, `EIDOS_KEYBOARD_NAVIGATION`, `EIDOS_KEYBOARD_TEXT_INPUT`, `EIDOS_KEYBOARD_COMPOSING` |
+| GTK | `EidosNativeComponent.keyboard_state`, a `uint32_t (*)(void *)` callback | The same `EIDOS_KEYBOARD_*` constants |
+
+The host queries this hook on the UI thread. Report the editor's actual current state; the default is unknown, which blocks shortcuts. These callbacks report state, not focus actions, and do not replace native input handling. See [keyboard shortcuts](shortcuts.md) for scope and editing-policy rules.

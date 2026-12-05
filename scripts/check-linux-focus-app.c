@@ -42,7 +42,7 @@ static EidosNativeComponent composite(const char *label, EidosBytes props, Eidos
   (void)label; (void)props; (void)emit; (void)invalidation; (void)context;
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *editor = gtk_entry_new();
   gtk_box_append(GTK_BOX(box), editor);
-  return (EidosNativeComponent){box, editor, composite_update, composite_measure, composite_dispose, composite_focus};
+  return (EidosNativeComponent){box, editor, composite_update, composite_measure, composite_dispose, composite_focus, NULL};
 }
 static void finalized(gpointer context, GObject *object) {
   (void)object; *(gboolean *)context = TRUE;

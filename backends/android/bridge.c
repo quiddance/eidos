@@ -102,12 +102,25 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   if (!image_prepare || !image_register || !image_release) return 0;
   jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(II)V");
   if (!focus_command) return 0;
+  jmethodID shortcut_command = (*env)->GetMethodID(env, cls, "shortcutCommand", "(IIII[B[B)V");
+  if (!shortcut_command) return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == 15 || c->op == 16) {
+      if (c->op == 15 && (c->text.len != 28 || !c->text.data || c->label.len == 0 || c->label.len > 256 || !c->label.data)) { fail(env,"Invalid shortcut command envelope"); return 0; }
+      if (c->op == 16 && (c->id == 0 || c->text.len || c->label.len)) { fail(env,"Invalid shortcut removal"); return 0; }
+      if ((*env)->PushLocalFrame(env, 2) < 0) return 0;
+      jbyteArray primary = c->op == 16 ? NULL : bytes(env, c->text);
+      jbyteArray label = c->op == 16 ? NULL : bytes(env, c->label);
+      if (!(*env)->ExceptionCheck(env)) (*env)->CallVoidMethod(env, self, shortcut_command, (jint)c->op, (jint)c->id, (jint)c->parent, (jint)c->index, primary, label);
+      (*env)->PopLocalFrame(env, NULL);
+      if ((*env)->ExceptionCheck(env)) return 0;
+      continue;
+    }
     if (c->op == 13 || c->op == 14) {
       (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id);
       if ((*env)->ExceptionCheck(env)) return 0;
@@ -513,4 +526,13 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_focusSnapshot(
   (*env)->GetByteArrayRegion(env, payload, 0, 12, (jbyte *)data);
   if ((*env)->ExceptionCheck(env)) return;
   check(env, app(value), eidos_ui_focus(app(value), (EidosBytes){data, 12}));
+}
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_shortcutSnapshot(
+    JNIEnv *env, jobject self, jlong value, jbyteArray payload) {
+  (void)self;
+  if (!payload || (*env)->GetArrayLength(env,payload)!=16) {fail(env,"Invalid shortcut invocation");return;}
+  uint8_t data[16];(*env)->GetByteArrayRegion(env,payload,0,16,(jbyte*)data);
+  if ((*env)->ExceptionCheck(env))return;
+  check(env,app(value),eidos_ui_shortcut(app(value),(EidosBytes){data,16}));
 }

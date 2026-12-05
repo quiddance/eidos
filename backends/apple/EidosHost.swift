@@ -73,6 +73,19 @@ public final class EidosHost: NSObject {
   var enabledDirty = false
   private var environment: NativeEnvironment?
   private var focusCoordinator: NativeFocus?
+  private var shortcutCoordinator: NativeShortcuts?
+  private var shortcuts: NativeShortcuts {
+    if shortcutCoordinator == nil { shortcutCoordinator = NativeShortcuts(host: self) }
+    return shortcutCoordinator!
+  }
+  func shortcutOrigin() -> (view: NativeView, owner: UInt32)? { focus.keyboardOrigin() }
+  #if os(macOS)
+  public func handleKeyEvent(_ event: NSEvent) -> Bool { shortcutCoordinator?.handle(event) ?? false }
+  #else
+  public var shortcutKeyCommands: [UIKeyCommand] { shortcutCoordinator?.keyCommands() ?? [] }
+  @objc public func performShortcut(_ command: UIKeyCommand) { _ = shortcutCoordinator?.perform(command) }
+  public func canPerformShortcut(_ command: UIKeyCommand) -> Bool { shortcutCoordinator?.canPerform(command) ?? false }
+  #endif
   private var focus: NativeFocus {
     if focusCoordinator == nil { focusCoordinator = NativeFocus(host: self) }
     return focusCoordinator!
@@ -149,6 +162,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    shortcutCoordinator?.close()
     focusCoordinator?.close()
     (root as? HostRootView)?.focusWindowChanged = nil
     environment?.close()
@@ -338,6 +352,7 @@ public final class EidosHost: NSObject {
     guard let view = views.removeValue(forKey: id) else {
       preconditionFailure("Unknown native node")
     }
+    shortcutCoordinator?.removedNode(id)
     focusCoordinator?.removed(id, view)
     components[id]?.focusChanged = nil
     components.removeValue(forKey: id)?.dispose()
@@ -417,7 +432,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume(); shortcutCoordinator?.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -443,6 +458,7 @@ public final class EidosHost: NSObject {
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command.op, command.id)
+        case 15, 16: shortcuts.command(command)
         case 8:
           guard let component = components[command.id] else {
             preconditionFailure("Unknown extension")

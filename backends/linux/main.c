@@ -58,6 +58,7 @@ struct EidosHost {
   ImagePool *images;
   EidosEnvironment *environment;
   struct EidosFocus *focus;
+  struct EidosShortcuts *shortcuts;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -167,6 +168,7 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
 }
 static void schedule(EidosHost *h);
 #include "focus.h"
+#include "shortcuts.h"
 static void virtual_sync(Node *n);
 static void layout(EidosHost *h) {
   int width = gtk_widget_get_width(h->root),
@@ -423,7 +425,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
   gtk_widget_set_name(n->widget, name);
   g_free(name);
   g_hash_table_insert(h->nodes, GUINT_TO_POINTER(c->id), n);
-  if (h->focus) g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", n);
+  if (h->shortcuts) shortcuts_track_tree(h->shortcuts,n->widget);
+  if (h->focus || h->shortcuts) g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", n);
   if (c->parent < 0) {
     h->tree = n;
     gtk_widget_set_parent(n->widget, h->root);
@@ -445,6 +448,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
 }
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
+  shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
   if (n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
@@ -575,6 +579,10 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_SHORTCUT_UPSERT || c->op == EIDOS_SHORTCUT_REMOVE) {
+        if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
+        shortcuts_command(h->shortcuts, c); continue;
+      }
       if (c->op == EIDOS_REQUEST_FOCUS || c->op == EIDOS_OBSERVE_FOCUS) {
         if (!h->focus) h->focus = focus_create(h);
         focus_command(h->focus, c);
@@ -662,6 +670,7 @@ static void flush(EidosHost *h) {
   h->settling = FALSE;
   images_drain(h->images);
   focus_schedule(h->focus);
+  shortcuts_schedule(h->shortcuts);
 }
 static void virtual_sync(Node *n) {
   EidosHost *h = n->host;
@@ -724,6 +733,7 @@ static gboolean pump(gpointer context) {
   flush(h);
   h->pumping = FALSE;
   focus_schedule(h->focus);
+  shortcuts_schedule(h->shortcuts);
   return G_SOURCE_REMOVE;
 }
 static void schedule(EidosHost *h) {
@@ -807,6 +817,7 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  shortcuts_close(h->shortcuts); h->shortcuts = NULL;
   focus_close(h->focus); h->focus = NULL;
   environment_close(h->environment); h->environment = NULL;
   images_close(h->images); h->images = NULL;
@@ -860,6 +871,7 @@ void eidos_host_drain(EidosHost *h) {
     flush(h);
     h->pumping = FALSE;
     focus_schedule(h->focus);
+  shortcuts_schedule(h->shortcuts);
   }
 }
 void eidos_host_lifecycle(EidosHost *h, uint32_t event) {

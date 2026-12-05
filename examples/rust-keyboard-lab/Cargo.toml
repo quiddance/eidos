@@ -1,0 +1,14 @@
+[package]
+name = "eidos-keyboard-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+[package.metadata.eidos]
+title = "Eidos Keyboard Lab"
+identifier = "dev.eidos.keyboardlab"
+width = 560
+height = 760

@@ -325,6 +325,7 @@ pub unsafe extern "C" fn eidos_ui_lifecycle(app: *mut Ui, event: u32) -> i32 {
             ui.inner.borrow_mut().images.closed = true;
             dispatcher.closing.set(true);
             dispatcher.close();
+            shortcuts::close(&ui.inner);
             focus::close(&ui.inner);
         }
         let ids: Vec<_> = dispatcher.lifecycle.borrow().keys().copied().collect();

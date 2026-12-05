@@ -321,6 +321,9 @@ mod rust_project_tests {
                 .contains("eidos_ui_focus(EidosUi *app, EidosBytes snapshot)"));
             assert!(std::fs::read_to_string(out.join("eidos_ui.h"))
                 .unwrap()
+                .contains("eidos_ui_shortcut(EidosUi *app, EidosBytes invocation)"));
+            assert!(std::fs::read_to_string(out.join("eidos_ui.h"))
+                .unwrap()
                 .contains("eidos_ui_environment(EidosUi *app, EidosBytes snapshot)"));
             let service_source = match target {
                 Target::Macos | Target::Ios | Target::Ipados => "SystemServices.swift",

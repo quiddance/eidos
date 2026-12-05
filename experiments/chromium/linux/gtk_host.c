@@ -206,7 +206,7 @@ static EidosNativeComponent create(const char *label, EidosBytes properties,
   gtk_accessible_update_property(GTK_ACCESSIBLE(view),
                                   GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
   update(view, properties);
-  return (EidosNativeComponent){GTK_WIDGET(view), view, update, measure, release, NULL};
+  return (EidosNativeComponent){GTK_WIDGET(view), view, update, measure, release, NULL, NULL};
 }
 static void visibility_changed(void) {
   gboolean next = window && gtk_widget_get_mapped(window) &&

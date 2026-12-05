@@ -171,6 +171,22 @@ enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order
  * do not change membership. Valid snapshots after Closing are ignored. */
 int32_t eidos_ui_focus(EidosUi *app, EidosBytes snapshot);
+/* Scoped shortcuts: UPSERT has id=registration, parent=container, index=1,
+ * text=28 LE bytes (u64 revision, u32 key-kind, key-value, modifiers, enabled,
+ * editing policy), and label=nonempty single-line UTF-8, at most 256 bytes.
+ * Reject C0 (U+0000..001F), C1 (U+007F..009F), U+2028 and U+2029 in labels.
+ * key-kind 0=printable ASCII U+0020..007E character, 1=Escape (value 0); modifiers 0=None,
+ * 1=Primary, 2=PrimaryShift; enabled 0/1; editing 0=OutsideTextInput,1=AllowInTextInput.
+ * ASCII letters are lowercase and require Primary/PrimaryShift; Escape requires None.
+ * REMOVE has id=registration and empty operands. Registration IDs are private. */
+enum { EIDOS_SHORTCUT_UPSERT=15, EIDOS_SHORTCUT_REMOVE=16 };
+enum { EIDOS_KEYBOARD_UNKNOWN=0, EIDOS_KEYBOARD_NAVIGATION=1,
+       EIDOS_KEYBOARD_TEXT_INPUT=2, EIDOS_KEYBOARD_COMPOSING=3 };
+/* Invocation is 16 LE bytes: u32 version 1, u32 registration, u64 captured revision.
+ * Consume synchronously natively, queue at most 64 pending invocations, and
+ * revalidate focused origin/scope/composition before deferred delivery.
+ * A stale consumed event cannot be replayed. */
+int32_t eidos_ui_shortcut(EidosUi *app, EidosBytes invocation);
 
 /* Wakes may run on producer threads. Callback MUST only enqueue a later UI-thread
  * dispatch; never call the bridge synchronously or wait for the UI thread.

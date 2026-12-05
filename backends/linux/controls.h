@@ -221,7 +221,7 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
     g_signal_connect(c->view, "map", G_CALLBACK(control_mapped), c);
     g_signal_connect(c->view, "unmap", G_CALLBACK(control_mapped), c);
   }
-  return (EidosNativeComponent){c->view, c, control_update, control_measure, control_dispose, NULL};
+  return (EidosNativeComponent){c->view, c, control_update, control_measure, control_dispose, NULL, NULL};
 }
 #define CONTROL_FACTORY(function, kind) \
 static EidosNativeComponent function(const char *label, EidosBytes props, EidosNativeEmit emit, EidosNativeInvalidate invalidate, void *context) { \

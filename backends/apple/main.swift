@@ -1,6 +1,17 @@
 import Foundation
 #if os(macOS)
 import AppKit
+  final class HostWindow: NSWindow {
+    weak var host: EidosHost?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      if event.modifierFlags.contains(.command), host?.handleKeyEvent(event) == true { return true }
+      return super.performKeyEquivalent(with: event)
+    }
+    override func sendEvent(_ event: NSEvent) {
+      if event.type == .keyDown, event.keyCode == 53, host?.handleKeyEvent(event) == true { return }
+      super.sendEvent(event)
+    }
+  }
   final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var host: EidosHost!
     var window: NSWindow!
@@ -8,10 +19,11 @@ import AppKit
       host = EidosHost()
       host.lifecycle(UInt32(EIDOS_LAUNCH))
       let size = eidos_ui_initial_size(host.app)
-      window = NSWindow(
+      window = HostWindow(
         contentRect: NSRect(x: 0, y: 0, width: CGFloat(size.width), height: CGFloat(size.height)),
         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
         defer: false)
+      (window as? HostWindow)?.host = host
       window.title = string(eidos_ui_title(host.app))
       window.contentView = host.root
       window.delegate = self
@@ -36,6 +48,12 @@ import AppKit
   import UIKit
   final class ViewController: UIViewController {
     let host = EidosHost()
+    override var keyCommands: [UIKeyCommand]? { host.shortcutKeyCommands + (super.keyCommands ?? []) }
+    @objc func performShortcut(_ command: UIKeyCommand) { host.performShortcut(command) }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+      if action == #selector(performShortcut(_:)), let command = sender as? UIKeyCommand { return host.canPerformShortcut(command) }
+      return super.canPerformAction(action, withSender: sender)
+    }
     override func loadView() {
       view = UIView()
       view.backgroundColor = .systemBackground
