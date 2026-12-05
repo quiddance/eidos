@@ -201,7 +201,7 @@ public final class EidosHost: NSObject {
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         view = scroll
-      case 0, 1: view = FlippedView()
+      case 0, 1, 10: view = FlippedView()
       default: preconditionFailure("Unsupported native node kind")
       }
       view.setAccessibilityIdentifier("eidos-\(command.id)")
@@ -242,7 +242,7 @@ public final class EidosHost: NSObject {
       case 7: view = NativeVirtualList(frame: .zero)
       case 8: view = NativeCanvas(frame: .zero)
       case 6: view = UIScrollView()
-      case 0, 1: view = UIView()
+      case 0, 1, 10: view = UIView()
       default: preconditionFailure("Unsupported native node kind")
       }
       view.tag = Int(command.id)

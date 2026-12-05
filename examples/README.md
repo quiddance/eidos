@@ -13,13 +13,14 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos Native Studio | Change a platform slider, disable it, and unmount or remount its native extension. | `dev.eidos.nativestudio` |
 | Eidos Async Catalog | Load records on a worker, inspect progress, cancel, replace a request, and retry a failure. | `dev.eidos.asynccatalog` |
 | Eidos System Services | Copy and paste text, save and load preferences across relaunch, open a URL, inspect capabilities and cancel a scoped read. | `dev.eidos.systemservices` |
+| Eidos Layout Lab | Resize the native viewport, switch grid columns, span a card, wrap rows and position an overlay. | `dev.eidos.layoutlab` |
 | Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
 
 The [Eidos Browser](rust-browser/README.md) example uses a separate Chromium host and includes local pages with links, forms and scrolling content. It is not part of the review-app launcher.
 
 ## Build and open
 
-Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds all ten apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.
+Run commands from the repository root after completing the platform setup in the [main README](../README.md). The launcher builds the selected apps using the current compiler and native templates. Artifacts and a JSON catalog containing launch arguments go in `build/review-apps/<target>/`.
 
 ```sh
 python3 scripts/review-apps.py macos

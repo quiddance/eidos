@@ -9,7 +9,7 @@ typedef struct EidosUi EidosUi;
 typedef struct { const uint8_t *data; size_t len; } EidosBytes;
 typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
-enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8 };
+enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10 };
 enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
 /* Service IDs occupy a separate namespace from view IDs. Copy text/label before
  * releasing the batch; schedule work AND replies later on the owning UI loop.

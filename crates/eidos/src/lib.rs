@@ -2,6 +2,8 @@
 mod dispatch;
 mod system;
 pub use system::*;
+mod layout;
+pub use layout::*;
 mod drawing;
 mod extension;
 pub use dispatch::*;
@@ -61,135 +63,6 @@ pub struct Appearance {
     pub enabled: u8,
     pub android_elevation: f32,
     pub macos_bezel_style: u32,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Style {
-    pub gap: f32,
-    pub padding: f32,
-    pub grow: f32,
-    pub shrink: f32,
-    pub width: Option<f32>,
-    pub height: Option<f32>,
-    pub background: Option<Color>,
-    pub foreground: Option<Color>,
-    pub border_color: Option<Color>,
-    pub font_size: Option<f32>,
-    pub border_width: Option<f32>,
-    pub radius: Option<f32>,
-    pub opacity: Option<f32>,
-    pub enabled: Option<bool>,
-    pub android_elevation: Option<f32>,
-    pub macos_bezel_style: Option<MacosBezelStyle>,
-}
-impl Style {
-    fn appearance(self) -> Appearance {
-        assert!(
-            self.font_size.is_none_or(|v| v.is_finite() && v > 0.),
-            "font size must be finite and positive"
-        );
-        assert!(
-            [self.border_width, self.radius, self.android_elevation]
-                .into_iter()
-                .flatten()
-                .all(|v| v.is_finite() && v >= 0.),
-            "visual dimensions must be finite and nonnegative"
-        );
-        assert!(
-            self.opacity
-                .is_none_or(|v| v.is_finite() && (0. ..=1.).contains(&v)),
-            "opacity must be between zero and one"
-        );
-        let values = [
-            self.background.is_some(),
-            self.foreground.is_some(),
-            self.border_color.is_some(),
-            self.font_size.is_some(),
-            self.border_width.is_some(),
-            self.radius.is_some(),
-            self.opacity.is_some(),
-            self.enabled.is_some(),
-            self.android_elevation.is_some(),
-            self.macos_bezel_style.is_some(),
-        ];
-        let mask = values
-            .into_iter()
-            .enumerate()
-            .fold(0, |mask, (bit, set)| mask | ((set as u32) << bit));
-        Appearance {
-            mask,
-            background_rgba: self.background.map(|c| c.0).unwrap_or(0),
-            foreground_rgba: self.foreground.map(|c| c.0).unwrap_or(0),
-            border_rgba: self.border_color.map(|c| c.0).unwrap_or(0),
-            font_size: self.font_size.unwrap_or(0.),
-            border_width: self.border_width.unwrap_or(0.),
-            corner_radius: self.radius.unwrap_or(0.),
-            opacity: self.opacity.unwrap_or(1.),
-            enabled: self.enabled.unwrap_or(true) as u8,
-            android_elevation: self.android_elevation.unwrap_or(0.),
-            macos_bezel_style: self.macos_bezel_style.map(|v| v as u32).unwrap_or(0),
-        }
-    }
-    fn native(self, kind: u32) -> taffy::Style {
-        assert!(
-            [self.gap, self.padding, self.grow, self.shrink]
-                .into_iter()
-                .chain(self.width)
-                .chain(self.height)
-                .all(|n| n.is_finite() && n >= 0.),
-            "style values must be finite and nonnegative"
-        );
-        taffy::Style {
-            display: Display::Flex,
-            flex_direction: if kind == 1 {
-                FlexDirection::Row
-            } else {
-                FlexDirection::Column
-            },
-            gap: Size {
-                width: LengthPercentage::length(self.gap),
-                height: LengthPercentage::length(self.gap),
-            },
-            padding: Rect {
-                left: LengthPercentage::length(self.padding),
-                right: LengthPercentage::length(self.padding),
-                top: LengthPercentage::length(self.padding),
-                bottom: LengthPercentage::length(self.padding),
-            },
-            flex_grow: self.grow,
-            flex_shrink: if matches!(kind, 6 | 7) {
-                self.shrink.max(1.)
-            } else {
-                self.shrink
-            },
-            min_size: Size {
-                width: Dimension::length(0.),
-                height: if kind == 8 || (matches!(kind, 0 | 1) && self.shrink > 0.) {
-                    Dimension::length(0.)
-                } else {
-                    Dimension::auto()
-                },
-            },
-            size: Size {
-                width: self
-                    .width
-                    .map(Dimension::length)
-                    .unwrap_or(Dimension::auto()),
-                height: self
-                    .height
-                    .map(Dimension::length)
-                    .unwrap_or(Dimension::auto()),
-            },
-            overflow: if matches!(kind, 6 | 7) {
-                taffy::Point {
-                    x: Overflow::Hidden,
-                    y: Overflow::Scroll,
-                }
-            } else {
-                Default::default()
-            },
-            ..Default::default()
-        }
-    }
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -296,6 +169,7 @@ struct Node {
     parent: Option<u32>,
     kind: u32,
     layout: NodeId,
+    layout_kind: layout::Layout,
     text: String,
     label: String,
     checked: bool,
@@ -326,6 +200,8 @@ struct Inner {
     previous: BTreeMap<u32, Frame>,
     dispatcher: Rc<dispatch::Dispatcher>,
     services: system::Services,
+    viewport: Signal<Viewport>,
+    layout_awaiting_updates: bool,
 }
 impl Inner {
     fn remove(&mut self, id: u32) -> Vec<Node> {
@@ -479,6 +355,8 @@ impl Ui {
             previous: BTreeMap::new(),
             dispatcher: Rc::new(dispatch::Dispatcher::default()),
             services: system::Services::default(),
+            viewport: signal(Viewport { width, height }),
+            layout_awaiting_updates: false,
         }));
         let mut ui = Self {
             inner,
@@ -536,9 +414,16 @@ impl Ui {
         assert!(id < i32::MAX as u32, "native node IDs exhausted");
         inner.next += 1;
         let appearance = style.appearance();
+        let layout_kind = match kind {
+            1 => Layout::Row,
+            10 => Layout::Stack,
+            _ => Layout::Column,
+        };
+        let stack_child =
+            parent.is_some_and(|id| inner.nodes[&id].layout_kind == layout::Layout::Stack);
         let layout = inner
             .tree
-            .new_leaf_with_context(style.native(kind), (id, kind))
+            .new_leaf_with_context(style.native(kind, layout_kind, stack_child), (id, kind))
             .unwrap();
         if let Some(parent) = parent {
             let p = inner.nodes[&parent].layout;
@@ -550,6 +435,7 @@ impl Ui {
                 parent,
                 kind,
                 layout,
+                layout_kind,
                 text: text.clone(),
                 label: label.clone(),
                 checked,
@@ -756,7 +642,19 @@ impl Ui {
         key: impl Fn(&T) -> K + 'static,
         render: impl Fn(&mut Ui, Signal<T>) + 'static,
     ) -> Element {
-        let holder = self.column(Style::default(), |_| {});
+        self.for_each_keyed_layout(Layout::Column, Style::default(), items, key, render)
+    }
+    /// Keyed items arranged in a shared layout. Each render scope is one layout item.
+    #[track_caller]
+    pub fn for_each_keyed_layout<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static>(
+        &mut self,
+        layout: Layout,
+        style: Style,
+        items: impl Fn() -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        render: impl Fn(&mut Ui, Signal<T>) + 'static,
+    ) -> Element {
+        let holder = self.layout_container(layout, style, |_| {});
         let weak = holder.inner.clone();
         let parent = holder.id;
         let mut rows: BTreeMap<K, (Scope, u32, Signal<T>)> = BTreeMap::new();
@@ -872,7 +770,10 @@ impl Element {
                 let mut inner = inner.borrow_mut();
                 if let Some(node) = inner.nodes.get(&id) {
                     let (layout, kind, old) = (node.layout, node.kind, node.appearance);
-                    let layout_style = style.native(kind);
+                    let stack_child = node
+                        .parent
+                        .is_some_and(|id| inner.nodes[&id].layout_kind == layout::Layout::Stack);
+                    let layout_style = style.native(kind, node.layout_kind, stack_child);
                     if inner.tree.style(layout).unwrap() != &layout_style {
                         inner.tree.set_style(layout, layout_style).unwrap();
                     }
@@ -916,6 +817,8 @@ macro_rules! ui {
     (@items $ui:ident;) => {};
     (@items $ui:ident; column($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.column($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
     (@items $ui:ident; row($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.row($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; grid($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.grid($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
+    (@items $ui:ident; stack($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.stack($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
     (@items $ui:ident; scroll($($styles:tt)*) { $($children:tt)* } $($rest:tt)*) => {{ $ui.scroll($crate::style!{$($styles)*}, |$ui| {$crate::ui!(@items $ui; $($children)*);}); $crate::ui!(@items $ui; $($rest)*); }};
     (@items $ui:ident; text($text:literal); $($rest:tt)*) => {{ $ui.text(|| $text.to_string()); $crate::ui!(@items $ui; $($rest)*); }};
     (@items $ui:ident; text($text:literal).style($style:expr); $($rest:tt)*) => {{ $ui.text(|| $text.to_string()).style($style); $crate::ui!(@items $ui; $($rest)*); }};
@@ -1044,6 +947,7 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         }
         let mut inner = ui.inner.borrow_mut();
         inner.outgoing = std::mem::take(&mut inner.pending);
+        inner.layout_awaiting_updates = false;
         inner.commands = inner.outgoing.iter().map(OwnedCommand::view).collect();
         *out = Commands {
             data: inner.commands.as_ptr(),
@@ -1140,7 +1044,22 @@ pub unsafe extern "C" fn eidos_ui_layout(
         if out.is_null() || !width.is_finite() || !height.is_finite() || width < 0. || height < 0. {
             return Err("invalid layout arguments".into());
         }
+        let viewport = ui.inner.borrow().viewport.clone();
+        let available = Viewport { width, height };
+        let viewport_changed = viewport.get() != available;
+        viewport.set(available);
         let mut inner = ui.inner.borrow_mut();
+        // Native measurement must see viewport-driven creations and property updates first.
+        inner.layout_awaiting_updates |=
+            viewport_changed && inner.pending.iter().any(|c| c.op <= 8);
+        if inner.layout_awaiting_updates {
+            inner.frames.clear();
+            *out = Frames {
+                data: inner.frames.as_ptr(),
+                len: 0,
+            };
+            return Ok(());
+        }
         let root = inner.nodes[&0].layout;
         let mut style = inner.tree.style(root).unwrap().clone();
         let size = Size {
@@ -1294,6 +1213,7 @@ pub unsafe extern "C" fn eidos_ui_layout(
 /// ```
 #[macro_export]
 macro_rules! style {
+    () => { $crate::Style::default() };
     (@fields $style:ident;) => {};
     (@fields $style:ident; android::elevation: $value:expr $(, $($rest:tt)*)?) => {{ $style.android_elevation=Some($value as f32); $crate::style!(@fields $style; $($($rest)*)?); }};
     (@fields $style:ident; macos::bezel_style: $value:expr $(, $($rest:tt)*)?) => {{ $style.macos_bezel_style=Some($value); $crate::style!(@fields $style; $($($rest)*)?); }};
@@ -1303,6 +1223,33 @@ macro_rules! style {
     (@assign $style:ident,foreground,$value:expr) => {$style.foreground=Some($crate::Color::from($value))};
     (@assign $style:ident,border_color,$value:expr) => {$style.border_color=Some($crate::Color::from($value))};
     (@assign $style:ident,enabled,$value:expr) => {$style.enabled=Some($value)};
+    (@assign $style:ident,min_width,$value:expr) => {$style.min_width=Some($value as f32)};
+    (@assign $style:ident,min_height,$value:expr) => {$style.min_height=Some($value as f32)};
+    (@assign $style:ident,max_width,$value:expr) => {$style.max_width=Some($value as f32)};
+    (@assign $style:ident,max_height,$value:expr) => {$style.max_height=Some($value as f32)};
+    (@assign $style:ident,gap_x,$value:expr) => {$style.gap_x=Some($value as f32)};
+    (@assign $style:ident,gap_y,$value:expr) => {$style.gap_y=Some($value as f32)};
+    (@assign $style:ident,padding_x,$value:expr) => {$style.padding_x=Some($value as f32)};
+    (@assign $style:ident,padding_y,$value:expr) => {$style.padding_y=Some($value as f32)};
+    (@assign $style:ident,left,$value:expr) => {$style.left=Some($value as f32)};
+    (@assign $style:ident,right,$value:expr) => {$style.right=Some($value as f32)};
+    (@assign $style:ident,top,$value:expr) => {$style.top=Some($value as f32)};
+    (@assign $style:ident,bottom,$value:expr) => {$style.bottom=Some($value as f32)};
+    (@assign $style:ident,align,$value:expr) => {$style.align=Some($value)};
+    (@assign $style:ident,align_self,$value:expr) => {$style.align_self=Some($value)};
+    (@assign $style:ident,justify,$value:expr) => {$style.justify=Some($value)};
+    (@assign $style:ident,justify_items,$value:expr) => {$style.justify_items=Some($value)};
+    (@assign $style:ident,justify_self,$value:expr) => {$style.justify_self=Some($value)};
+    (@assign $style:ident,align_content,$value:expr) => {$style.align_content=Some($value)};
+    (@assign $style:ident,wrap,$value:expr) => {$style.wrap=$value};
+    (@assign $style:ident,position,$value:expr) => {$style.position=$value};
+    (@assign $style:ident,grid_columns,$value:expr) => {$style.grid_columns=$value};
+    (@assign $style:ident,grid_rows,$value:expr) => {$style.grid_rows=$value};
+    (@assign $style:ident,grid_auto_column,$value:expr) => {$style.grid_auto_column=$value};
+    (@assign $style:ident,grid_auto_row,$value:expr) => {$style.grid_auto_row=$value};
+    (@assign $style:ident,grid_flow,$value:expr) => {$style.grid_flow=$value};
+    (@assign $style:ident,grid_column,$value:expr) => {$style.grid_column=$value};
+    (@assign $style:ident,grid_row,$value:expr) => {$style.grid_row=$value};
     (@assign $style:ident,width,$value:expr) => {$style.width=Some($value as f32)};
     (@assign $style:ident,height,$value:expr) => {$style.height=Some($value as f32)};
     (@assign $style:ident,font_size,$value:expr) => {$style.font_size=Some($value as f32)};
@@ -1360,6 +1307,7 @@ mod tests {
             )
             .style(|| style! {grow:1});
             let id = ui.inspect().iter().find(|n| n.kind == 2).unwrap().id;
+            commands(&mut ui);
             for height in [300., 500.] {
                 let mut frames = Frames::default();
                 assert_eq!(

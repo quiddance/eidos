@@ -393,6 +393,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
   }
   case EIDOS_UI_COLUMN:
   case EIDOS_UI_ROW:
+  case EIDOS_UI_STACK:
     n->widget = native_fixed_new();
     break;
   default:

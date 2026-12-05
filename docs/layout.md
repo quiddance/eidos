@@ -1,0 +1,104 @@
+# Layout
+
+Eidos computes geometry with Taffy and applies the resulting frames to native views. Rows, columns, grids and stacks use the same Rust layout code on every platform. Native text and controls supply their intrinsic measurements.
+
+## Rows and columns
+
+Use `row` for a horizontal flow and `column` for a vertical flow. `gap` sets spacing between children. `padding` adds space inside the container. `gap_x`, `gap_y`, `padding_x` and `padding_y` override the corresponding axis.
+
+```rust
+use eidos::{ui, Align, Justify, Ui, Wrap};
+
+fn actions(ui: &mut Ui) {
+    ui! {ui,
+        row(gap_x:12, gap_y:8, padding:16,
+            wrap:Wrap::Wrap, align:Align::Center, justify:Justify::End) {
+            button("Save", || {});
+            button("Cancel", || {});
+        }
+    }
+}
+```
+
+`align` positions children on the cross axis; `justify` distributes them on the main axis. `align_self` overrides cross-axis alignment for one child. `Wrap::Wrap` moves children to another line when space runs out; `Wrap::Reverse` reverses the order of those lines. The default is `Wrap::NoWrap`. `align_content` distributes multiple lines across the available cross-axis space.
+
+`width` and `height` request fixed logical dimensions. `min_width`, `max_width`, `min_height` and `max_height` constrain them. Unspecified dimensions use available space and native measurement. `grow` distributes spare flex space; `shrink` permits a flex item to shrink. Avoid fixed heights for text or native controls whose measurements change with content, font settings or available width.
+
+## Grids
+
+`grid` places children in tracks. `grid_columns` and `grid_rows` are vectors of `GridTrack`, so the track count can change reactively. Auto placement fills rows by default and creates more rows as needed.
+
+```rust
+use eidos::{ui, GridPlacement, GridTrack, Ui};
+
+fn summary(ui: &mut Ui) {
+    ui! {ui,
+        grid(gap:12, grid_columns:vec![GridTrack::points(160.), GridTrack::fraction(1.)]) {
+            text("Summary").style(|| eidos::style! {
+                grid_column:GridPlacement::span(2)
+            });
+            text("Name");
+            text("Ada");
+        }
+    }
+}
+```
+
+`GridTrack::points(n)` fixes a track's size. `GridTrack::fraction(n)` shares remaining space according to its weight, with a zero minimum so intrinsic content cannot force the track wider. `GridTrack::default()` uses automatic sizing. `GridTrack::minmax(min, max)` accepts `TrackSize::Auto`, `MinContent`, `MaxContent` or `Points`; `Fraction` is also allowed as the maximum. A fractional minimum is invalid.
+
+`GridPlacement::span(n)` lets auto placement choose the starting line. `GridPlacement::at(start, span)` selects a one-based line. Apply placements through `grid_column` and `grid_row` on the child. Spans must be positive and fit within Taffy's signed 16-bit grid-line range, as must explicit track counts.
+
+`grid_flow` selects `GridFlow::Row`, `Column`, `RowDense` or `ColumnDense`. Dense placement fills earlier gaps and can change visual order; declaration and accessibility order remain unchanged. `grid_auto_column` and `grid_auto_row` size implicit tracks. Grid children use `align` and `align_self` vertically, and `justify_items` and `justify_self` horizontally.
+
+Use `for_each_keyed_layout(Layout::Grid, style, items, key, render)` for changing collections. Each keyed render scope is one grid item; apply its span or item constraints with `ui.style(...)` inside `render`. The returned holder accepts reactive track styles. Reordering retained keys preserves their controls, local signals and subscriptions; removing a key disposes its scope. `Layout::Column`, `Row` and `Stack` use the same keyed API. `for_each_keyed` remains the column shorthand.
+
+## Stacks and absolute positioning
+
+`stack` overlays its children in one grid cell. In-flow children contribute to the stack's intrinsic size. Later children paint above earlier children, including after keyed reordering. Use `align_self` and `justify_self` to position a child within the shared cell.
+
+```rust
+use eidos::{ui, Position, Ui};
+
+fn preview(ui: &mut Ui) {
+    ui! {ui,
+        stack() {
+            text("A preview with an overlay");
+            text("New").style(|| eidos::style! {
+                position:Position::Absolute, top:4, right:4
+            });
+        }
+    }
+}
+```
+
+`Position::Absolute` removes a child from normal flow. `left`, `right`, `top` and `bottom` position it in the parent; opposing offsets can determine an otherwise automatic dimension. Absolute children do not expand the parent's intrinsic size. The default, `Position::Relative`, keeps the child in flow while allowing positional offsets. Offsets can be negative but must be finite.
+
+A stack arranges ordinary views. Each native control retains its normal input and accessibility behavior. Ensure overlapping controls remain usable and that essential content is not obscured.
+
+## Responsive styles
+
+`Ui::viewport()` returns a read-only `Memo<Viewport>` with the native root's available width and height in logical pixels. The initial value comes from `Ui::new`; the host replaces it with actual available geometry before layout. Repeating layout at the same size does not notify subscribers again.
+
+```rust
+use eidos::{style, GridTrack, Style, Ui};
+
+fn responsive(ui: &mut Ui) {
+    let viewport = ui.viewport();
+    let grid = ui.grid(Style::default(), |ui| {
+        ui.text(|| "First".into());
+        ui.text(|| "Second".into());
+    });
+    grid.style(move || style! {
+        gap:12,
+        grid_columns:vec![GridTrack::fraction(1.); if viewport.get().width < 520. { 1 } else { 2 }]
+    });
+}
+```
+
+Use the viewport for application breakpoints. It describes the host's root, not an individual component's bounds. Embedded hosts report the size supplied by their owner. Native safe-area handling remains part of the platform host.
+
+A reactive style is a complete snapshot. Include every property that should remain set; omitted properties return to their defaults. Calling `.style()` does not change a container's layout kind: a grid remains a grid and a stack remains a stack. Use conditional views when switching between different container kinds.
+
+`Style` is cloneable. Grid track vectors allocate when populated; ordinary row and column styles do not allocate track storage. Size, spacing and track lengths must be finite and nonnegative. Minimum dimensions cannot exceed their matching maximums. Fractional track weights must be positive. Invalid styles are rejected when applied.
+
+The [Layout Lab example](../examples/rust-layout-lab/README.md) combines responsive grids, spanning, wrapping and an absolute overlay with native controls.

@@ -6,6 +6,8 @@ Eidos keeps application state and layout in Rust. The native host owns platform 
 
 `eidos_ui_updates` returns an ordered array of commands. Each command has a numeric operation and view ID, fixed-size properties, and borrowed byte slices for text. Text is UTF-8 with an explicit length. The bridge does not serialize application state or interpret JSON.
 
+Grid geometry uses ordinary container views. `EIDOS_UI_STACK` also creates a native container, with later children above earlier children. Hosts preserve this stacking order when applying `EIDOS_MOVE`.
+
 Creation commands arrive before their children. Removal commands arrive after their children. A move changes a view's position among siblings while retaining the native object. Removed IDs are never reused within an application instance.
 
 Appearance commands contain a complete property snapshot and presence mask. A cleared bit restores the corresponding native default. Shared colors use packed RGBA values; platform-specific fields apply only to their named backend.
@@ -17,6 +19,8 @@ Apply the complete batch before calling another mutating bridge function. The re
 Native button, text-edit, and toggle events call `eidos_ui_event`. Rust validates the view and event type, updates the relevant state, and queues any resulting property changes. The host drains those changes and asks for layout.
 
 `eidos_ui_layout` uses Taffy and a native measurement callback. It returns changed frames in logical pixels, relative to the application's root. A native view nested under another native view subtracts its parent's origin when applying its frame. Scroll hosts also account for their current offset.
+
+Viewport subscribers run before layout borrows the tree. If they create, remove or change native views, layout returns an empty frame batch until the host drains and applies those commands. Continue the normal update/layout loop before measuring the new view tree. Pure geometry changes can be resolved in the same layout call.
 
 The host invalidates measurements when system font metrics or scale change. An unchanged layout returns an empty frame batch. Idle applications do not need to poll the bridge each frame.
 

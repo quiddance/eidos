@@ -52,12 +52,13 @@ Use shared properties such as `font_size`, `background`, and `radius` to style c
 
 ## Explore the apps
 
-Use the [interactive app guide](examples/README.md) to build the ten-app review set, install it on simulators, and open the apps on each platform.
+Use the [interactive app guide](examples/README.md) to build the interactive review set, install it on simulators, and open the apps on each platform.
 
 | App | What to try |
 | --- | --- |
 | [Hello](examples/rust-hello) | Build a small app with a native label and button |
 | [Layout](examples/rust-layout) | Arrange rows and columns with spacing and flexible widths |
+| [Layout Lab](examples/rust-layout-lab) | Resize responsive grids, change spans, wrap rows and position overlays |
 | [Strings](examples/rust-strings) | Edit Unicode text and display punctuation literally |
 | [Tasks](examples/rust-task-manager) | Add and edit tasks, filter them, change completion, and reorder retained rows |
 | [Profile form](examples/rust-form) | Validate input, reveal optional fields, submit a typed value, and reset a batch of fields |

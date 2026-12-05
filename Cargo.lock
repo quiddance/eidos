@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-layout-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-native-bench"
 version = "0.1.0"
 dependencies = [

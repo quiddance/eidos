@@ -15,7 +15,7 @@ source = Path(sys.argv[1]).resolve()
 serial = sys.argv[2]
 identifier = json.loads((source / 'eidos-build.json').read_text(encoding='utf-8'))['identifier']
 mode = sys.argv[3] if len(sys.argv) > 3 else 'tasks'
-class_name = {'tasks': 'TasksInstrumentation', 'appearance': 'AppearanceInstrumentation', 'features': 'VirtualDrawingInstrumentation', 'integration': 'NativeIntegrationInstrumentation', 'services': 'SystemServicesInstrumentation'}[mode]
+class_name = {'tasks': 'TasksInstrumentation', 'appearance': 'AppearanceInstrumentation', 'features': 'VirtualDrawingInstrumentation', 'integration': 'NativeIntegrationInstrumentation', 'services': 'SystemServicesInstrumentation', 'layout': 'LayoutInstrumentation'}[mode]
 with tempfile.TemporaryDirectory(prefix='eidos-android-test-') as directory:
     build = Path(directory)
     classes = build / 'classes'; classes.mkdir()

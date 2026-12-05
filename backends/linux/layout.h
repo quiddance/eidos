@@ -6,6 +6,7 @@
 typedef struct {
   double x, y;
   int width, height;
+  gboolean assigned;
 } NativeRect;
 typedef struct {
   GtkWidget parent;
@@ -42,6 +43,8 @@ static void fixed_allocate(GtkWidget *widget, int width, int height,
   for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
        child = gtk_widget_get_next_sibling(child)) {
     NativeRect *r = native_rect(child);
+    if (!r->assigned)
+      continue;
     graphene_point_t point =
         GRAPHENE_POINT_INIT(r->x - inset.left, r->y - inset.top);
     gtk_widget_allocate(child, r->width, r->height, -1,
@@ -89,9 +92,9 @@ static void native_place(GtkWidget *widget, double x, double y, int width,
                          int height) {
   NativeRect *r = native_rect(widget);
   gboolean size_changed = r->width != width || r->height != height;
-  if (!size_changed && r->x == x && r->y == y)
+  if (r->assigned && !size_changed && r->x == x && r->y == y)
     return;
-  *r = (NativeRect){x, y, MAX(0, width), MAX(0, height)};
+  *r = (NativeRect){x, y, MAX(0, width), MAX(0, height), TRUE};
   if (size_changed &&
       G_TYPE_CHECK_INSTANCE_TYPE(widget, eidos_fixed_get_type()))
     gtk_widget_queue_resize(widget);

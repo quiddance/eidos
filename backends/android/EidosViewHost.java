@@ -302,6 +302,7 @@ public final class EidosViewHost extends ContextWrapper {
         break;
       case 0:
       case 1:
+      case 10:
         node.view = new NativeContainer(this);
         break;
       default:

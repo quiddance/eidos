@@ -526,7 +526,7 @@ void EidosHost::create(const EidosCommand &c) {
   DWORD style = WS_CHILD | WS_VISIBLE;
   if (c.kind == EIDOS_UI_VIRTUAL_LIST)
     style |= WS_TABSTOP;
-  if (c.kind < 2 ||
+  if (c.kind < 2 || c.kind == EIDOS_UI_STACK ||
       (c.kind == EIDOS_UI_SCROLL || c.kind == EIDOS_UI_VIRTUAL_LIST))
     style |= WS_CLIPCHILDREN;
   const wchar_t *type = L"EidosContainer";
@@ -570,7 +570,7 @@ void EidosHost::create(const EidosCommand &c) {
     view = native.view;
     SetWindowLongPtrW(view, GWLP_ID, (LONG_PTR)(c.id + 100));
   } else {
-    view = CreateWindowExW(c.kind < 2 || (c.kind == EIDOS_UI_SCROLL ||
+    view = CreateWindowExW(c.kind < 2 || c.kind == EIDOS_UI_STACK || (c.kind == EIDOS_UI_SCROLL ||
                                           c.kind == EIDOS_UI_VIRTUAL_LIST)
                                ? WS_EX_CONTROLPARENT
                                : 0,
@@ -580,8 +580,11 @@ void EidosHost::create(const EidosCommand &c) {
   }
   if (!view)
     std::abort();
+  if (c.parent >= 0 && lookup(c.parent).kind == EIDOS_UI_STACK)
+    SetWindowPos(view, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   SetPropW(view, L"EidosNode", (HANDLE)(UINT_PTR)(c.id + 1));
-  if (c.kind < 2 || (c.kind >= EIDOS_UI_SCROLL && c.kind <= EIDOS_UI_CANVAS))
+  if (c.kind < 2 || c.kind == EIDOS_UI_STACK || (c.kind >= EIDOS_UI_SCROLL && c.kind <= EIDOS_UI_CANVAS))
     SetWindowLongPtrW(view, GWLP_USERDATA, (LONG_PTR)this);
   if (c.kind == EIDOS_UI_INPUT || c.kind == EIDOS_UI_CANVAS ||
       c.kind == EIDOS_UI_EXTENSION) {
@@ -641,6 +644,8 @@ static EidosUiSize measureImpl(void *context, uint32_t id, float width,
   (void)height;
   auto *host = (EidosHost *)context;
   auto &n = host->lookup(id);
+  if (n.kind == EIDOS_UI_COLUMN || n.kind == EIDOS_UI_ROW || n.kind == EIDOS_UI_STACK)
+    return {0, 0};
   if (n.kind == EIDOS_UI_EXTENSION)
     return n.native.measure(n.native.state, width, height);
   float scale = GetDpiForWindow(host->root) / 96.f;
@@ -932,6 +937,21 @@ void EidosHost::flush() {
       }
       auto &n = lookup(c.id);
       if (c.op == EIDOS_MOVE) {
+        if (n.parent >= 0 && lookup(n.parent).kind == EIDOS_UI_STACK) {
+          std::vector<HWND> siblings;
+          for (HWND child = GetWindow(GetParent(n.view), GW_CHILD); child;
+               child = GetWindow(child, GW_HWNDNEXT)) {
+            if (child != n.view)
+              siblings.push_back(child);
+          }
+          // Stack indices are bottom-first; ordinary containers keep native tab order.
+          HWND above = c.index < siblings.size()
+                           ? siblings[siblings.size() - 1 - c.index]
+                           : HWND_TOP;
+          SetWindowPos(n.view, above, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+          continue;
+        }
         HWND parent = GetParent(n.view), previous = HWND_TOP;
         HWND child = GetWindow(parent, GW_CHILD);
         uint32_t index = 0;

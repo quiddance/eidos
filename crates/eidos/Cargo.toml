@@ -13,3 +13,7 @@ serde_json = "1"
 [[example]]
 name = "closing_failure"
 crate-type = ["staticlib"]
+
+[[example]]
+name = "layout_order"
+crate-type = ["staticlib"]
