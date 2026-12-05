@@ -60,7 +60,7 @@ def main():
                     if args.device:
                         run('adb', '-s', args.device, 'install', '-r', artifact)
                         launch = ['adb', '-s', args.device, 'shell', 'am', 'start', '-n', f'{identifier}/dev.eidos.EidosHost']
-            catalog = [entry for entry in catalog if entry['app'] != app]
+            catalog = [entry for entry in catalog if entry.get('app') != app]
             catalog.append(dict(app=app, title=title, identifier=identifier, artifact=str(artifact), launch=launch))
             print(f'Ready: {artifact}', flush=True)
     (destination / 'catalog.json').write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8')
