@@ -73,13 +73,17 @@ private final class OwnedInputResponder: UIView {
     else { (view as! UIButton).sendActions(for: .touchUpInside) }
     #endif
   }
-  for _ in 0..<40 {
-    if ready() { break }
-    try await Task.sleep(nanoseconds: 50_000_000)
+  let manualActivation = CommandLine.arguments.contains("--wait-for-activation")
+  let waitSeconds: Double = manualActivation ? 300 : 2
+  let deadline = ProcessInfo.processInfo.systemUptime + waitSeconds
+  if manualActivation { diagnostics("WAITING for normal activation (up to 300 seconds)") }
+  while !ready() && ProcessInfo.processInfo.systemUptime < deadline {
+    let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+    try await Task.sleep(nanoseconds: UInt64(min(0.05, remaining) * 1_000_000_000))
   }
   guard ready() else {
     diagnostics("BLOCKED normal activation not ready")
-    throw NSError(domain: "EidosFocusFixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Normal activation refused or not ready within two seconds"])
+    throw NSError(domain: "EidosFocusFixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Normal activation refused or not ready within \(Int(waitSeconds)) seconds"])
   }
   diagnostics("READY")
   try await settle()
