@@ -120,7 +120,10 @@ static void acceptPicker(EidosHost *host, const std::wstring &path, const wchar_
       if (SUCCEEDED(hr)) hr = findNamedControl(automation.Get(), root.Get(), L"File name:", UIA_EditControlTypeId, &edit);
       if (SUCCEEDED(hr) && !edit) hr = E_NOINTERFACE;
       if (SUCCEEDED(hr)) hr = edit->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value));
-      if (SUCCEEDED(hr)) hr = value->SetValue(path.c_str());
+      BSTR ownedPath = SysAllocStringLen(path.data(), (UINT)path.size());
+      if (SUCCEEDED(hr) && !ownedPath) hr = E_OUTOFMEMORY;
+      if (SUCCEEDED(hr)) hr = value->SetValue(ownedPath);
+      if (ownedPath) SysFreeString(ownedPath);
       BSTR actual = nullptr;
       if (SUCCEEDED(hr)) hr = value->get_CurrentValue(&actual);
       if (SUCCEEDED(hr) && (!actual || path != actual)) hr = E_FAIL;
