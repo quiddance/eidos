@@ -117,6 +117,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-interaction-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-keyboard-lab"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +213,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-task-manager"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-transfer-lab"
 version = "0.1.0"
 dependencies = [
  "eidos",

@@ -60,6 +60,8 @@ struct EidosHost {
   struct EidosFocus *focus;
   struct EidosShortcuts *shortcuts;
   struct EidosMenus *menus;
+  struct EidosInteractions *interactions;
+  struct TransferHub *transfers;
   gboolean managed;
   EidosUi *app;
   GtkWidget *root;
@@ -173,6 +175,8 @@ static void schedule(EidosHost *h);
 #include "shortcuts.h"
 #include "menus.h"
 #include "application_windows.h"
+#include "interactions.h"
+#include "transfers.h"
 static void virtual_sync(Node *n);
 static void layout(EidosHost *h) {
   int width = gtk_widget_get_width(h->root),
@@ -244,59 +248,6 @@ static void canvas_draw(GtkDrawingArea *area, cairo_t *cr, int width,
 static uint32_t modifiers(GdkModifierType value) {
   return (value & GDK_SHIFT_MASK ? 1 : 0) | (value & GDK_CONTROL_MASK ? 2 : 0) |
          (value & GDK_ALT_MASK ? 4 : 0) | (value & GDK_META_MASK ? 8 : 0);
-}
-static void pointer(Node *n, uint32_t phase, double x, double y,
-                    GtkEventController *controller) {
-  EidosHost *h = n->host;
-  if (h->applying || !gtk_widget_is_sensitive(n->widget)) {
-    n->pointer_down = FALSE;
-    return;
-  }
-  GdkModifierType state =
-      gtk_event_controller_get_current_event_state(controller);
-  uint32_t buttons = (state & GDK_BUTTON1_MASK ? 1 : 0) |
-                     (state & GDK_BUTTON3_MASK ? 2 : 0) |
-                     (state & GDK_BUTTON2_MASK ? 4 : 0);
-  check(h, eidos_ui_pointer(h->app, n->id, phase, 0, x, y, buttons,
-                            modifiers(state)));
-  flush(h);
-}
-static void drag_begin(GtkGestureDrag *g, double x, double y, gpointer data) {
-  Node *n = data;
-  n->pointer_down = TRUE;
-  n->pointer_x = x;
-  n->pointer_y = y;
-  gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
-  pointer(n, EIDOS_POINTER_DOWN, x, y, GTK_EVENT_CONTROLLER(g));
-}
-static void drag_update(GtkGestureDrag *g, double x, double y, gpointer data) {
-  Node *n = data;
-  pointer(n, EIDOS_POINTER_MOVE, n->pointer_x + x, n->pointer_y + y,
-          GTK_EVENT_CONTROLLER(g));
-}
-static void drag_end(GtkGestureDrag *g, double x, double y, gpointer data) {
-  Node *n = data;
-  if (!n->pointer_down)
-    return;
-  n->pointer_down = FALSE;
-  pointer(n, EIDOS_POINTER_UP, n->pointer_x + x, n->pointer_y + y,
-          GTK_EVENT_CONTROLLER(g));
-}
-static void motion(GtkEventControllerMotion *c, double x, double y,
-                   gpointer data) {
-  Node *n = data;
-  if (!n->pointer_down)
-    pointer(n, EIDOS_POINTER_HOVER, x, y, GTK_EVENT_CONTROLLER(c));
-}
-static void leave(GtkEventControllerMotion *c, gpointer data) {
-  pointer(data, EIDOS_POINTER_LEAVE, 0, 0, GTK_EVENT_CONTROLLER(c));
-}
-static void cancelled(GtkGesture *g, GdkEventSequence *sequence,
-                      gpointer data) {
-  (void)sequence;
-  Node *n = data;
-  n->pointer_down = FALSE;
-  pointer(n, EIDOS_POINTER_CANCEL, 0, 0, GTK_EVENT_CONTROLLER(g));
 }
 static void adjustment_changed(GtkAdjustment *adjustment, gpointer data) {
   Node *n = data;
@@ -399,17 +350,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
     n->widget = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(n->widget), canvas_draw, n,
                                    NULL);
-    GtkGesture *click = gtk_gesture_drag_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
-    g_signal_connect(click, "drag-begin", G_CALLBACK(drag_begin), n);
-    g_signal_connect(click, "drag-update", G_CALLBACK(drag_update), n);
-    g_signal_connect(click, "drag-end", G_CALLBACK(drag_end), n);
-    g_signal_connect(click, "cancel", G_CALLBACK(cancelled), n);
-    gtk_widget_add_controller(n->widget, GTK_EVENT_CONTROLLER(click));
-    GtkEventController *move = gtk_event_controller_motion_new();
-    g_signal_connect(move, "motion", G_CALLBACK(motion), n);
-    g_signal_connect(move, "leave", G_CALLBACK(leave), n);
-    gtk_widget_add_controller(n->widget, move);
+    if (!h->interactions) h->interactions = interactions_create(h);
+    interactions_canvas(h->interactions, n);
     gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
                                    GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
     break;
@@ -452,6 +394,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
 }
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
+  transfers_remove(h->transfers,id);
+  interactions_remove(h->interactions,id);
   menus_remove_node(h->menus,n);
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
@@ -584,6 +528,14 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op >= 26 && c->op <= 29) {
+        if (!h->transfers) h->transfers = transfers_create(h);
+        transfers_command(h->transfers,c); continue;
+      }
+      if (c->op == 24 || c->op == 25) {
+        if (!h->interactions) h->interactions = interactions_create(h);
+        interactions_command(h->interactions,c); continue;
+      }
       if (c->op >= 21 && c->op <= 23) { window_command(h,c); continue; }
       if (c->op >= 17 && c->op <= 20) {
         if (!h->menus) h->menus=menus_create(h);
@@ -680,6 +632,8 @@ static void flush(EidosHost *h) {
   h->settling = FALSE;
   images_drain(h->images);
   focus_schedule(h->focus);
+  transfers_schedule(h->transfers);
+  interactions_schedule(h->interactions);
   shortcuts_schedule(h->shortcuts);
 }
 static void virtual_sync(Node *n) {
@@ -743,6 +697,8 @@ static gboolean pump(gpointer context) {
   flush(h);
   h->pumping = FALSE;
   focus_schedule(h->focus);
+  transfers_schedule(h->transfers);
+  interactions_schedule(h->interactions);
   shortcuts_schedule(h->shortcuts);
   return G_SOURCE_REMOVE;
 }
@@ -836,6 +792,8 @@ int eidos_host_destroy(EidosHost *h) {
       managed_owner=g_object_ref(GTK_WINDOW(owner_window));
     }
   }
+  transfers_close(h->transfers); h->transfers=NULL;
+  interactions_close(h->interactions); h->interactions=NULL;
   menus_close(h->menus); h->menus=NULL;
   shortcuts_close(h->shortcuts); h->shortcuts = NULL;
   focus_close(h->focus); h->focus = NULL;
@@ -893,6 +851,8 @@ void eidos_host_drain(EidosHost *h) {
     flush(h);
     h->pumping = FALSE;
     focus_schedule(h->focus);
+  transfers_schedule(h->transfers);
+  interactions_schedule(h->interactions);
   shortcuts_schedule(h->shortcuts);
   }
 }

@@ -142,7 +142,8 @@ final class NativeDrawing {
 }
 #if os(macOS)
   final class NativeCanvas: NSView {
-    var enabled = true
+    lazy var input=NativeCanvasInput(self)
+    var enabled = true { didSet { if !enabled { input.cancel() } } }
     let drawing = NativeDrawing()
     var pointer: ((UInt32, UInt64, CGPoint, UInt32, UInt32) -> Void)?
     override var isFlipped: Bool { true }
@@ -161,6 +162,8 @@ final class NativeDrawing {
     }
     func emit(_ event: NSEvent, _ phase: UInt32) {
       guard enabled else { return }
+      input.mouse(event,phase)
+      if input.pointer != nil{return}
       let f = event.modifierFlags
       let modifiers: UInt32 =
         (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0)
@@ -169,6 +172,8 @@ final class NativeDrawing {
         phase, 0, convert(event.locationInWindow, from: nil),
         UInt32(NSEvent.pressedMouseButtons & 7), modifiers)
     }
+    override func viewDidMoveToWindow(){super.viewDidMoveToWindow();if window == nil{input.cancel()}}
+    override func scrollWheel(with event:NSEvent){input.wheel(event);if input.flags & 1 == 0{super.scrollWheel(with:event)}}
     override func mouseDown(with e: NSEvent) {
       window?.makeFirstResponder(self)
       emit(e, 0)
@@ -186,6 +191,8 @@ final class NativeDrawing {
   }
 #else
   final class NativeCanvas: UIView {
+    lazy var input=NativeCanvasInput(self)
+    override var isUserInteractionEnabled: Bool { didSet { if !isUserInteractionEnabled { input.cancel() } } }
     let drawing = NativeDrawing()
     var pointer: ((UInt32, UInt64, CGPoint, UInt32, UInt32) -> Void)?
     override init(frame: CGRect) {
@@ -201,11 +208,15 @@ final class NativeDrawing {
       drawing.paint(UIGraphicsGetCurrentContext()!, bounds: bounds)
     }
     @objc func hover(_ gesture: UIHoverGestureRecognizer) {
+      if input.pointer != nil{input.send(NativePointerSample(phase:gesture.state == .ended || gesture.state == .cancelled ? 5:4,device:1,contact:0,time:ProcessInfo.processInfo.systemUptime,point:gesture.location(in:self)));return}
       pointer?(
         gesture.state == .ended || gesture.state == .cancelled ? 5 : 4, 0,
         gesture.location(in: self), 0, 0)
     }
+    override func didMoveToWindow(){super.didMoveToWindow();if window == nil{input.cancel()}}
     func emit(_ touches: Set<UITouch>, _ phase: UInt32) {
+      input.touches(touches,phase)
+      if input.pointer != nil{return}
       for touch in touches {
         pointer?(
           phase, UInt64(UInt(bitPattern: Unmanaged.passUnretained(touch).toOpaque())),

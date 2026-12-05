@@ -556,7 +556,7 @@ fn selected_name(name: &str) -> bool {
         && name.len() <= FILE_NAME_LIMIT
         && !name.contains(['\0', '/', '\\'])
 }
-fn validate_export_name(name: &str) -> Result<(), SystemError> {
+pub(super) fn validate_export_name(name: &str) -> Result<(), SystemError> {
     let base = name.split('.').next().unwrap_or("").to_uppercase();
     let device = matches!(
         base.as_str(),

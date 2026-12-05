@@ -330,6 +330,7 @@ pub unsafe extern "C" fn eidos_ui_lifecycle(app: *mut Ui, event: u32) -> i32 {
             dispatcher.close();
             shortcuts::close(&ui.inner);
             menus::close(&ui.inner);
+            interactions::close(&ui.inner);
             windows::opener_closed(&ui.inner);
             focus::close(&ui.inner);
         }

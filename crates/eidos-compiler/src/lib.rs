@@ -248,6 +248,7 @@ pub fn build_rust(
                 "android:name=\".EidosHost\"",
                 "android:name=\"dev.eidos.EidosHost\" android:resizeableActivity=\"true\"",
             )
+            .replace("</application>", &format!("<provider android:name=\"dev.eidos.EidosDragProvider\" android:authorities=\"{}.eidos.drag\" android:exported=\"false\" android:grantUriPermissions=\"true\"/></application>", app.identifier()))
             .replace(
                 "android:label=\"Eidos\"",
                 "android:label=\"@string/eidos_app_title\"",
@@ -333,6 +334,9 @@ mod rust_project_tests {
             assert!(out.join(dialogs_source).is_file());
             let header = std::fs::read_to_string(out.join("eidos_ui.h")).unwrap();
             for export in [
+                "eidos_ui_pointer_v2",
+                "eidos_ui_gesture",
+                "eidos_ui_transfer",
                 "eidos_ui_menu",
                 "eidos_window_claim",
                 "eidos_ui_window_token",
@@ -361,7 +365,33 @@ mod rust_project_tests {
                 assert!(out.join("images.h").is_file());
             }
             assert!(!out.join("generated_app.c").exists());
+            if matches!(target, Target::Macos | Target::Ios | Target::Ipados) {
+                assert!(out.join("NativeInteractionEvents.swift").is_file());
+            }
             if target == Target::Android {
+                let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+                assert_eq!(
+                    manifest
+                        .matches("android:name=\"dev.eidos.EidosDragProvider\"")
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    manifest
+                        .matches("android:authorities=\"dev.eidos.tasks.eidos.drag\"")
+                        .count(),
+                    1
+                );
+                assert!(manifest
+                    .contains("android:exported=\"false\" android:grantUriPermissions=\"true\""));
+                for source in [
+                    "NativeInteractionEvents.java",
+                    "NativeTransfers.java",
+                    "NativeTransferData.java",
+                    "EidosDragProvider.java",
+                ] {
+                    assert!(out.join(source).is_file(), "missing {source}");
+                }
                 assert!(std::fs::read_to_string(out.join("AndroidManifest.xml"))
                     .unwrap()
                     .contains("package=\"dev.eidos.tasks\""));

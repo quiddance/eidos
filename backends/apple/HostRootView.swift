@@ -4,7 +4,12 @@ import Foundation
   final class HostRootView: NSView {
     var environmentChanged: (() -> Void)?
     var focusWindowChanged: (() -> Void)?
+    weak var transfers:NativeTransfers?
     override var isFlipped: Bool { true }
+    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation{transfers?.macOperation(sender) ?? []}
+    override func draggingUpdated(_ sender:NSDraggingInfo)->NSDragOperation{transfers?.macOperation(sender) ?? []}
+    override func prepareForDragOperation(_ sender:NSDraggingInfo)->Bool{transfers?.macOperation(sender) == .copy}
+    override func performDragOperation(_ sender:NSDraggingInfo)->Bool{transfers?.macDrop(sender) ?? false}
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
       environmentChanged?()

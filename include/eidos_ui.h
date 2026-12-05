@@ -146,6 +146,13 @@ int32_t eidos_ui_invalidate_measurements(EidosUi *app);
  * pressed pointer through up/cancel; buttons bits primary=1, secondary=2, middle=4;
  * modifier bits shift=1, control=2, alt=4, meta=8. */
 int32_t eidos_ui_scroll(EidosUi *app, uint32_t id, double offset, float width, float height);
+/* Versioned bounded interaction payloads; see native-interactions-contract.md. */
+enum { EIDOS_SET_GESTURES=24, EIDOS_REMOVE_GESTURES=25,
+       EIDOS_SET_DRAG_SOURCE=26, EIDOS_SET_DROP_TARGET=27,
+       EIDOS_REMOVE_DRAG_SOURCE=28, EIDOS_REMOVE_DROP_TARGET=29 };
+int32_t eidos_ui_pointer_v2(EidosUi *app, EidosBytes payload);
+int32_t eidos_ui_gesture(EidosUi *app, EidosBytes payload);
+int32_t eidos_ui_transfer(EidosUi *app, EidosBytes payload);
 int32_t eidos_ui_pointer(EidosUi *app, uint32_t id, uint32_t phase, uint64_t pointer_id,
                         float x, float y, uint32_t buttons, uint32_t modifiers);
 /* Extension CREATE carries initial properties. SET_EXTENSION replaces them.

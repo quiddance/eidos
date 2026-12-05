@@ -11,6 +11,7 @@ final class NativeCanvas extends View {
     void send(int phase, long id, float x, float y, int buttons, int modifiers);
   }
   Pointer pointer;
+  final NativeCanvasInput input=new NativeCanvasInput(this);
   int[] operations = new int[0], colors = new int[0];
   float[] arguments = new float[0];
   String[] texts = new String[0];
@@ -139,7 +140,11 @@ final class NativeCanvas extends View {
     canvas.restoreToCount(saved);
   }
   @Override
-  public boolean onHoverEvent(MotionEvent e) {
+  protected void onDetachedFromWindow(){input.cancel();super.onDetachedFromWindow();}
+  @Override public void setEnabled(boolean value){if(!value&&input!=null)input.cancel();super.setEnabled(value);}
+  @Override public boolean onGenericMotionEvent(MotionEvent e){boolean handled=input.generic(e);return handled||super.onGenericMotionEvent(e);}
+  @Override public boolean onHoverEvent(MotionEvent e) {
+    if(input.sink!=null)return input.generic(e);
     if (pointer == null || !isEnabled())
       return false;
     float density = getResources().getDisplayMetrics().density;
@@ -150,6 +155,7 @@ final class NativeCanvas extends View {
   }
   @Override
   public boolean onTouchEvent(MotionEvent e) {
+    if(input.sink!=null)return input.touch(e);
     if (!isEnabled() || pointer == null)
       return false;
     int action = e.getActionMasked(), index = e.getActionIndex();

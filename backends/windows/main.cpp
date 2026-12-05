@@ -15,6 +15,8 @@
 #include "environment.h"
 #include "focus.h"
 #include "shortcuts.h"
+#include "interactions.h"
+#include "transfers.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -375,6 +377,16 @@ static LRESULT CALLBACK containerProcImpl(HWND window, UINT message,
       }
     }
   }
+  if (host && (message == WM_POINTERDOWN || message == WM_POINTERUPDATE ||
+      message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED ||
+      message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL)) {
+    UINT_PTR token=(UINT_PTR)GetPropW(window,L"EidosNode");
+    if (token && host->lookup((uint32_t)(token-1)).kind==EIDOS_UI_CANVAS) {
+      if (!host->interactions) host->interactions=std::make_shared<eidos_interactions::Coordinator>(host);
+      auto interactions=host->interactions;
+      if (interactions->input((uint32_t)(token-1),message,wparam,lparam)) return 0;
+    }
+  }
   if (host && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN ||
                message == WM_MBUTTONDOWN || message == WM_LBUTTONUP ||
                message == WM_RBUTTONUP || message == WM_MBUTTONUP ||
@@ -505,6 +517,10 @@ void EidosHost::shutdown() noexcept {
   if (menus) menus->close();
   menus.reset();
   if (services) services->close();
+  if (transfers) transfers->close();
+  transfers.reset();
+  if (interactions) interactions->close();
+  interactions.reset();
   if (shortcuts) shortcuts->close();
   shortcuts.reset();
   if (focus) focus->close();
@@ -688,6 +704,8 @@ void EidosHost::remove(const EidosCommand *commands, size_t count) {
   for (size_t i = 0; i < count; i++)
     removed.insert(commands[i].id);
   if (menus) for (size_t i = 0; i < count; ++i) menus->removeNode(commands[i].id);
+  if (transfers) for(size_t i=0;i<count;++i) transfers->remove(commands[i].id);
+  if (interactions) for(size_t i=0;i<count;++i) interactions->remove(commands[i].id);
   if (shortcuts) for (size_t i = 0; i < count; ++i) shortcuts->removeNode(commands[i].id);
   for (size_t i = 0; i < count; i++)
     disposeExtension(lookup(commands[i].id));
@@ -811,6 +829,8 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
           NAN}; // Rust reports invalid measurement after the callback returns.
 }
 void EidosHost::place(Node &n) {
+  if(n.kind==EIDOS_UI_CANVAS && (n.frame.width<=0 || n.frame.height<=0) && interactions){auto canvas=interactions->canvases.find(n.id);if(canvas!=interactions->canvases.end())interactions->cancel(*canvas->second);}
+
   float scale = GetDpiForWindow(root) / 96.f;
   float x = n.frame.x, y = n.frame.y;
   if (n.parent >= 0) {
@@ -987,6 +1007,14 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op>=26 && c.op<=29) {
+        if (!transfers) transfers=std::make_shared<eidos_transfers::Coordinator>(this);
+        transfers->capture(c);continue;
+      }
+      if (c.op==24 || c.op==25) {
+        if (!interactions) interactions=std::make_shared<eidos_interactions::Coordinator>(this);
+        interactions->capture(c); continue;
+      }
       if (c.op >= 21 && c.op <= 23) { captureWindowCommand(this, c); continue; }
       if (c.op >= 17 && c.op <= 20) {
         if (!menus) menus = std::make_shared<eidos_menus::Coordinator>(this);
@@ -1093,6 +1121,8 @@ void EidosHost::flush() {
   settling = false;
   if (images) images->drain();
   if (focus) focus->schedule();
+  if (transfers) transfers->schedule();
+  if (interactions) interactions->schedule();
   if (shortcuts) shortcuts->schedule();
   if (menus) menus->schedule();
   wakeWindowCommands();
@@ -1102,10 +1132,13 @@ void EidosHost::syncBuiltinState() {
   builtinStateDirty = false;
   for (auto &entry : nodes) {
     auto &node = entry.second;
-    if (!GetPropW(node.view, eidos_controls::Property)) continue;
+    if (node.kind != EIDOS_UI_CANVAS && !GetPropW(node.view, eidos_controls::Property)) continue;
     bool active = true;
     for (Node *current = &node; current; current = current->parent < 0 ? nullptr : &lookup(current->parent)) {
       if ((current->appearance.mask & 128) && !current->appearance.enabled) { active = false; break; }
+    }
+    if (node.kind == EIDOS_UI_CANVAS && !active && interactions) {
+      auto canvas=interactions->canvases.find(node.id);if(canvas!=interactions->canvases.end())interactions->cancel(*canvas->second);
     }
     if (bool(IsWindowEnabled(node.view)) != active) EnableWindow(node.view, active);
   }
@@ -1124,6 +1157,8 @@ void EidosHost::pump() {
   struct PumpingGuard { EidosHost *host; ~PumpingGuard() {
     host->pumping = false;
     if (host->focus) host->focus->schedule();
+    if (host->transfers) host->transfers->schedule();
+    if (host->interactions) host->interactions->schedule();
     if (host->shortcuts) host->shortcuts->schedule();
   } } guard{this};
   check(app, eidos_ui_dispatch(app));
@@ -1166,6 +1201,7 @@ void EidosHost::pump() {
   flush();
 }
 void EidosHost::pointer(Node &n, UINT message, WPARAM buttons, LPARAM point) {
+  if (message != WM_CAPTURECHANGED && ((ULONG_PTR)GetMessageExtraInfo() & 0xffffff00u) == 0xff515700u) return;
   if (applying)
     return;
   for (HWND ancestor = n.view; ancestor; ancestor = GetParent(ancestor))
@@ -1180,12 +1216,13 @@ void EidosHost::pointer(Node &n, UINT message, WPARAM buttons, LPARAM point) {
   uint32_t phase = EIDOS_POINTER_HOVER;
   if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN ||
       message == WM_MBUTTONDOWN) {
+    bool alreadyActive=n.pointerActive;
     n.pointerActive = true;
     SetCapture(view);
     auto alive = nodes.find(id);
     if (alive == nodes.end() || alive->second.view != view)
       return;
-    phase = EIDOS_POINTER_DOWN;
+    phase = alreadyActive ? EIDOS_POINTER_MOVE : EIDOS_POINTER_DOWN;
   } else if (message == WM_LBUTTONUP || message == WM_RBUTTONUP ||
              message == WM_MBUTTONUP)
     phase = EIDOS_POINTER_UP;
@@ -1204,14 +1241,19 @@ void EidosHost::pointer(Node &n, UINT message, WPARAM buttons, LPARAM point) {
   uint32_t state = (buttons & MK_LBUTTON ? 1 : 0) |
                    (buttons & MK_RBUTTON ? 2 : 0) |
                    (buttons & MK_MBUTTON ? 4 : 0);
+  if (phase == EIDOS_POINTER_UP && state) phase=EIDOS_POINTER_MOVE;
   uint32_t mods =
       (GetKeyState(VK_SHIFT) < 0 ? 1 : 0) |
       (GetKeyState(VK_CONTROL) < 0 ? 2 : 0) |
       (GetKeyState(VK_MENU) < 0 ? 4 : 0) |
       ((GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) ? 8 : 0);
   float scale = GetDpiForWindow(root) / 96.f;
-  check(app, eidos_ui_pointer(app, id, phase, 0, GET_X_LPARAM(point) / scale,
-                              GET_Y_LPARAM(point) / scale, state, mods));
+  if (!interactions) interactions=std::make_shared<eidos_interactions::Coordinator>(this);
+  auto &canvas=interactions->canvas(id);
+  if (phase==EIDOS_POINTER_DOWN) canvas.contacts.insert(0);
+  if (phase==EIDOS_POINTER_UP || phase==EIDOS_POINTER_CANCEL) canvas.contacts.erase(0);
+  interactions->pointer(canvas,phase,0,1,GET_X_LPARAM(point)/scale,GET_Y_LPARAM(point)/scale,state);
+  (void)mods;
   if (phase == EIDOS_POINTER_UP) {
     n.pointerActive = false;
     if (GetCapture() == n.view)
@@ -1260,6 +1302,18 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
+  }
+  if (message==WM_APP+7 && host) {
+    if(wparam==host->wakeToken.generation){auto transfers=host->transfers;if(transfers)transfers->drain();}
+    return 0;
+  }
+  if (message==WM_APP+6 && host) {
+    if(wparam==host->wakeToken.generation){auto interactions=host->interactions;if(interactions)interactions->drain();}
+    return 0;
+  }
+  if (message==WM_ACTIVATEAPP && !wparam && host && host->interactions) {
+    auto interactions=host->interactions;
+    for(auto &entry:interactions->canvases) interactions->cancel(*entry.second);
   }
   if (message == WM_APP + 5 && host) {
     if (wparam == host->wakeToken.generation) { auto menus = host->menus; if (menus) menus->drain(); }
@@ -1358,7 +1412,7 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam,
 }
 #ifndef EIDOS_EXTERNAL_HOST
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
-  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+  if (FAILED(OleInitialize(nullptr)))
     return 1;
   EidosUi *app = eidos_app_create();
   if (!app)
@@ -1395,7 +1449,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   } catch (const std::exception &error) {
     MessageBoxA(window, error.what(), "Eidos startup error", MB_ICONERROR);
     DestroyWindow(window);
-    CoUninitialize();
+    OleUninitialize();
     return 1;
   }
   SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)host);
@@ -1412,7 +1466,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
   }
   eidos_windows_shutdown();
-  CoUninitialize();
+  OleUninitialize();
   return (int)message.wParam;
 }
 

@@ -38,6 +38,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   void detachActivity() {
     mainThread();activityDetached=true;
     if(menus!=null)menus.detachOwner();
+    if(transfers!=null)transfers.detach();
     detachedRequests=services.detachOwner();
     root.environmentChanged=null;
     if(environment!=null){environment.close();environment=null;}
@@ -108,6 +109,8 @@ public final class EidosViewHost extends MutableContextWrapper {
   public void lifecycle(int event) {
     mainThread();
     if (!closed) {
+      if(event==2&&transfers!=null)transfers.detach();
+      if(event==2)for(Node node:nodes.values())if(node.view instanceof NativeCanvas)((NativeCanvas)node.view).input.cancel();
       lifecycle(app, event);
       if(environment!=null)environment.refresh();
       if (focus != null) focus.refresh();
@@ -131,6 +134,9 @@ public final class EidosViewHost extends MutableContextWrapper {
 
   static final class NativeContainer extends FrameLayout {
     NativeShortcuts shortcuts;
+    NativeTransfers transfers;
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){if(transfers!=null)transfers.touch(event);return super.dispatchTouchEvent(event);}
+    @Override public boolean dispatchDragEvent(android.view.DragEvent event){return transfers!=null&&transfers.drag(event) || super.dispatchDragEvent(event);}
     @Override public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) {
       return shortcuts!=null&&shortcuts.handle(event,false) || super.dispatchKeyShortcutEvent(event);
     }
@@ -199,6 +205,26 @@ public final class EidosViewHost extends MutableContextWrapper {
   private native int updates(long app);
   private native void scroll(long app, int id, double offset, float width,
                              float height);
+  private NativeTransfers transfers;
+  void transferEvent(int id,byte[] bytes,int length,Runnable retired){interactions().send(2,id,bytes,length,retired);}
+  int transferKind(int id){Node node=nodes.get(id);return node==null?-1:node.kind;}
+  int transferHit(float x,float y,java.util.Set<Integer> candidates){
+    int chosen=-1,depth=-1;android.graphics.Rect rect=new android.graphics.Rect();
+    for(int id:candidates){Node node=nodes.get(id);if(node==null||!node.view.isAttachedToWindow()||!node.view.isShown())continue;int level=0,current=id;boolean eligible=true;
+      while(current>=0){Node ancestor=nodes.get(current);if(ancestor==null||!ancestor.enabled||!ancestor.view.isEnabled()||!ancestor.view.isShown()){eligible=false;break;}level++;current=ancestor.parent;}
+      if(!eligible||level<=depth)continue;node.view.getDrawingRect(rect);root.offsetDescendantRectToMyCoords(node.view,rect);if(rect.contains((int)x,(int)y)){chosen=id;depth=level;}
+    }return chosen;
+  }
+  private NativeInteractionEvents interactionEvents;
+  private NativeInteractionEvents interactions(){if(interactionEvents==null)interactionEvents=new NativeInteractionEvents(this);return interactionEvents;}
+  private native void interactionSnapshot(long app,int channel,byte[] bytes,int length);
+  void interactionEvent(int channel,int id,byte[] bytes,int length){if(app!=0&&nodes.containsKey(id)&&servicesReady()){interactionSnapshot(app,channel,bytes,length);if(app!=0)flush();}}
+  public void interactionCommand(int op,int id,int version,byte[] bytes){
+    Node node=nodes.get(id);if(node==null)throw new IllegalArgumentException("Unknown interaction node");
+    if(op==24){if(version!=1||bytes.length!=16||!(node.view instanceof NativeCanvas))throw new IllegalArgumentException("Invalid gesture registration");java.nio.ByteBuffer data=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);((NativeCanvas)node.view).input.configure(data.getLong(),data.getInt(),data.getInt());}
+    else if(op>=26&&op<=29){if(transfers==null){transfers=new NativeTransfers(this);root.transfers=transfers;}transfers.command(op,id,version,bytes);}
+    else if(op==25){if(bytes.length!=0)throw new IllegalArgumentException("Invalid gesture removal");if(node.view instanceof NativeCanvas)((NativeCanvas)node.view).input.remove();}
+  }
   private native void pointer(long app, int id, int phase, long pointer,
                               float x, float y, int buttons, int modifiers);
   private native void layout(long app, float width, float height);
@@ -255,6 +281,8 @@ public final class EidosViewHost extends MutableContextWrapper {
     if(environment!=null)environment.close();
     if (imagePool != null) imagePool.close();
     services.close();
+    if(transfers!=null)transfers.close();root.transfers=null;
+    if(interactionEvents!=null)interactionEvents.close();
     try {
       clearWake(app, wakeHandle);
     } catch (RuntimeException error) {
@@ -334,8 +362,7 @@ public final class EidosViewHost extends MutableContextWrapper {
     node.view.setOnClickListener(null);
     if (node.view instanceof NativeVirtualList)
       ((NativeVirtualList)node.view).changed = null;
-    if (node.view instanceof NativeCanvas)
-      ((NativeCanvas)node.view).pointer = null;
+    if (node.view instanceof NativeCanvas){((NativeCanvas)node.view).input.remove();((NativeCanvas)node.view).input.sink=null;((NativeCanvas)node.view).pointer=null;}
   }
   // The C shim consumes one typed Rust command batch synchronously on the UI
   // thread.
@@ -389,6 +416,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         break;
       case 8:
         NativeCanvas canvas = new NativeCanvas(this);
+        canvas.input.node=id;canvas.input.sink=(channel,payload)->interactions().send(channel,id,payload);
         canvas.setContentDescription(label.isEmpty() ? text : label);
         canvas.pointer = (phase, pointerId, x, y, buttons, modifiers) -> {
           if (applying || app == 0 || !nodes.containsKey(id))
@@ -464,6 +492,8 @@ public final class EidosViewHost extends MutableContextWrapper {
         disconnect(node);
         ((ViewGroup)node.view.getParent()).removeView(node.view);
         if(menus!=null)menus.removed(id);
+        if(transfers!=null)transfers.removed(id);
+        if(interactionEvents!=null)interactionEvents.removed(id);
         if(shortcuts!=null)shortcuts.removedNode(id);
         if (focus != null) focus.removed(id);
         if(focusOwners!=null)focusOwners.remove(node.view);
@@ -689,6 +719,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (focus != null) focus.resume();
       if(shortcuts!=null)shortcuts.resume(); if(menus!=null)menus.resume(); NativeWindows.resume();
       if (imagePool != null) imagePool.resume();
+      if(interactionEvents!=null)interactionEvents.resume();
     }
   }
   public float[] measure(int id, float width, float height) {

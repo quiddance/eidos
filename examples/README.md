@@ -6,6 +6,8 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | --- | --- | --- |
 | Eidos Virtual Records | Choose a million records, jump to Last, expand a row, edit Row text, filter even records, reverse the order and narrow the viewport. Row heights follow the native text measurement. | `dev.eidos.virtualrecords` |
 | Eidos Drawing Studio | Select a chart bar by pointer or Previous/Next. Turn off Interactive chart, choose 100, 1,000 or 10,000 drawing groups, then shift the retained scene. | `dev.eidos.drawingstudio` |
+| [Eidos Interaction Lab](rust-interaction-lab/README.md) | Move, scale and rotate the canvas artwork with native gestures or labeled controls. Observe contact IDs and compare canvas manipulation with parent scrolling. | `dev.eidos.interactionlab` |
+| [Eidos Transfer Lab](rust-transfer-lab/README.md) | Drag text or a generated file to the target, change its byte limit, cancel a pending drop and share a received file. | `dev.eidos.transferlab` |
 | Eidos State Lab | Change independent counters, switch the observed counter, batch a name change, reorder keyed counters and unmount/remount the local panel. | `dev.eidos.statelab` |
 | Eidos Tasks | Add tasks, edit text, filter, reorder, complete and remove them. | `dev.eidos.tasks` |
 | Eidos Profile | Enter a name and email, accept the terms, reveal optional notes, submit and reset. Submission is local; it sends no network request. | `dev.eidos.profile` |
@@ -19,6 +21,8 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos System Services | Copy and paste text, save and load preferences across relaunch, open a URL, inspect capabilities and cancel a scoped read. | `dev.eidos.systemservices` |
 | Eidos Layout Lab | Resize the native viewport, switch grid columns, span a card, wrap rows and position an overlay. | `dev.eidos.layoutlab` |
 | Eidos Appearance | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
+
+See the [interaction guide](../docs/interactions.md) for gesture options, transfer bounds and platform behavior.
 
 The [Eidos Browser](rust-browser/README.md) example uses a separate Chromium host and includes local pages with links, forms and scrolling content. It is not part of the review-app launcher.
 

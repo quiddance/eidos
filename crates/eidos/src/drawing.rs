@@ -202,6 +202,14 @@ pub enum PointerPhase {
     Cancel,
     Hover,
     Leave,
+    Wheel,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Unknown,
+    Mouse,
+    Touch,
+    Pen,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct PointerEvent {
@@ -211,6 +219,11 @@ pub struct PointerEvent {
     pub y: f32,
     pub buttons: u32,
     pub modifiers: u32,
+    pub kind: PointerKind,
+    pub timestamp: f64,
+    pub pressure: Option<f32>,
+    pub scroll_x: f32,
+    pub scroll_y: f32,
 }
 pub(crate) struct CanvasState {
     pub drawing: Rc<Drawing>,
@@ -286,6 +299,38 @@ pub unsafe extern "C" fn eidos_ui_pointer(
     buttons: u32,
     modifiers: u32,
 ) -> i32 {
+    pointer(
+        app,
+        id,
+        phase,
+        pointer_id,
+        x,
+        y,
+        buttons,
+        modifiers,
+        PointerKind::Unknown,
+        0.,
+        None,
+        0.,
+        0.,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn pointer(
+    app: *mut Ui,
+    id: u32,
+    phase: u32,
+    pointer_id: u64,
+    x: f32,
+    y: f32,
+    buttons: u32,
+    modifiers: u32,
+    kind: PointerKind,
+    timestamp: f64,
+    pressure: Option<f32>,
+    scroll_x: f32,
+    scroll_y: f32,
+) -> i32 {
     boundary(app, |ui| {
         if !x.is_finite() || !y.is_finite() || buttons > 7 || modifiers > 15 {
             return Err("invalid pointer event".into());
@@ -297,16 +342,27 @@ pub unsafe extern "C" fn eidos_ui_pointer(
             3 => PointerPhase::Cancel,
             4 => PointerPhase::Hover,
             5 => PointerPhase::Leave,
+            6 => PointerPhase::Wheel,
             _ => return Err("invalid pointer phase".into()),
         };
         let (handler, event) = {
             let mut inner = ui.inner.borrow_mut();
-            let frame = *inner.previous.get(&id).ok_or("canvas has no layout")?;
+            if inner.dispatcher.is_closing() {
+                return Ok(());
+            }
+            let Some(frame) = inner.previous.get(&id).copied() else {
+                return Ok(());
+            };
             let mut ancestor = Some(id);
             while let Some(i) = ancestor {
-                let n = &inner.nodes[&i];
-                if n.appearance.mask & 128 != 0 && n.appearance.enabled == 0 {
-                    return Err("canvas is disabled".into());
+                let Some(n) = inner.nodes.get(&i) else {
+                    return Ok(());
+                };
+                if n.appearance.mask & 128 != 0
+                    && n.appearance.enabled == 0
+                    && phase != PointerPhase::Cancel
+                {
+                    return Ok(());
                 }
                 ancestor = n.parent;
             }
@@ -317,21 +373,29 @@ pub unsafe extern "C" fn eidos_ui_pointer(
                 .ok_or("not a canvas")?;
             let scale =
                 (frame.width / canvas.drawing.width).min(frame.height / canvas.drawing.height);
-            if scale <= 0. {
+            let terminal = matches!(phase, PointerPhase::Up | PointerPhase::Cancel);
+            if terminal && !canvas.active.remove(&pointer_id) {
                 return Ok(());
             }
+            if scale <= 0. && !terminal {
+                return Ok(());
+            }
+            let scale = if scale > 0. { scale } else { 1. };
             let x = (x - (frame.width - canvas.drawing.width * scale) / 2.) / scale;
             let y = (y - (frame.height - canvas.drawing.height * scale) / 2.) / scale;
             if phase == PointerPhase::Down {
                 if x < 0. || y < 0. || x > canvas.drawing.width || y > canvas.drawing.height {
                     return Ok(());
                 }
-                canvas.active.insert(pointer_id);
+                if canvas.active.len() >= 32 || !canvas.active.insert(pointer_id) {
+                    return Ok(());
+                }
             }
             if matches!(
                 phase,
                 PointerPhase::Move | PointerPhase::Up | PointerPhase::Cancel
-            ) && !canvas.active.contains(&pointer_id)
+            ) && !terminal
+                && !canvas.active.contains(&pointer_id)
             {
                 return Ok(());
             }
@@ -347,10 +411,17 @@ pub unsafe extern "C" fn eidos_ui_pointer(
                     y,
                     buttons,
                     modifiers,
+                    kind,
+                    timestamp,
+                    pressure,
+                    scroll_x: scroll_x / scale,
+                    scroll_y: scroll_y / scale,
                 },
             )
         };
-        handler.borrow_mut()(event);
+        if let Ok(mut handler) = handler.try_borrow_mut() {
+            handler(event);
+        }
         Ok(())
     })
 }
@@ -444,7 +515,7 @@ mod tests {
         remove_nodes(&ui.inner, element.id);
         assert_eq!(
             unsafe { eidos_ui_pointer(&mut ui, element.id, 0, 1, 100., 100., 1, 0) },
-            0
+            1
         );
     }
     #[test]
@@ -523,5 +594,116 @@ mod tests {
             assert!(frame.x >= 0. && frame.x + frame.width <= 320.01);
             assert!(frame.y >= 0. && frame.y + frame.height <= 480.01);
         }
+    }
+}
+
+/// # Safety
+/// App and bytes are valid on the owning UI thread, outside borrowed batches.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_pointer_v2(app: *mut Ui, bytes: Bytes) -> i32 {
+    if bytes.data.is_null() || bytes.len != 72 {
+        return boundary(app, |_| Err("invalid pointer payload length".into()));
+    }
+    let b = std::slice::from_raw_parts(bytes.data, bytes.len);
+    let word = |n| u32::from_le_bytes(b[n..n + 4].try_into().unwrap());
+    let wide = |n| u64::from_le_bytes(b[n..n + 8].try_into().unwrap());
+    let number = |n| f32::from_bits(word(n));
+    let time = f64::from_bits(wide(24));
+    let pressure = number(52);
+    let sx = number(56);
+    let sy = number(60);
+    if word(0) != 1
+        || word(12) > 3
+        || word(48) > 1
+        || word(64) != 0
+        || word(68) != 0
+        || !time.is_finite()
+        || time < 0.
+        || !pressure.is_finite()
+        || !(0. ..=1.).contains(&pressure)
+        || (word(48) == 0 && pressure != 0.)
+        || !sx.is_finite()
+        || !sy.is_finite()
+        || (word(8) != 6 && (sx != 0. || sy != 0.))
+    {
+        return boundary(app, |_| Err("invalid pointer payload".into()));
+    }
+    pointer(
+        app,
+        word(4),
+        word(8),
+        wide(16),
+        number(32),
+        number(36),
+        word(40),
+        word(44),
+        match word(12) {
+            1 => PointerKind::Mouse,
+            2 => PointerKind::Touch,
+            3 => PointerKind::Pen,
+            _ => PointerKind::Unknown,
+        },
+        time,
+        if word(48) == 1 { Some(pressure) } else { None },
+        sx,
+        sy,
+    )
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    #[test]
+    fn cancel_retires_disabled_collapsed_contact_and_duplicate_down_is_ignored() {
+        let mut ui = Ui::new("Pointer", "dev.eidos.pointer", 100., 100.);
+        let phases = Rc::new(RefCell::new(Vec::new()));
+        let out = phases.clone();
+        let element = ui.canvas(
+            "Canvas",
+            || Drawing::new(100., 100.),
+            move |event| out.borrow_mut().push(event.phase),
+        );
+        ui.inner.borrow_mut().previous.insert(
+            element.id,
+            Frame {
+                id: element.id,
+                x: 0.,
+                y: 0.,
+                width: 100.,
+                height: 100.,
+            },
+        );
+        unsafe {
+            assert_eq!(
+                eidos_ui_pointer(&mut ui, element.id, 0, 3, 20., 20., 1, 0),
+                1
+            );
+            assert_eq!(
+                eidos_ui_pointer(&mut ui, element.id, 0, 3, 20., 20., 1, 0),
+                1
+            );
+        }
+        {
+            let mut inner = ui.inner.borrow_mut();
+            inner.previous.get_mut(&element.id).unwrap().width = 0.;
+            let node = inner.nodes.get_mut(&element.id).unwrap();
+            node.appearance.mask |= 128;
+            node.appearance.enabled = 0;
+        }
+        assert_eq!(
+            unsafe { eidos_ui_pointer(&mut ui, element.id, 3, 3, 0., 0., 0, 0) },
+            1
+        );
+        assert_eq!(
+            *phases.borrow(),
+            vec![PointerPhase::Down, PointerPhase::Cancel]
+        );
+        assert!(ui.inner.borrow().nodes[&element.id]
+            .canvas
+            .as_ref()
+            .unwrap()
+            .active
+            .is_empty());
+        assert_eq!(unsafe { eidos_ui_pointer_v2(&mut ui, Bytes::default()) }, 0);
     }
 }

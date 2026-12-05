@@ -81,6 +81,8 @@ Use the [interactive app guide](examples/README.md) to build the interactive rev
 | [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
 | [Virtual records](examples/rust-virtual-records) | Browse a million records, edit row text, expand wrapped rows, filter, reverse, and navigate with First, Last, or Jump |
 | [Drawing studio](examples/rust-drawing-studio) | Select chart data with a pointer or native controls and change a retained drawing |
+| [Interaction Lab](examples/rust-interaction-lab) | Track multiple contacts and manipulate a canvas with native gestures |
+| [Transfer Lab](examples/rust-transfer-lab) | Drag text or file snapshots between labeled surfaces and cancel pending drops |
 
 Each app runs without an account or remote service. Most examples keep data in memory and reset when closed. System Services persists application preferences. File Workbench imports a snapshot of a selected file and exports bytes to a destination chosen in the native picker.
 
@@ -94,7 +96,7 @@ The generated project contains native host source, an ABI header, and packaging 
 
 Use `virtual_list` for large collections. It mounts the visible rows plus an overscan margin and measures their content through the native toolkit. Rows can wrap or expand without a declared item height. `VirtualSource::signal` and `VirtualSource::memo` work with reactive collections; indexed providers can generate records on demand. Keep edits and selection in application state so they survive a row leaving the viewport.
 
-Use `canvas` for custom drawing alongside native controls. A reactive closure builds a retained `Drawing` with shapes, paths, text, transforms, and clipping. Native paint callbacks replay it without calling Rust. Pointer events use the drawing's logical coordinates. Supply an accessible label and native controls or text for interactions and information within the drawing.
+Use `canvas` for custom drawing alongside native controls. A reactive closure builds a retained `Drawing` with shapes, paths, text, transforms, and clipping. Native paint callbacks replay it without calling Rust. Pointer events use the drawing's logical coordinates. Supply an accessible label and native controls or text for interactions and information within the drawing. The [interaction guide](docs/interactions.md) covers contact tracking, canvas gestures, and native text and file transfers.
 
 Eidos also provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. `for_each_keyed` instantiates every row; choose it for bounded collections that need to stay mounted. Use scoped channels for background results and registered native extensions for platform views. Navigation, persistence, and rich text still need application code. See the [native integration guide](docs/native-integration.md) for source packaging, external hosts, lifecycle events, and Apple signing.
 

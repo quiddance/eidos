@@ -19,6 +19,8 @@ pub use system::*;
 mod layout;
 pub use layout::*;
 mod drawing;
+mod interactions;
+pub use interactions::*;
 mod extension;
 pub use dispatch::*;
 pub use extension::*;
@@ -234,6 +236,7 @@ struct Inner {
     focus: focus::State,
     shortcuts: shortcuts::State,
     menus: menus::State,
+    interactions: interactions::State,
     layout_awaiting_updates: bool,
     capabilities: Signal<Option<UiCapabilities>>,
     window_token: u64,
@@ -271,6 +274,7 @@ impl Inner {
         }
         if let Some(node) = self.nodes.remove(&id) {
             self.focus.remove(id, focus_changes);
+            self.interactions.remove(id, &mut self.pending);
             self.menus
                 .remove_container(id, &mut self.pending, menu_retirements);
             self.shortcuts
@@ -351,6 +355,7 @@ fn remove_nodes(inner: &Rc<RefCell<Inner>>, id: u32) {
     );
     // Retire node effects before notifying surviving focus observers.
     drop(removed);
+    interactions::retire_removed(inner);
     for registration in shortcut_retirements {
         registration.dispose();
     }
@@ -388,6 +393,7 @@ impl Drop for Ui {
             system::close(self);
             shortcuts::close(&self.inner);
             menus::close(&self.inner);
+            interactions::close(&self.inner);
             focus::close(&self.inner);
         }
         // Dispose the scope in one pass before node handles unregister individually.
@@ -453,6 +459,7 @@ impl Ui {
             focus: focus::State::default(),
             shortcuts: shortcuts::State::default(),
             menus: menus::State::default(),
+            interactions: interactions::State::default(),
             layout_awaiting_updates: false,
             capabilities: signal(None),
             window_token: 0,
@@ -1060,6 +1067,7 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         inner.native_notified = false;
         windows::dispatched(&inner.outgoing);
         menus::dispatched(&inner.menus, &inner.outgoing);
+        interactions::dispatched(&inner.interactions, &inner.outgoing);
         inner.layout_awaiting_updates = false;
         inner.commands = inner.outgoing.iter().map(OwnedCommand::view).collect();
         *out = Commands {

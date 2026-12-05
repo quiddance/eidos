@@ -107,12 +107,21 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   jmethodID menu_command = (*env)->GetMethodID(env, cls, "menuCommand", "(IIIII[B)V");
   jmethodID window_command = (*env)->GetMethodID(env, cls, "windowCommand", "(IJ)V");
   if (!menu_command || !window_command) return 0;
+  jmethodID interaction_command = (*env)->GetMethodID(env,cls,"interactionCommand","(III[B)V");
+  if(!interaction_command)return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if(c->op>=24 && c->op<=29){
+      if(c->text.len>16782000 || (c->text.len&&!c->text.data)){fail(env,"Invalid interaction operand");return 0;}
+      if((*env)->PushLocalFrame(env,1)<0)return 0;
+      jbyteArray payload=bytes(env,c->text);
+      if(!(*env)->ExceptionCheck(env))(*env)->CallVoidMethod(env,self,interaction_command,(jint)c->op,(jint)c->id,(jint)c->index,payload);
+      (*env)->PopLocalFrame(env,NULL);if((*env)->ExceptionCheck(env))return 0;continue;
+    }
     if (c->op >= 17 && c->op <= 20) {
       if (c->text.len > 65536 || (c->text.len && !c->text.data)) { fail(env,"Invalid menu operand"); return 0; }
       if ((*env)->PushLocalFrame(env, 1) < 0) return 0;
@@ -564,3 +573,12 @@ JNIEXPORT jlong JNICALL Java_dev_eidos_NativeWindows_claim(JNIEnv *env,jclass cl
 JNIEXPORT jlong JNICALL Java_dev_eidos_NativeWindows_token(JNIEnv *env,jclass cls,jlong value){(void)env;(void)cls;return (jlong)eidos_ui_window_token(app(value));}
 JNIEXPORT void JNICALL Java_dev_eidos_NativeWindows_event(JNIEnv *env,jclass cls,jlong token,jint event){(void)env;(void)cls;eidos_window_event((uint64_t)token,(uint32_t)event);}
 JNIEXPORT void JNICALL Java_dev_eidos_NativeWindows_capabilities(JNIEnv *env,jclass cls,jlong value,jint flags){(void)cls;uint8_t bytes[8]={1,0,0,0,(uint8_t)flags,0,0,0};check(env,app(value),eidos_ui_host_capabilities(app(value),(EidosBytes){bytes,8}));}
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_interactionSnapshot(JNIEnv *env,jobject self,jlong value,jint channel,jbyteArray payload,jint length){
+  (void)self;if(!payload||length<0||length>(*env)->GetArrayLength(env,payload)){fail(env,"Invalid interaction length");return;}
+  if((channel==0&&length!=72)||(channel==1&&length!=56)||(channel==2&&(length<32||length>16782000))||channel<0||channel>2){fail(env,"Invalid interaction event");return;}
+  jbyte *data=(*env)->GetByteArrayElements(env,payload,NULL);if(!data)return;
+  EidosBytes bytes={(const uint8_t*)data,(size_t)length};
+  int32_t result=channel==0?eidos_ui_pointer_v2(app(value),bytes):channel==1?eidos_ui_gesture(app(value),bytes):eidos_ui_transfer(app(value),bytes);
+  (*env)->ReleaseByteArrayElements(env,payload,data,JNI_ABORT);check(env,app(value),result);
+}

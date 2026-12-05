@@ -105,3 +105,7 @@ Alerts and confirmations use the scoped service queue and share native presentat
 Independent windows use one-time process-local tokens. A native owner claims the child Rust root after releasing its borrowed command batch, then supplies that root to a normal host. Child roots are detached from the opener's scope. Pending updates in other roots wake their own native dispatchers after a Rust boundary, allowing shared signals to update independently hosted views.
 
 See [dialogs](dialogs.md), [menus](menus.md), and [windows](windows.md) for application APIs. The [native presentation contract](native-presentations-contract.md) specifies payloads and ownership. Native embedding hosts report their actual presentation capabilities; they do not gain authority to close the embedding application's window automatically.
+
+## Canvas interactions and copy transfers
+
+Canvas pointer and gesture events use bounded versioned binary payloads. Scoped element registrations configure native copy sources and drop targets; native providers copy borrowed source snapshots and load incoming data asynchronously. Revisions and session identifiers reject stale completion after cancellation or removal. See the [interaction wire contract](native-interactions-contract.md) for layouts, limits, and provider lifetimes.

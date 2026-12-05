@@ -19,6 +19,8 @@ members = [
     "examples/rust-dialog-lab",
     "examples/rust-menu-lab",
     "examples/rust-window-lab",
+    "examples/rust-interaction-lab",
+    "examples/rust-transfer-lab",
     "examples/rust-strings",
     "examples/rust-appearance",
     "examples/rust-showcase",

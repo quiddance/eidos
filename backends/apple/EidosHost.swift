@@ -97,6 +97,11 @@ public final class EidosHost: NSObject {
     if focusCoordinator == nil { focusCoordinator = NativeFocus(host: self) }
     return focusCoordinator!
   }
+  private var transferCoordinator:NativeTransfers?
+  var transfers:NativeTransfers {if transferCoordinator == nil{transferCoordinator=NativeTransfers(self)};return transferCoordinator!}
+  func transferEvent(_ id:UInt32,_ bytes:Data,retired:(()->Void)?=nil){interactions.send(2,id,bytes,retired:retired)}
+  private var interactionEvents:NativeInteractionEvents?
+  var interactions:NativeInteractionEvents{if interactionEvents == nil{interactionEvents=NativeInteractionEvents(self)};return interactionEvents!}
   var applying = false
   var pumping = false
   private var imagePool: NativeImages?
@@ -164,6 +169,7 @@ public final class EidosHost: NSObject {
   }
   func detachPresentationOwner() {
     guard !closed else { return }
+    transferCoordinator?.detach()
     menuCoordinator?.detachOwner()
     let cancelled = systemServices?.detachOwner() ?? []
     systemServices = nil
@@ -189,6 +195,8 @@ public final class EidosHost: NSObject {
       fontObserver = nil
     #endif
     wake.cancel()
+    transferCoordinator?.close()
+    interactionEvents?.close()
     for id in Array(views.keys) { remove(id) }
     root.removeFromSuperview()
     if ownsApplication { eidos_ui_destroy(app) }
@@ -203,6 +211,7 @@ public final class EidosHost: NSObject {
   public func lifecycle(_ event: UInt32) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
+    if event == UInt32(EIDOS_BACKGROUND){transferCoordinator?.detach();for view in views.values{(view as? NativeCanvas)?.input.cancel()}}
     check(eidos_ui_lifecycle(app, event))
     focusCoordinator?.refresh()
     environment?.refresh()
@@ -306,10 +315,14 @@ public final class EidosHost: NSObject {
       view.accessibilityIdentifier = view is NativeToggle ? nil : "eidos-\(command.id)"
     #endif
     if let canvas = view as? NativeCanvas {
+      canvas.input.node=command.id
+      canvas.input.pointer={ [weak self] sample in self?.interactions.send(0,command.id,sample.bytes(command.id)) }
+      canvas.input.gesture={ [weak self] bytes in self?.interactions.send(1,command.id,bytes) }
       #if os(macOS)
         canvas.setAccessibilityElement(true)
         canvas.setAccessibilityLabel(label.isEmpty ? text : label)
       #else
+        canvas.isAccessibilityElement = true
         canvas.accessibilityLabel = label.isEmpty ? text : label
       #endif
       canvas.pointer = { [weak self] phase, pointer, point, buttons, modifiers in
@@ -364,6 +377,8 @@ public final class EidosHost: NSObject {
     #endif
   }
   func remove(_ id: UInt32) {
+    transferCoordinator?.removed(id)
+    (views[id] as? NativeCanvas)?.input.remove();interactionEvents?.removed(id)
     guard let view = views.removeValue(forKey: id) else {
       preconditionFailure("Unknown native node")
     }
@@ -448,7 +463,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume(); shortcutCoordinator?.resume(); menuCoordinator?.resume(); NativeWindows.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume(); shortcutCoordinator?.resume(); menuCoordinator?.resume(); interactionEvents?.resume(); NativeWindows.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -475,6 +490,12 @@ public final class EidosHost: NSObject {
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command.op, command.id)
         case 15, 16: shortcuts.command(command)
+        case 26...29: transfers.command(command)
+        case 24:
+          precondition(command.index == 1 && command.text.len == 16)
+          let bytes=data(command.text);guard let canvas=views[command.id] as? NativeCanvas else{preconditionFailure("Gesture target is not canvas")}
+          canvas.input.configure(NativeMenus.word(bytes,0,8),UInt32(NativeMenus.word(bytes,8,4)),UInt32(NativeMenus.word(bytes,12,4)))
+        case 25:precondition(command.text.len == 0);(views[command.id] as? NativeCanvas)?.input.remove()
         case 17...20: menus.command(command)
         case 21...23: NativeWindows.command(host:self, command:command)
         case 8:
