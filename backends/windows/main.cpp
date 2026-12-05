@@ -13,6 +13,7 @@
 #include "controls.h"
 #include "images.h"
 #include "environment.h"
+#include "focus.h"
 #include <shobjidl.h>
 #include <windowsx.h>
 #pragma comment(                                                               \
@@ -489,6 +490,8 @@ void EidosHost::shutdown() noexcept {
     return;
   stopped = true;
   if (services) services->close();
+  if (focus) focus->close();
+  focus.reset();
   if (environment) environment->close();
   if (images) images->close();
   if (!eidos_ui_lifecycle(app, EIDOS_CLOSING)) {
@@ -964,6 +967,11 @@ void EidosHost::flush() {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const auto &c = batch.data[i];
+      if (c.op == EIDOS_REQUEST_FOCUS || c.op == EIDOS_OBSERVE_FOCUS) {
+        if (!focus) focus = std::make_shared<eidos_focus::Observation>(this);
+        focus->capture(c);
+        continue;
+      }
       if (c.op == EIDOS_IMAGE_REGISTER || c.op == EIDOS_IMAGE_RELEASE) {
         images->capture(c); schedule(); continue;
       }
@@ -1052,6 +1060,7 @@ void EidosHost::flush() {
   }
   settling = false;
   if (images) images->drain();
+  if (focus) focus->schedule();
 }
 void EidosHost::syncBuiltinState() {
   if (!builtinStateDirty) return;
@@ -1077,7 +1086,10 @@ void EidosHost::pump() {
   if (stopped || applying || settling || pumping)
     return;
   pumping = true;
-  struct PumpingGuard { bool &active; ~PumpingGuard() { active = false; } } guard{pumping};
+  struct PumpingGuard { EidosHost *host; ~PumpingGuard() {
+    host->pumping = false;
+    if (host->focus) host->focus->schedule();
+  } } guard{this};
   check(app, eidos_ui_dispatch(app));
   flush();
   services->drain(app);
@@ -1207,6 +1219,13 @@ static LRESULT CALLBACK windowProcImpl(HWND window, UINT message, WPARAM wparam,
     HBRUSH brush = host->color((HWND)lparam, (HDC)wparam);
     if (brush)
       return (LRESULT)brush;
+  }
+  if (message == WM_APP + 3 && host) {
+    if (wparam == host->wakeToken.generation) {
+      auto focus = host->focus;
+      if (focus) focus->drain();
+    }
+    return 0;
   }
   if (message == WM_APP + 2 && host) {
     if (wparam == host->wakeToken.generation)

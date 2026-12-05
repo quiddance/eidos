@@ -72,7 +72,7 @@ metadata['owning_backend_sha256'] = {path.name: hashlib.sha256(path.read_bytes()
 metadata['generated_source_sha256'] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
     for path in sorted(source.iterdir()) if path.is_file()}
 subprocess.run([sys.executable, str(ROOT / 'scripts/build.py'), 'macos', str(source)], check=True)
-executable = source / 'build/Eidos.app/Eidos'
+executable = source / 'build/Eidos.app/Contents/MacOS/Eidos'
 metadata['binary_sha256'] = hashlib.sha256(executable.read_bytes()).hexdigest()
 raw = output / 'raw.json'
 command = [str(executable), '--warmup', str(args.warmup), '--samples', str(args.samples), '--output', str(raw)]

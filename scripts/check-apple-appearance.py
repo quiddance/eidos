@@ -19,4 +19,4 @@ with tempfile.TemporaryDirectory(prefix='eidos-native-appearance-') as directory
     if count != 1: raise SystemExit('AppKit entry point not found')
     main.write_text(text, encoding='utf-8')
     subprocess.run([sys.executable, str(ROOT / 'scripts/build.py'), 'macos', str(target)], check=True)
-    subprocess.run([str(target / 'build/Eidos.app/Eidos')], check=True)
+    subprocess.run([str(target / 'build/Eidos.app/Contents/MacOS/Eidos')], check=True)

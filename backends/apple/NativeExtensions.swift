@@ -16,14 +16,24 @@ public final class EidosNativeComponent {
   let update: (Data) -> Void
   let measure: (CGSize) -> CGSize
   let dispose: () -> Void
+  let requestFocus: () -> Bool
+  var iosInputFocused = false
+  var focusChanged: ((Bool) -> Void)?
+  public func iosInputFocusChanged(_ focused: Bool) {
+    precondition(Thread.isMainThread)
+    iosInputFocused = focused
+    focusChanged?(focused)
+  }
   public init(
     view: NativeView, update: @escaping (Data) -> Void,
-    measure: @escaping (CGSize) -> CGSize, dispose: @escaping () -> Void
+    measure: @escaping (CGSize) -> CGSize, requestFocus: (() -> Bool)? = nil,
+    dispose: @escaping () -> Void
   ) {
     self.view = view
     self.update = update
     self.measure = measure
     self.dispose = dispose
+    self.requestFocus = requestFocus ?? { [weak view] in view.map(requestNativeFocus) ?? false }
   }
 }
 

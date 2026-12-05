@@ -14,6 +14,49 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 class BuildTests(unittest.TestCase):
+    def test_apple_application_bundle_layout(self):
+        for target, executable, plist in [
+            ('macos', 'Contents/MacOS/Eidos', 'Contents/Info.plist'),
+            ('ios-simulator', 'Eidos', 'Info.plist'),
+            ('ipados-simulator', 'Eidos', 'Info.plist'),
+        ]:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory)
+                (source / 'eidos-build.json').write_text(json.dumps({'identifier': 'dev.eidos.layout', 'title': 'Layout'}))
+                bundle = source / 'build/Eidos.app'
+                if target == 'macos':
+                    bundle.mkdir(parents=True)
+                    (bundle / 'Eidos').write_text('stale flat executable')
+                    (bundle / 'Info.plist').write_text('stale flat metadata')
+                    (bundle / 'Contents/Resources').mkdir(parents=True)
+                    (bundle / 'Contents/Resources/owned.txt').write_text('retained resource')
+                    (bundle / '_CodeSignature').mkdir()
+                    (bundle / '_CodeSignature/CodeResources').write_text('stale signature')
+                with patch.object(build, 'rust', return_value=source / 'app.a'), patch.object(build, 'capture', return_value='/sdk'), patch.object(build, 'run') as run, patch.object(build, 'sign_apple') as sign:
+                    build.apple(source, target)
+                swift = next(call.args for call in run.call_args_list if 'swiftc' in call.args)
+                self.assertEqual(swift[-1], bundle / executable)
+                info = plistlib.loads((bundle / plist).read_bytes())
+                self.assertEqual(info['CFBundleExecutable'], 'Eidos')
+                self.assertEqual(info['CFBundleIdentifier'], 'dev.eidos.layout')
+                self.assertEqual(sign.call_args.args[1], bundle)
+                if target == 'macos':
+                    self.assertFalse((bundle / 'Eidos').exists())
+                    self.assertFalse((bundle / 'Info.plist').exists())
+                    self.assertFalse((bundle / '_CodeSignature').exists())
+                    self.assertEqual((bundle / 'Contents/Resources/owned.txt').read_text(), 'retained resource')
+
+    def test_apple_profile_location(self):
+        for mobile, relative in [(False, 'Contents/embedded.provisionprofile'), (True, 'embedded.mobileprovision')]:
+            with self.subTest(mobile=mobile), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory); bundle = source / 'Test.app'
+                (bundle / 'Contents').mkdir(parents=True)
+                (source / 'profile').write_bytes(b'owned profile')
+                settings = {'provisioning_profile': 'profile', 'signing_identity': 'Example', '_profile_teams': ['TEAM']}
+                with patch.object(build, 'run'), patch.object(build.subprocess, 'check_output', return_value='TeamIdentifier=TEAM\n'):
+                    build.sign_apple(source, bundle, settings, mobile, False)
+                self.assertEqual((bundle / relative).read_bytes(), b'owned profile')
+
     def test_windows_embeds_required_native_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
@@ -75,10 +118,10 @@ class BuildTests(unittest.TestCase):
     def test_real_ad_hoc_bundle_preserves_requested_entitlements(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
-            bundle = source / 'Test.app'; bundle.mkdir()
+            bundle = source / 'Test.app'; (bundle / 'Contents/MacOS').mkdir(parents=True)
             (source / 'main.c').write_text('int main(void) { return 0; }')
-            subprocess.run(['xcrun', 'clang', str(source / 'main.c'), '-o', str(bundle / 'Test')], check=True)
-            (bundle / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'dev.eidos.signingtest',
+            subprocess.run(['xcrun', 'clang', str(source / 'main.c'), '-o', str(bundle / 'Contents/MacOS/Test')], check=True)
+            (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'dev.eidos.signingtest',
                 'CFBundleExecutable': 'Test', 'CFBundlePackageType': 'APPL'}))
             requested = {'com.apple.security.app-sandbox': True}
             (source / 'entitlements.plist').write_bytes(plistlib.dumps(requested))

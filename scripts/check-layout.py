@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='eidos-layout-check-') as directory:
         subprocess.run(['xcrun', 'simctl', 'install', args.udid, str(target / 'build/Eidos.app')], check=True)
         command = ['xcrun', 'simctl', 'launch', '--console', args.udid, config['identifier']]
     else:
-        command = [str(target / 'build/Eidos.app/Eidos')]
+        command = [str(target / 'build/Eidos.app/Contents/MacOS/Eidos')]
     try:
         result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
         (source / 'build/layout-check-runtime.log').write_text(result.stdout)

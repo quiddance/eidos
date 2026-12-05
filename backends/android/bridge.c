@@ -100,12 +100,19 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   jmethodID image_register = (*env)->GetMethodID(env, cls, "imageRegister", "(I[B)V");
   jmethodID image_release = (*env)->GetMethodID(env, cls, "imageRelease", "(I)V");
   if (!image_prepare || !image_register || !image_release) return 0;
+  jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(II)V");
+  if (!focus_command) return 0;
   EidosCommands batch = {0};
   check(env, app(value), eidos_ui_updates(app(value), &batch));
   if ((*env)->ExceptionCheck(env))
     return 0;
   for (size_t i = 0; i < batch.len; i++) {
     const EidosCommand *c = &batch.data[i];
+    if (c->op == 13 || c->op == 14) {
+      (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id);
+      if ((*env)->ExceptionCheck(env)) return 0;
+      continue;
+    }
     if (c->op == EIDOS_IMAGE_REGISTER || c->op == EIDOS_IMAGE_RELEASE) {
       if (c->op == EIDOS_IMAGE_RELEASE) {
         if (c->text.len != 0) { fail(env, "Image release has unexpected payload"); return 0; }
@@ -494,4 +501,16 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_environmentSnapshot(
   (*env)->GetByteArrayRegion(env, payload, 0, 12, (jbyte *)data);
   if ((*env)->ExceptionCheck(env)) return;
   check(env, app(value), eidos_ui_environment(app(value), (EidosBytes){data, 12}));
+}
+
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_focusSnapshot(
+    JNIEnv *env, jobject self, jlong value, jbyteArray payload) {
+  (void)self;
+  if (!payload || (*env)->GetArrayLength(env, payload) != 12) {
+    fail(env, "Invalid focus snapshot"); return;
+  }
+  uint8_t data[12];
+  (*env)->GetByteArrayRegion(env, payload, 0, 12, (jbyte *)data);
+  if ((*env)->ExceptionCheck(env)) return;
+  check(env, app(value), eidos_ui_focus(app(value), (EidosBytes){data, 12}));
 }

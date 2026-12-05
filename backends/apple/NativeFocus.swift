@@ -1,0 +1,226 @@
+import Foundation
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+final class NativeFocus {
+  private weak var host: EidosHost?
+  private var owners: [ObjectIdentifier: UInt32] = [:]
+  private var pending: UInt32?
+  private var queued = false
+  private var dirty = false
+  private var last: [UInt32] = []
+  private weak var inputView: NativeView?
+  private var customInput: UInt32 = 0
+  private var needsDiscovery = true
+  private var notifications: [NSObjectProtocol] = []
+  #if os(macOS)
+  private weak var window: NSWindow?
+  private var responderObservation: NSKeyValueObservation?
+  #endif
+  init(host: EidosHost) {
+    self.host = host
+    for (id, view) in host.views { owners[ObjectIdentifier(view)] = id }
+    for (id, component) in host.components where component.iosInputFocused { customInput = id }
+    #if os(macOS)
+    let names: [Notification.Name] = [NSControl.textDidBeginEditingNotification,
+      NSControl.textDidEndEditingNotification, NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification, NSApplication.didBecomeActiveNotification,
+      NSApplication.didResignActiveNotification]
+    #else
+    let names: [Notification.Name] = [UITextField.textDidBeginEditingNotification,
+      UITextField.textDidEndEditingNotification, UITextView.textDidBeginEditingNotification,
+      UITextView.textDidEndEditingNotification, UIFocusSystem.didUpdateNotification,
+      UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification,
+      UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification]
+    #endif
+    for name in names {
+      notifications.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+        [weak self] note in self?.notified(note)
+      })
+    }
+    attach()
+  }
+  func added(_ id: UInt32, _ view: NativeView) { owners[ObjectIdentifier(view)] = id; refresh() }
+  func removed(_ id: UInt32, _ view: NativeView) {
+    owners.removeValue(forKey: ObjectIdentifier(view))
+    if pending == id { pending = nil }
+    if customInput == id { customInput = 0 }
+    refresh()
+  }
+  func customChanged(_ id: UInt32, _ focused: Bool) {
+    if focused { customInput = id } else if customInput == id { customInput = 0 }
+    refresh()
+  }
+  private func notified(_ note: Notification) {
+    if let view = note.object as? NativeView, owner(view) != 0 {
+      #if os(macOS)
+      if note.name == NSControl.textDidBeginEditingNotification { inputView = view }
+      #else
+      if note.name == UITextField.textDidBeginEditingNotification || note.name == UITextView.textDidBeginEditingNotification { inputView = view }
+      else if (note.name == UITextField.textDidEndEditingNotification || note.name == UITextView.textDidEndEditingNotification) && inputView === view { inputView = nil }
+      #endif
+    }
+    refresh()
+  }
+  func attach() {
+    needsDiscovery = true
+    #if os(macOS)
+    if window !== host?.root.window {
+      responderObservation?.invalidate()
+      window = host?.root.window
+      responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in self?.refresh() }
+    }
+    #endif
+    refresh()
+  }
+  func command(_ op: UInt32, _ id: UInt32) { if op == 13 { pending = id }; refresh() }
+  func refresh() { guard host?.closed == false else { return }; dirty = true; resume() }
+  func resume() {
+    guard dirty, !queued, let host, !host.closed, !host.applying, !host.pumping else { return }
+    queued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.queued = false
+      self.deliver()
+    }
+  }
+  private func owner(_ view: NativeView?) -> UInt32 {
+    guard let host else { return 0 }
+    var current = view
+    while let item = current, item !== host.root {
+      if let id = owners[ObjectIdentifier(item)] {
+        let kind = host.kinds[id] ?? 0
+        return [0, 1, 6, 7, 10].contains(kind) ? 0 : id
+      }
+      current = item.superview
+    }
+    return 0
+  }
+  private func enabled(_ id: UInt32) -> Bool {
+    guard let host, host.views[id] != nil else { return false }
+    var current = Int32(id)
+    while current >= 0 {
+      if let style = host.appearances[UInt32(current)], style.mask & 128 != 0, style.enabled == 0 { return false }
+      current = host.parents[UInt32(current)] ?? -1
+    }
+    return true
+  }
+  private func active() -> Bool {
+    guard let host else { return false }
+    #if os(macOS)
+    return NSApp.isActive && host.root.window?.isKeyWindow == true
+    #else
+    guard let window = host.root.window, window.isKeyWindow else { return false }
+    if let scene = window.windowScene { return scene.activationState == .foregroundActive }
+    return UIApplication.shared.applicationState == .active
+    #endif
+  }
+  private func request(_ id: UInt32) {
+    guard let host, active(), enabled(id), let view = host.views[id], owner(view) == id else { return }
+    #if os(macOS)
+    guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
+    var ancestor: NSView? = view
+    while let item = ancestor {
+      if let control = item as? NSControl, !control.isEnabled { return }
+      ancestor = item.superview
+    }
+    if let component = host.components[id] { _ = component.requestFocus(); return }
+    guard view.acceptsFirstResponder else { return }
+    _ = view.window?.makeFirstResponder(view)
+    #else
+    var ancestor: UIView? = view
+    while let item = ancestor {
+      if item.isHidden || item.alpha == 0 || !item.isUserInteractionEnabled { return }
+      if let control = item as? UIControl, !control.isEnabled { return }
+      ancestor = item.superview
+    }
+    if let component = host.components[id] { _ = component.requestFocus(); return }
+    _ = requestNativeFocus(view is NativeToggle ? (view as! NativeToggle).control : view)
+    #endif
+  }
+  private func snapshot() -> [UInt32] {
+    guard let host, host.root.window != nil else { return [1, 0, 0] }
+    if needsDiscovery {
+      needsDiscovery = false
+      #if os(macOS)
+      let editor = host.root.window?.firstResponder as? NSText
+      func discover(_ view: NSView) -> NSView? {
+        if let editor, let control = view as? NSControl, control.currentEditor() === editor { return control }
+        for child in view.subviews { if let found = discover(child) { return found } }
+        return nil
+      }
+      inputView = discover(host.root)
+      #else
+      func discover(_ view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for child in view.subviews { if let found = discover(child) { return found } }
+        return nil
+      }
+      inputView = discover(host.root)
+      #endif
+    }
+    #if os(macOS)
+    guard let responder = host.root.window?.firstResponder else { return [1, 0, 0] }
+    if let editor = responder as? NSText, editor.isFieldEditor {
+      if let field = (editor as? NSTextView)?.delegate as? NSControl,
+         field.currentEditor() === editor, owner(field) != 0 { inputView = field }
+      let control = inputView as? NSControl
+      return [1, control?.currentEditor() === editor ? owner(control) : 0, 0]
+    }
+    return [1, owner(responder as? NSView), 0]
+    #else
+    let primary = inputView?.isFirstResponder == true ? owner(inputView)
+      : (host.components[customInput]?.iosInputFocused == true ? customInput : 0)
+    let navigation = owner(UIFocusSystem.focusSystem(for: host.root)?.focusedItem as? UIView)
+    return [1, primary, navigation]
+    #endif
+  }
+
+  private func deliver() {
+    guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
+    dirty = false
+    if let id = pending { pending = nil; request(id) }
+    guard !host.closed, self.host === host else { return }
+    let value = snapshot()
+    guard !host.closed, self.host === host else { return }
+    guard value != last else { return }
+    last = value
+    var words = value.map { $0.littleEndian }
+    words.withUnsafeMutableBytes { bytes in
+      host.check(eidos_ui_focus(host.app, EidosBytes(data: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), len: bytes.count)))
+    }
+    host.flush()
+  }
+  func close() {
+    #if os(macOS)
+    responderObservation?.invalidate(); responderObservation = nil; window = nil
+    #endif
+    for token in notifications { NotificationCenter.default.removeObserver(token) }
+    notifications.removeAll(); owners.removeAll(); inputView = nil; customInput = 0; pending = nil; host = nil; dirty = false
+  }
+}
+
+func requestNativeFocus(_ view: NativeView) -> Bool {
+  var ancestor: NativeView? = view
+  while let item = ancestor {
+    #if os(macOS)
+    if item.isHidden || (item as? NSControl)?.isEnabled == false { return false }
+    #else
+    if item.isHidden || item.alpha == 0 || !item.isUserInteractionEnabled || (item as? UIControl)?.isEnabled == false { return false }
+    #endif
+    ancestor = item.superview
+  }
+  #if os(macOS)
+  guard view.acceptsFirstResponder else { return false }
+  return view.window?.makeFirstResponder(view) ?? false
+  #else
+  if view.canBecomeFirstResponder { return view.becomeFirstResponder() }
+  guard view.canBecomeFocused, let system = UIFocusSystem.focusSystem(for: view) else { return false }
+  system.requestFocusUpdate(to: view)
+  system.updateFocusIfNeeded()
+  return view.isFocused
+  #endif
+}

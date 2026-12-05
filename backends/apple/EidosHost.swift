@@ -53,9 +53,9 @@ func string(_ bytes: EidosBytes) -> String {
 public final class EidosHost: NSObject {
   let app: OpaquePointer
   #if os(macOS)
-    public let root: NativeView = EnvironmentRootView()
+    public let root: NativeView = HostRootView()
   #else
-    public let root: NativeView = EnvironmentRootView()
+    public let root: NativeView = HostRootView()
   #endif
   var views: [UInt32: NativeView] = [:]
   var kinds: [UInt32: UInt32] = [:]
@@ -72,6 +72,11 @@ public final class EidosHost: NSObject {
   #endif
   var enabledDirty = false
   private var environment: NativeEnvironment?
+  private var focusCoordinator: NativeFocus?
+  private var focus: NativeFocus {
+    if focusCoordinator == nil { focusCoordinator = NativeFocus(host: self) }
+    return focusCoordinator!
+  }
   var applying = false
   var pumping = false
   private var imagePool: NativeImages?
@@ -126,7 +131,8 @@ public final class EidosHost: NSObject {
       }
     #endif
     environment = NativeEnvironment(host: self)
-    (root as? EnvironmentRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
+    (root as? HostRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
+    (root as? HostRootView)?.focusWindowChanged = { [weak self] in self?.focusCoordinator?.attach() }
     environment?.initial()
     flush()
   }
@@ -143,8 +149,10 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    focusCoordinator?.close()
+    (root as? HostRootView)?.focusWindowChanged = nil
     environment?.close()
-    (root as? EnvironmentRootView)?.environmentChanged = nil
+    (root as? HostRootView)?.environmentChanged = nil
     imagePool?.close()
     systemServices?.close()
     #if !os(macOS)
@@ -167,6 +175,7 @@ public final class EidosHost: NSObject {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     check(eidos_ui_lifecycle(app, event))
+    focusCoordinator?.refresh()
     environment?.refresh()
     if event == UInt32(EIDOS_BACKGROUND) || event == UInt32(EIDOS_FOREGROUND) {
       controlsSuspended = event == UInt32(EIDOS_BACKGROUND)
@@ -291,6 +300,9 @@ public final class EidosHost: NSObject {
     precondition(views[command.id] == nil, "Duplicate native node")
     views[command.id] = view
     kinds[command.id] = command.kind
+    components[command.id]?.focusChanged = { [weak self] focused in self?.focusCoordinator?.customChanged(command.id, focused) }
+    focusCoordinator?.added(command.id, view)
+    if components[command.id]?.iosInputFocused == true { focusCoordinator?.customChanged(command.id, true) }
     #if os(macOS)
       if let control = view as? NSControl {
         defaultFonts[command.id] = control.font ?? .systemFont(ofSize: NSFont.systemFontSize)
@@ -326,6 +338,8 @@ public final class EidosHost: NSObject {
     guard let view = views.removeValue(forKey: id) else {
       preconditionFailure("Unknown native node")
     }
+    focusCoordinator?.removed(id, view)
+    components[id]?.focusChanged = nil
     components.removeValue(forKey: id)?.dispose()
     #if os(macOS)
       if let field = view as? NSTextField { field.delegate = nil }
@@ -403,7 +417,7 @@ public final class EidosHost: NSObject {
   func flush() {
     guard !closed, !pumping else { return }
     pumping = true
-    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume() }
+    defer { pumping = false; systemServices?.resume(); imagePool?.resume(); environment?.resume(); focusCoordinator?.resume() }
     var needsLayout = true
     for _ in 0..<64 {
       let count = applyUpdates()
@@ -428,6 +442,7 @@ public final class EidosHost: NSObject {
         switch command.op {
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
+        case 13, 14: focus.command(command.op, command.id)
         case 8:
           guard let component = components[command.id] else {
             preconditionFailure("Unknown extension")

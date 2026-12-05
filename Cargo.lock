@@ -89,6 +89,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-focus-lab"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-hello"
 version = "0.1.0"
 dependencies = [

@@ -18,6 +18,7 @@
 struct EidosServices;
 namespace eidos_images { struct Pool; }
 namespace eidos_environment { struct Observation; }
+namespace eidos_focus { struct Observation; }
 struct EidosHost {
   struct ExtensionToken {
     EidosHost *host;
@@ -61,6 +62,7 @@ struct EidosHost {
   std::shared_ptr<EidosServices> services;
   std::shared_ptr<eidos_images::Pool> images;
   std::unique_ptr<eidos_environment::Observation> environment;
+  std::shared_ptr<eidos_focus::Observation> focus;
   EidosUi *app;
   HWND root;
   HFONT font = nullptr;

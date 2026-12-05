@@ -162,7 +162,7 @@ def sign_apple(source, bundle, settings, mobile, simulator):
         if entitlements: raise ValueError('device entitlements require a signing identity and issued provisioning profile')
         return
     if profile:
-        shutil.copy2(package_file(source, profile), bundle / ('embedded.mobileprovision' if mobile else 'embedded.provisionprofile'))
+        shutil.copy2(package_file(source, profile), bundle / ('embedded.mobileprovision' if mobile else 'Contents/embedded.provisionprofile'))
     command = ['codesign', '--force', '--sign', identity or '-']
     if entitlements: command += ['--entitlements', package_file(source, entitlements)]
     run(*command, bundle)
@@ -206,8 +206,14 @@ def apple(source, target):
         objects.append(obj)
     bridge_header = source / 'eidos_ui.h'
     bundle = build / 'Eidos.app'
-    if not external: bundle.mkdir(exist_ok=True)
-    executable = bundle / 'Eidos'
+    if not external:
+        if not mobile and ((bundle / 'Eidos').exists() or (bundle / 'Info.plist').exists()):
+            for legacy in ('Eidos', 'Info.plist'):
+                (bundle / legacy).unlink(missing_ok=True)
+            signature = bundle / '_CodeSignature'
+            if signature.is_dir(): shutil.rmtree(signature)
+        (bundle if mobile else bundle / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
+    executable = bundle / ('Eidos' if mobile else 'Contents/MacOS/Eidos')
     if external: executable = build / 'libEidosHost.a'
     run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', '-import-objc-header', bridge_header, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, library, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
     if external:
@@ -224,7 +230,7 @@ def apple(source, target):
         plugin = bundle / 'PlugIns' / path.name
         plugin.parent.mkdir(exist_ok=True)
         shutil.copytree(path, plugin, dirs_exist_ok=True, symlinks=True)
-    with (bundle / 'Info.plist').open('wb') as output: plistlib.dump(info, output)
+    with (bundle / ('Info.plist' if mobile else 'Contents/Info.plist')).open('wb') as output: plistlib.dump(info, output)
     sign_apple(source, bundle, settings, mobile, simulator)
     print(bundle)
 

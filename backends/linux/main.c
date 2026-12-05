@@ -57,6 +57,7 @@ struct EidosHost {
   EidosServices *services;
   ImagePool *images;
   EidosEnvironment *environment;
+  struct EidosFocus *focus;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
@@ -64,6 +65,7 @@ struct EidosHost {
   int applying;
   guint pending;
   gboolean settling;
+  gboolean pumping;
   gboolean closed;
   EidosNativeRegistry *registry;
   WakeToken *wake;
@@ -164,6 +166,7 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
   return (EidosUiSize){w, v};
 }
 static void schedule(EidosHost *h);
+#include "focus.h"
 static void virtual_sync(Node *n);
 static void layout(EidosHost *h) {
   int width = gtk_widget_get_width(h->root),
@@ -420,6 +423,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
   gtk_widget_set_name(n->widget, name);
   g_free(name);
   g_hash_table_insert(h->nodes, GUINT_TO_POINTER(c->id), n);
+  if (h->focus) g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", n);
   if (c->parent < 0) {
     h->tree = n;
     gtk_widget_set_parent(n->widget, h->root);
@@ -441,6 +445,7 @@ static void create(EidosHost *h, const EidosCommand *c) {
 }
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
+  g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
   if (n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
@@ -570,6 +575,11 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_REQUEST_FOCUS || c->op == EIDOS_OBSERVE_FOCUS) {
+        if (!h->focus) h->focus = focus_create(h);
+        focus_command(h->focus, c);
+        continue;
+      }
       if (c->op == EIDOS_IMAGE_REGISTER || c->op == EIDOS_IMAGE_RELEASE) {
         images_command(h->images, c); continue;
       }
@@ -651,6 +661,7 @@ static void flush(EidosHost *h) {
   }
   h->settling = FALSE;
   images_drain(h->images);
+  focus_schedule(h->focus);
 }
 static void virtual_sync(Node *n) {
   EidosHost *h = n->host;
@@ -686,6 +697,8 @@ static void virtual_sync(Node *n) {
 static gboolean pump(gpointer context) {
   EidosHost *h = context;
   h->pending = 0;
+  if (h->pumping) return G_SOURCE_REMOVE;
+  h->pumping = TRUE;
   GArray *ids = g_array_new(FALSE, FALSE, sizeof(uint32_t));
   GHashTableIter it;
   gpointer item;
@@ -709,6 +722,8 @@ static gboolean pump(gpointer context) {
   }
   g_array_free(ids, TRUE);
   flush(h);
+  h->pumping = FALSE;
+  focus_schedule(h->focus);
   return G_SOURCE_REMOVE;
 }
 static void schedule(EidosHost *h) {
@@ -792,6 +807,7 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  focus_close(h->focus); h->focus = NULL;
   environment_close(h->environment); h->environment = NULL;
   images_close(h->images); h->images = NULL;
   services_close(h->services);
@@ -838,9 +854,12 @@ int eidos_host_destroy(EidosHost *h) {
 static void dispose(gpointer context) { eidos_host_destroy(context); }
 void eidos_host_drain(EidosHost *h) {
   g_assert(h->owner == g_thread_self());
-  if (!h->closed) {
+  if (!h->closed && !h->pumping) {
+    h->pumping = TRUE;
     check(h, eidos_ui_dispatch(h->app));
     flush(h);
+    h->pumping = FALSE;
+    focus_schedule(h->focus);
   }
 }
 void eidos_host_lifecycle(EidosHost *h, uint32_t event) {

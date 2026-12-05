@@ -163,6 +163,15 @@ int32_t eidos_ui_lifecycle(EidosUi *app, uint32_t event);
  * mount/unmount views; drain native updates before measuring. Equal snapshots
  * are ignored; valid snapshots after Closing are ignored. */
 int32_t eidos_ui_environment(EidosUi *app, EidosBytes snapshot);
+/* Requests are deferred until borrowed updates/layout finish; focus never
+ * activates another application or moves accessibility focus. */
+enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
+/* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
+ * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
+ * private to the bridge. Removed/unknown IDs are ignored; duplicates and order
+ * do not change membership. Valid snapshots after Closing are ignored. */
+int32_t eidos_ui_focus(EidosUi *app, EidosBytes snapshot);
+
 /* Wakes may run on producer threads. Callback MUST only enqueue a later UI-thread
  * dispatch; never call the bridge synchronously or wait for the UI thread.
  * clear_waker waits for in-flight callbacks. Call it before freeing context, then

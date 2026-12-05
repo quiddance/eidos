@@ -61,7 +61,7 @@ try:
         subprocess.run(['xcrun', 'simctl', 'install', args.udid, str(fixture)], check=True)
         command = ['xcrun', 'simctl', 'launch', '--console', args.udid, config['identifier']]
     else:
-        command = [str(fixture / 'Eidos')]
+        command = [str(fixture / 'Contents/MacOS/Eidos')]
     try:
         result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
         text, code, timed_out = result.stdout, result.returncode, False

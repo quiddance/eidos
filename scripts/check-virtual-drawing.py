@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix="eidos-apple-comparison-") as temp:
             )
     else:
         result = subprocess.run(
-            [str(target / "build/Eidos.app/Eidos")],
+            [str(target / "build/Eidos.app/Contents/MacOS/Eidos")],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

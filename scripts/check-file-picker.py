@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='eidos-owned-picker-') as directory:
     environment = os.environ.copy()
     environment.update(EIDOS_PICKER_INPUT=str(input_file), EIDOS_PICKER_EXPORT_DIRECTORY=str(export_dir), EIDOS_PICKER_EXPORT_NAME=output_file.name, EIDOS_PICKER_CLOSE_ONLY="1" if args.close_only else "0")
     try:
-        result = subprocess.run([str(fixture / 'Eidos')], env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        result = subprocess.run([str(fixture / 'Contents/MacOS/Eidos')], env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
         text, code, timed_out = result.stdout, result.returncode, False
     except subprocess.TimeoutExpired as error:
         text = error.stdout or ''

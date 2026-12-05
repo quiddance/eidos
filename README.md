@@ -64,6 +64,7 @@ Use the [interactive app guide](examples/README.md) to build the interactive rev
 | [Profile form](examples/rust-form) | Validate input, reveal optional fields, submit a typed value, and reset a batch of fields |
 | [State lab](examples/rust-state-lab) | Compose state, switch dependencies, mount local state, and change geometry |
 | [Dashboard](examples/rust-dashboard) | Search and sort records, switch destinations, select details, and refresh records |
+| [Focus Lab](examples/rust-focus-lab) | Request and observe native focus across controls and conditional views |
 | [Environment Lab](examples/rust-environment-lab) | Observe native color and motion preferences in a reactive custom preview |
 | [Image Gallery](examples/rust-image-gallery) | Share image sources, change content fit, and observe native decoding |
 | [Controls Lab](examples/rust-controls-lab) | Edit native sliders and choices, change their models, and switch progress modes |

@@ -10,6 +10,7 @@ The review set uses native controls on macOS, iPhone, iPad, Windows, Linux and A
 | Eidos Tasks | Add tasks, edit text, filter, reorder, complete and remove them. | `dev.eidos.tasks` |
 | Eidos Profile | Enter a name and email, accept the terms, reveal optional notes, submit and reset. Submission is local; it sends no network request. | `dev.eidos.profile` |
 | Eidos Accounts | Change account data and inspect the derived dashboard totals. | `dev.eidos.dashboard` |
+| Eidos Focus Lab | Request focus for native controls, disable a target and remove a conditional field. | `dev.eidos.focuslab` |
 | Eidos Environment Lab | Observe native preferences, switch the custom palette and start or stop a motion-aware progress preview. | `dev.eidos.environmentlab` |
 | Eidos Image Gallery | Share PNG/JPEG sources, change fit, remount views and open an image file. | `dev.eidos.imagegallery` |
 | Eidos Controls Lab | Change fractional ranges, reorder choices and switch native progress modes. | `dev.eidos.controlslab` |

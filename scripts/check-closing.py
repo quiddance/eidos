@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='eidos-closing-') as directory:
         if a.device:
             subprocess.run(['xcrun','simctl','install',a.device,str(source/'build/Eidos.app')],check=True)
             command=['xcrun','simctl','launch','--console',a.device,identifier]
-        else:command=[str(source/'build/Eidos.app/Eidos')]
+        else:command=[str(source/'build/Eidos.app/Contents/MacOS/Eidos')]
         try:result=subprocess.run(command,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=30)
         finally:
             if a.device:subprocess.run(['xcrun','simctl','uninstall',a.device,identifier],check=True)

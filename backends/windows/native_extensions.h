@@ -23,6 +23,7 @@ struct EidosNativeView {
   EidosUiSize (*measure)(void *, float, float) = nullptr;
   // Releases extension state, not HWND; the host destroys the native view.
   void (*dispose)(void *) = nullptr;
+  bool (*request_focus)(void *) = nullptr;
 };
 using EidosNativeFactory = bool (*)(void *, HWND, EidosBytes, EidosBytes,
                                     EidosNativeCallbacks, EidosNativeView *);

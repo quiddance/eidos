@@ -19,7 +19,7 @@ def artifacts(output, target):
             'android': ('EidosHost-sources.zip', 'classes.jar', 'lib/arm64-v8a/libeidos_app.so'),
         }.get(target, ('libEidosHost.a', 'EidosHost.swiftmodule'))
     else:
-        names = ({'linux': 'eidos', 'windows': 'Eidos.exe', 'android': 'Eidos.apk'}.get(target, 'Eidos.app/Eidos'),)
+        names = ({'macos': 'Eidos.app/Contents/MacOS/Eidos', 'linux': 'eidos', 'windows': 'Eidos.exe', 'android': 'Eidos.apk'}.get(target, 'Eidos.app/Eidos'),)
     return [output / 'build' / name for name in names]
 
 
@@ -35,7 +35,7 @@ def self_check():
                     assert len(selected) == (3 if target == 'android' else 1 if target == 'linux' else 2)
                 else:
                     assert len(selected) == 1
-                    assert selected[0] == {'linux': 'eidos', 'windows': 'Eidos.exe', 'android': 'Eidos.apk'}.get(target, 'Eidos.app/Eidos')
+                    assert selected[0] == {'macos': 'Eidos.app/Contents/MacOS/Eidos', 'linux': 'eidos', 'windows': 'Eidos.exe', 'android': 'Eidos.apk'}.get(target, 'Eidos.app/Eidos')
         assert artifacts(output, 'ios-simulator')[1].name == 'EidosHost.swiftmodule'
     print('PASS: standalone and external artifact selection across all targets')
 

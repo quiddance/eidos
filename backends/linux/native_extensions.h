@@ -10,6 +10,7 @@ typedef struct {
   void (*update)(void *context, EidosBytes properties);
   EidosUiSize (*measure)(void *context, float width, float height);
   void (*dispose)(void *context);
+  gboolean (*request_focus)(void *context);
 } EidosNativeComponent;
 typedef EidosNativeComponent (*EidosNativeFactory)(
     const char *label, EidosBytes properties, EidosNativeEmit emit,

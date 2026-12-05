@@ -333,8 +333,7 @@ mod tests {
             assert_eq!(commands.len, 1);
             assert_eq!((*commands.data).op, 8);
             assert_eq!(eidos_ui_invalidate_node(app, id), 1);
-            let removed = (*app).inner.borrow_mut().remove(id);
-            drop(removed);
+            remove_nodes(&(*app).inner, id);
             assert_eq!(eidos_ui_extension_event(app, id, Bytes::default()), 0);
             assert_eq!(eidos_ui_invalidate_node(app, id), 0);
             eidos_ui_destroy(app);

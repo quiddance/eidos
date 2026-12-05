@@ -9,6 +9,7 @@ public final class EidosNativeRegistry {
   }
   public interface Component {
     View view();
+    default boolean requestFocus() { return view().requestFocus(); }
     void update(byte[] properties);
     float[] measure(float width, float height);
     void dispose();

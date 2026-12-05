@@ -441,8 +441,7 @@ mod tests {
             1
         );
         assert_eq!(events.borrow().len(), 2);
-        let nodes = ui.inner.borrow_mut().remove(element.id);
-        drop(nodes);
+        remove_nodes(&ui.inner, element.id);
         assert_eq!(
             unsafe { eidos_ui_pointer(&mut ui, element.id, 0, 1, 100., 100., 1, 0) },
             0

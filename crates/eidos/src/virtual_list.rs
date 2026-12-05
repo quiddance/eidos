@@ -237,6 +237,9 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
         self.reconcile();
     }
     fn reconcile(&self) {
+        batch(|| self.reconcile_inner());
+    }
+    fn reconcile_inner(&self) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
@@ -277,8 +280,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
             .collect();
         for key in removed {
             let row = state.rows.remove(&key).unwrap();
-            let nodes = inner.borrow_mut().remove(row.id);
-            drop(nodes);
+            remove_nodes(&inner, row.id);
             drop(row);
         }
         let mut geometry_changed = false;

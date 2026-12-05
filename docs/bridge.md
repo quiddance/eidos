@@ -83,3 +83,11 @@ Application code uses the typed [system service API](system-services.md), withou
 Call `eidos_ui_environment` with exactly 12 little-endian bytes: a `u32` version of 1, a `u32` color preference (0 unknown, 1 light, 2 dark), and a `u32` motion preference (0 unknown, 1 allow, 2 reduce). The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
 
 Deliver outside borrowed batches and layout callbacks. Environment effects can mount or remove views, so drain resulting commands before measuring. Equal snapshots have no effect; valid snapshots after `Closing` are ignored. Dispose native observers and queued deliveries during host teardown. Application code reads the scoped memo described in [Native environment preferences](environment.md).
+
+## Native focus
+
+`EIDOS_REQUEST_FOCUS` (operation 13) identifies a target element in `id`. `EIDOS_OBSERVE_FOCUS` (operation 14) has `id` zero and starts observation once per host. Both have empty payloads. Create the native coordinator lazily for either command. Defer requests until the borrowed batch and layout finish; recheck the target's lifetime, visibility, enabled state and active window before making one native attempt.
+
+Return a snapshot through `eidos_ui_focus`: exactly 12 little-endian bytes containing `u32` version 1, a native input-owner ID and a hardware-navigation-owner ID. Zero means no owner. Map internal editors to their owning Eidos control. The two owners may differ; their order and duplication do not affect per-element membership. Unknown or removed IDs are filtered out, malformed snapshots leave state unchanged, and valid snapshots after `Closing` are ignored.
+
+Deliver outside borrowed bridge calls. Rust publishes changed observed memberships atomically and can enqueue native mutations from effects. Drain those updates before measuring. Dispose native observation and queued requests when the host closes. The [focus guide](focus.md) covers application API and platform behavior.

@@ -1,31 +1,8 @@
 import Foundation
 #if os(macOS)
-  import AppKit
-  final class EnvironmentRootView: NSView {
-    var environmentChanged: (() -> Void)?
-    override var isFlipped: Bool { true }
-    override func viewDidChangeEffectiveAppearance() {
-      super.viewDidChangeEffectiveAppearance()
-      environmentChanged?()
-    }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      environmentChanged?()
-    }
-  }
+import AppKit
 #else
-  import UIKit
-  final class EnvironmentRootView: UIView {
-    var environmentChanged: (() -> Void)?
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-      super.traitCollectionDidChange(previousTraitCollection)
-      environmentChanged?()
-    }
-    override func didMoveToWindow() {
-      super.didMoveToWindow()
-      environmentChanged?()
-    }
-  }
+import UIKit
 #endif
 
 /// Owns only notifications and a weak host; delivery never overlaps a borrowed update batch.

@@ -1,4 +1,6 @@
 //! Typed reactive UI construction and a borrowed binary native bridge.
+mod focus;
+pub use focus::*;
 mod environment;
 pub use environment::*;
 mod image;
@@ -223,10 +225,11 @@ struct Inner {
     images: image::Pool,
     viewport: Signal<Viewport>,
     environment: Signal<Option<Environment>>,
+    focus: focus::State,
     layout_awaiting_updates: bool,
 }
 impl Inner {
-    fn remove(&mut self, id: u32) -> Vec<Node> {
+    fn remove(&mut self, id: u32, focus_changes: &mut Vec<Signal<bool>>) -> Vec<Node> {
         let children: Vec<_> = self
             .nodes
             .get(&id)
@@ -241,9 +244,10 @@ impl Inner {
             .unwrap_or_default();
         let mut removed = Vec::new();
         for child in children {
-            removed.extend(self.remove(child));
+            removed.extend(self.remove(child, focus_changes));
         }
         if let Some(node) = self.nodes.remove(&id) {
+            self.focus.remove(id, focus_changes);
             self.tree.remove(node.layout).expect("existing layout node");
             self.previous.remove(&id);
             self.pending.push(OwnedCommand {
@@ -308,6 +312,17 @@ impl Inner {
         }
     }
 }
+fn remove_nodes(inner: &Rc<RefCell<Inner>>, id: u32) {
+    let mut focus_changes = Vec::new();
+    let removed = inner.borrow_mut().remove(id, &mut focus_changes);
+    // Retire node effects before notifying surviving focus observers.
+    drop(removed);
+    batch(|| {
+        for focused in focus_changes {
+            focused.set(false);
+        }
+    });
+}
 /// A native app under construction. Parent relationships stay inside construction closures.
 pub struct Ui {
     inner: Rc<RefCell<Inner>>,
@@ -325,6 +340,7 @@ impl Drop for Ui {
         if self.scope.is_some() {
             self.inner.borrow_mut().images.closed = true;
             system::close(self);
+            focus::close(&self.inner);
         }
         // Dispose the scope in one pass before node handles unregister individually.
         if let Some(scope) = self.scope.take() {
@@ -386,6 +402,7 @@ impl Ui {
             images: image::Pool::default(),
             viewport: signal(Viewport { width, height }),
             environment: signal(None),
+            focus: focus::State::default(),
             layout_awaiting_updates: false,
         }));
         let mut ui = Self {
@@ -655,8 +672,7 @@ impl Ui {
                     if let Some((scope, id)) = branch.take() {
                         scope.dispose();
                         if let Some(inner) = weak.upgrade() {
-                            let removed = inner.borrow_mut().remove(id);
-                            drop(removed);
+                            remove_nodes(&inner, id);
                         }
                     }
                 }
@@ -725,8 +741,7 @@ impl Ui {
                 for key in stale {
                     let (scope, id, _) = rows.remove(&key).unwrap();
                     scope.dispose();
-                    let removed = inner.borrow_mut().remove(id);
-                    drop(removed);
+                    remove_nodes(&inner, id);
                 }
                 let mut inner = inner.borrow_mut();
                 let layouts: Vec<_> = ordered.iter().map(|id| inner.nodes[id].layout).collect();

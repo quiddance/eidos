@@ -34,4 +34,4 @@ with tempfile.TemporaryDirectory(prefix="eidos-virtual-momentum-") as directory:
         raise SystemExit("AppKit entry point not found")
     main.write_text(text)
     subprocess.run([sys.executable, str(ROOT / "scripts/build.py"), "macos", str(target)], check=True)
-    subprocess.run([str(target / "build/Eidos.app/Eidos")], check=True, timeout=30)
+    subprocess.run([str(target / "build/Eidos.app/Contents/MacOS/Eidos")], check=True, timeout=30)

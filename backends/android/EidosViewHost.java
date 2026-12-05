@@ -25,6 +25,16 @@ public final class EidosViewHost extends ContextWrapper {
   private long app;
   private final SystemServices services;
   private NativeEnvironment environment;
+  private NativeFocus focus;
+  private java.util.IdentityHashMap<View, Integer> focusOwners;
+  public void focusCommand(int op, int id) {
+    if (focus == null) {
+      focusOwners = new java.util.IdentityHashMap<>();
+      for (java.util.Map.Entry<Integer, Node> entry : nodes.entrySet()) focusOwners.put(entry.getValue().view, entry.getKey());
+      focus = new NativeFocus(this);
+    }
+    focus.command(op, id);
+  }
   private NativeImages imagePool;
   private NativeImages images() { if (imagePool == null) imagePool = new NativeImages(this); return imagePool; }
   public boolean imagePrepare(int id, int version, int format, long length) { return images().prepare(id, version, format, length); }
@@ -63,6 +73,7 @@ public final class EidosViewHost extends ContextWrapper {
     if (!closed) {
       lifecycle(app, event);
       environment.refresh();
+      if (focus != null) focus.refresh();
       if (event == 1 || event == 2) {
         controlsSuspended = event == 2;
         for (Node node : nodes.values()) {
@@ -188,6 +199,7 @@ public final class EidosViewHost extends ContextWrapper {
     }
     closed = true;
     root.environmentChanged = null;
+    if (focus != null) { focus.close(); focusOwners.clear(); }
     environment.close();
     if (imagePool != null) imagePool.close();
     services.close();
@@ -364,6 +376,7 @@ public final class EidosViewHost extends ContextWrapper {
       node.view.setTag("eidos-" + id);
       node.view.setId(id + 1);
       nodes.put(id, node);
+      if (focusOwners != null) focusOwners.put(node.view, id);
       ViewGroup container =
           parent < 0 ? root : (ViewGroup)nodes.get(parent).view;
       if (container instanceof NativeVirtualList)
@@ -398,6 +411,7 @@ public final class EidosViewHost extends ContextWrapper {
       } else if (op == 1) {
         disconnect(node);
         ((ViewGroup)node.view.getParent()).removeView(node.view);
+        if (focus != null) { focus.removed(id); focusOwners.remove(node.view); }
         nodes.remove(id);
         pendingScroll.remove(id);
       } else if (op == 2 && node.view instanceof TextView) {
@@ -528,6 +542,32 @@ public final class EidosViewHost extends ContextWrapper {
     ((NativeCanvas)nodes.get(id).view)
         .replace(width, height, ops, colors, args, texts);
   }
+  int focusOwner(View view) {
+    while (view != null && view != root) {
+      Integer id = focusOwners == null ? null : focusOwners.get(view);
+      if (id != null) {
+        Node node = nodes.get(id);
+        return node == null || node.kind == 0 || node.kind == 1 || node.kind == 6 || node.kind == 7 || node.kind == 10 ? 0 : id;
+      }
+      view = view.getParent() instanceof View ? (View)view.getParent() : null;
+    }
+    return 0;
+  }
+  void requestNativeFocus(int id) {
+    Node node = nodes.get(id);
+    if (node == null || !root.hasWindowFocus() || !root.isAttachedToWindow()
+        || !node.view.isShown() || !node.view.isEnabled() || focusOwner(node.view) != id) return;
+    View ancestor = node.view;
+    while (ancestor != null) {
+      if (!ancestor.isEnabled()) return;
+      ancestor = ancestor.getParent() instanceof View ? (View)ancestor.getParent() : null;
+    }
+    if (node.component != null) node.component.requestFocus(); else node.view.requestFocus();
+  }
+  private native void focusSnapshot(long app, byte[] bytes);
+  void focusChanged(byte[] bytes) {
+    if (servicesReady()) { focusSnapshot(app, bytes); flush(); }
+  }
   private native void environmentSnapshot(long app, byte[] bytes);
   void environmentChanged(byte[] bytes) {
     if (servicesReady()) { environmentSnapshot(app, bytes); flush(); }
@@ -567,6 +607,7 @@ public final class EidosViewHost extends ContextWrapper {
       pumping = false;
       services.resume();
       if (environment != null) environment.resume();
+      if (focus != null) focus.resume();
       if (imagePool != null) imagePool.resume();
     }
   }

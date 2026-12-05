@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='eidos-system-services-') as directory:
         subprocess.run(['xcrun','simctl','terminate',a.udid,config['identifier']],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(['xcrun','simctl','install',a.udid,str(target/'build/Eidos.app')],check=True)
         command=['xcrun','simctl','launch','--console',a.udid,config['identifier']]
-    else: command=[str(target/'build/Eidos.app/Eidos')]
+    else: command=[str(target/'build/Eidos.app/Contents/MacOS/Eidos')]
     try:
         result=subprocess.run(command,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90)
         (source/'build/service-check-runtime.log').write_text(result.stdout)
