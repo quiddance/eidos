@@ -7,6 +7,9 @@ import Foundation
     var logicalOffset: Double = 0
     var extent: Double = 0
     var applyingMetrics = false
+    private var wheelScrolling = false
+    private var lastPhysical: CGFloat = 0
+    private var endObservation: NSObjectProtocol?
     var changed: ((Double, CGFloat, CGFloat) -> Void)?
     var observation: NSObjectProtocol?
     var physicalOffset: CGFloat { contentView.bounds.minY }
@@ -14,6 +17,8 @@ import Foundation
       super.init(frame: frame)
       documentView = rows
       hasVerticalScroller = true
+      // The bounded physical track must not bounce outside the clamped logical range.
+      verticalScrollElasticity = .none
       drawsBackground = false
       contentView.postsBoundsChangedNotifications = true
       observation = NotificationCenter.default.addObserver(
@@ -22,18 +27,82 @@ import Foundation
         guard let self, !self.applyingMetrics else { return }
         let range = max(0, self.extent - Double(self.contentView.bounds.height))
         let physical = max(0, self.rows.bounds.height - self.contentView.bounds.height)
-        self.logicalOffset = physical > 0 ? Double(self.physicalOffset / physical) * range : 0
+        let offset = min(max(0, self.physicalOffset), physical)
+        if self.wheelScrolling {
+          self.logicalOffset = min(
+            max(0, self.logicalOffset + Double(offset - self.lastPhysical)), range)
+        } else {
+          self.logicalOffset = physical > 0 ? Double(offset / physical) * range : 0
+        }
+        self.lastPhysical = offset
+        self.reflectScrolledClipView(self.contentView)
         self.changed?(
           self.logicalOffset, self.contentView.bounds.width, self.contentView.bounds.height)
       }
+      endObservation = NotificationCenter.default.addObserver(
+        forName: NSScrollView.didEndLiveScrollNotification, object: self, queue: .main
+      ) { [weak self] _ in self?.finishWheelScroll() }
     }
     required init?(coder: NSCoder) { fatalError("Unsupported") }
-    deinit { if let observation { NotificationCenter.default.removeObserver(observation) } }
+    deinit {
+      if let observation { NotificationCenter.default.removeObserver(observation) }
+      if let endObservation { NotificationCenter.default.removeObserver(endObservation) }
+    }
+    private func positionRows(at offset: CGFloat, from old: CGFloat) {
+      let previous = applyingMetrics
+      applyingMetrics = true
+      defer { applyingMetrics = previous }
+      let origin = CGPoint(x: 0, y: offset)
+      if contentView.bounds.origin != origin {
+        contentView.scroll(to: origin)
+        reflectScrolledClipView(contentView)
+      }
+      lastPhysical = min(
+        max(0, physicalOffset), max(0, rows.bounds.height - contentView.bounds.height))
+      let shift = physicalOffset - old
+      if shift != 0 { for row in rows.subviews { row.frame.origin.y += shift } }
+    }
+    private func finishWheelScroll() {
+      guard wheelScrolling else { return }
+      wheelScrolling = false
+      let range = max(0, extent - Double(contentView.bounds.height))
+      let physical = max(0, rows.bounds.height - contentView.bounds.height)
+      positionRows(
+        at: range > 0 ? CGFloat(logicalOffset / range) * physical : 0, from: physicalOffset)
+    }
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+      super.reflectScrolledClipView(clipView)
+      if wheelScrolling {
+        let range = max(0, extent - Double(contentView.bounds.height))
+        verticalScroller?.doubleValue = range > 0 ? logicalOffset / range : 0
+      }
+    }
     override func scrollWheel(with event: NSEvent) {
-      let delta = Double(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 1 : 20)
-      logicalOffset = min(
-        max(0, logicalOffset - delta), max(0, extent - Double(contentView.bounds.height)))
-      changed?(logicalOffset, contentView.bounds.width, contentView.bounds.height)
+      guard
+        event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
+      else {
+        finishWheelScroll()
+        let delta = Double(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 1 : 20)
+        logicalOffset = min(
+          max(0, logicalOffset - delta), max(0, extent - Double(contentView.bounds.height)))
+        changed?(logicalOffset, contentView.bounds.width, contentView.bounds.height)
+        return
+      }
+      let physical = max(0, rows.bounds.height - contentView.bounds.height)
+      let remaining = max(0, extent - Double(contentView.bounds.height) - logicalOffset)
+      let margin = contentView.bounds.height
+      if !wheelScrolling || physicalOffset < margin && logicalOffset > Double(margin)
+        || physicalOffset > physical - margin && remaining > Double(margin)
+      {
+        wheelScrolling = true
+        // Give native momentum local room without scaling its pointwise movement.
+        let offset =
+          min(CGFloat(logicalOffset), physical / 2)
+          + max(0, physical / 2 - CGFloat(remaining))
+        positionRows(at: offset, from: physicalOffset)
+      }
+      super.scrollWheel(with: event)
+      if event.phase.contains(.cancelled) { finishWheelScroll() }
     }
     func setMetrics(_ info: EidosVirtual) {
       applyingMetrics = true
@@ -42,14 +111,16 @@ import Foundation
       logicalOffset = info.offset
       let old = physicalOffset
       let height = max(contentView.bounds.height, CGFloat(min(extent, 1_000_000)))
-      rows.frame.size = CGSize(width: contentView.bounds.width, height: height)
+      let size = CGSize(width: contentView.bounds.width, height: height)
+      if rows.frame.size != size { rows.frame.size = size }
       let range = max(0, extent - Double(contentView.bounds.height))
+      let physical = max(0, height - contentView.bounds.height)
       let offset =
-        range > 0 ? CGFloat(logicalOffset / range) * max(0, height - contentView.bounds.height) : 0
-      contentView.scroll(to: CGPoint(x: 0, y: offset))
+        wheelScrolling && logicalOffset > 0 && logicalOffset < range
+        ? old
+        : range > 0 ? CGFloat(logicalOffset / range) * physical : 0
+      positionRows(at: offset, from: old)
       reflectScrolledClipView(contentView)
-      let shift = physicalOffset - old
-      if shift != 0 { for row in rows.subviews { row.frame.origin.y += shift } }
     }
   }
 #else
