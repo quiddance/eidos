@@ -21,13 +21,13 @@ def capture(*args):
 def metadata(source):
     return json.loads((source / 'eidos-build.json').read_text(encoding='utf-8'))
 
-def rust(source, target):
+def rust(source, target, env=None):
     config = metadata(source)
     target_dir = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')).resolve()
     manifest = Path(config['cargo_manifest'])
     if not manifest.is_absolute(): manifest = ROOT / manifest
     name = config['cargo_library']
-    run('cargo', 'build', '--manifest-path', manifest, '-p', config['cargo_package'], '--lib', '--release', '--target', target, '--target-dir', target_dir)
+    run('cargo', 'build', '--manifest-path', manifest, '-p', config['cargo_package'], '--lib', '--release', '--target', target, '--target-dir', target_dir, env=env)
     return target_dir / target / 'release' / (name + '.lib' if 'msvc' in target else 'lib' + name + '.a')
 
 def native_config(source):
@@ -214,8 +214,13 @@ def apple(source, target):
             if signature.is_dir(): shutil.rmtree(signature)
         (bundle if mobile else bundle / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
     executable = bundle / ('Eidos' if mobile else 'Contents/MacOS/Eidos')
-    if external: executable = build / 'libEidosHost.a'
-    run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', '-import-objc-header', bridge_header, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, library, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
+    bridge = ['-import-objc-header', bridge_header]
+    if external:
+        executable = build / 'libEidosHost.a'
+        shutil.copy2(bridge_header, build / 'eidos_ui.h')
+        (build / 'module.modulemap').write_text('module EidosBridge { header "eidos_ui.h" export * }\n')
+        bridge = ['-I', build, '-Xfrontend', '-import-module', '-Xfrontend', 'EidosBridge']
+    run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', *bridge, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, library, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
     if external:
         print(executable)
         return
@@ -255,13 +260,27 @@ def linux(source):
     print(executable)
 
 def windows(source):
-    triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
-    library = rust(source, triple); build = source / 'build'; build.mkdir(exist_ok=True)
     extra = native_sources(source, 'windows')
     registration(source, 'windows')
     external = native_config(source).get('entry') == 'external'
+    build = source / 'build'
+    build.mkdir(exist_ok=True)
+    if sys.platform == 'win32':
+        import winui_native
+        triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
+        print(winui_native.build(source, rust(source, triple), extra, external, triple))
+        return
+    from winui import Arm64
+    sdk = Arm64()
+    library = rust(source, 'aarch64-pc-windows-msvc', env=sdk.rust_env())
     executable = build / ('EidosHost.dll' if external else 'Eidos.exe')
-    run('cl', *(['/LD', '/DEIDOS_EXTERNAL_HOST'] if external else []), '/utf-8', '/O2', '/nologo', '/std:c++17', '/EHsc', '/DUNICODE', '/D_UNICODE', '/I' + str(ROOT / 'include'), '/I' + str(source), *['/I' + str(package_file(source, path)) for path in native_config(source).get('sources', [])], source / 'main.cpp', *extra, library, 'user32.lib', 'comctl32.lib', 'Ninput.lib', 'gdi32.lib', 'advapi32.lib', 'userenv.lib', 'ws2_32.lib', 'ntdll.lib', 'bcrypt.lib', 'synchronization.lib', 'ole32.lib', 'oleaut32.lib', 'comdlg32.lib', 'imm32.lib', 'oleacc.lib', 'uuid.lib', 'shell32.lib', 'windowscodecs.lib', '/link', '/MANIFEST:EMBED', '/MANIFESTINPUT:' + str(source / 'eidos.manifest'), '/SUBSYSTEM:WINDOWS', '/OUT:' + str(executable), cwd=build)
+    includes = [source, *(package_file(source, path) for path in native_config(source).get('sources', []))]
+    objects = []
+    for i, path in enumerate([source / 'main.cpp', *extra]):
+        obj = build / ('EidosHost.obj' if i == 0 else f'native-{i}.obj')
+        sdk.compile(path, obj, includes, ['EIDOS_EXTERNAL_HOST'] if external else [])
+        objects.append(obj)
+    sdk.link(executable, [*objects, library])
     print(executable)
 
 def latest(directory):

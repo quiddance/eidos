@@ -9,6 +9,7 @@
 #include "images.h"
 #include "environment.h"
 #include <stdlib.h>
+#include <math.h>
 #include "system_services.h"
 typedef struct WakeToken WakeToken;
 typedef struct {
@@ -65,6 +66,14 @@ struct EidosHost {
   struct EidosMenus *menus;
   struct EidosInteractions *interactions;
   struct TransferHub *transfers;
+  gboolean intrinsic;
+  float proposed_width;
+  EidosUiSize preferred, delivered;
+  EidosHostIntent intent;
+  EidosHostPreferredSize size_changed;
+  void *callback_context;
+  GQueue intents;
+  guint callback_source;
   gboolean managed;
   EidosUi *app;
   GtkWidget *root;
@@ -181,13 +190,66 @@ static void schedule(EidosHost *h);
 #include "interactions.h"
 #include "transfers.h"
 static void virtual_sync(Node *n);
+static gboolean deliver_callbacks(gpointer pointer) {
+  WakeToken *wake = pointer;
+  EidosHost *h = wake->host;
+  if (!h || h->closed)
+    return G_SOURCE_REMOVE;
+  if (h->settling || h->applying || h->pumping)
+    return G_SOURCE_CONTINUE;
+  h->callback_source = 0;
+  // A callback may synchronously destroy the host or enqueue another batch.
+  GQueue intents = h->intents;
+  g_queue_init(&h->intents);
+  while (!g_queue_is_empty(&intents)) {
+    GBytes *bytes = g_queue_pop_head(&intents);
+    if (wake->host && h->intent) {
+      gsize length;
+      const void *data = g_bytes_get_data(bytes, &length);
+      h->intent(h->callback_context, (EidosBytes){data, length});
+    }
+    g_bytes_unref(bytes);
+  }
+  if (wake->host && h->intrinsic && h->size_changed &&
+      (h->delivered.width != h->preferred.width ||
+       h->delivered.height != h->preferred.height)) {
+    h->delivered = h->preferred;
+    h->size_changed(h->callback_context, h->preferred);
+  }
+  return G_SOURCE_REMOVE;
+}
+static void schedule_callbacks(EidosHost *h) {
+  if (!h->callback_source) {
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, deliver_callbacks, wake_ref(h->wake), wake_unref);
+    h->callback_source = g_source_attach(source, h->wake->context);
+    g_source_unref(source);
+  }
+}
 static void layout(EidosHost *h) {
-  int width = gtk_widget_get_width(h->root),
-      height = gtk_widget_get_height(h->root);
-  if (width <= 0 || height <= 0)
-    return;
   EidosFrames frames = {0};
-  check(h, eidos_ui_layout(h->app, width, height, measure, h, &frames));
+  if (h->intrinsic) {
+    EidosUiSize size;
+    check(h, eidos_ui_layout_intrinsic(h->app, h->proposed_width, measure, h,
+                                       &frames, &size));
+    if (size.height < 0) {
+      if (!h->settling)
+        schedule(h);
+      return;
+    }
+    if (size.width != h->preferred.width || size.height != h->preferred.height) {
+      h->preferred = size;
+      gtk_widget_queue_resize(h->root);
+      if (h->size_changed)
+        schedule_callbacks(h);
+    }
+  } else {
+    int width = gtk_widget_get_width(h->root),
+        height = gtk_widget_get_height(h->root);
+    if (width <= 0 || height <= 0)
+      return;
+    check(h, eidos_ui_layout(h->app, width, height, measure, h, &frames));
+  }
   for (size_t i = 0; i < frames.len; i++)
     lookup(h, frames.data[i].id)->frame = frames.data[i];
   for (size_t i = 0; i < frames.len; i++) {
@@ -538,6 +600,11 @@ static void flush(EidosHost *h) {
     }
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_HOST_INTENT) {
+        g_queue_push_tail(&h->intents, g_bytes_new(c->text.data, c->text.len));
+        schedule_callbacks(h);
+        continue;
+      }
       if (c->op >= 26 && c->op <= 29) {
         if (!h->transfers) h->transfers = transfers_create(h);
         transfers_command(h->transfers,c); continue;
@@ -742,10 +809,15 @@ static void root_allocate(GtkWidget *widget, int width, int height,
 static void root_measure(GtkWidget *widget, GtkOrientation orientation,
                          int size, int *min, int *natural, int *minbase,
                          int *natbase) {
-  (void)widget;
-  (void)orientation;
   (void)size;
+  EidosHost *h = ((EidosRoot *)widget)->host;
   *min = *natural = 0;
+  if (h && h->intrinsic && h->preferred.height >= 0) {
+    if (orientation == GTK_ORIENTATION_VERTICAL)
+      *min = *natural = (int)ceilf(h->preferred.height);
+    else
+      *natural = (int)ceilf(h->preferred.width);
+  }
   if (minbase)
     *minbase = -1;
   if (natbase)
@@ -793,6 +865,13 @@ int eidos_host_destroy(EidosHost *h) {
     ok = 0;
   }
   h->closed = TRUE;
+  if (h->callback_source) {
+    GSource *source = g_main_context_find_source_by_id(h->wake->context,
+                                                       h->callback_source);
+    if (source)
+      g_source_destroy(source);
+  }
+  g_queue_clear_full(&h->intents, (GDestroyNotify)g_bytes_unref);
   GtkRoot *owner_window=gtk_widget_get_root(h->root);
   GtkWindow *managed_owner=NULL;
   if(owner_window) {
@@ -878,6 +957,38 @@ void eidos_host_resize(EidosHost *h) {
   if (!h->closed)
     flush(h);
 }
+void eidos_host_set_callbacks(EidosHost *h, EidosHostIntent intent,
+                              EidosHostPreferredSize preferred, void *context) {
+  g_assert(h->owner == g_thread_self());
+  h->intent = intent;
+  h->size_changed = preferred;
+  h->callback_context = context;
+}
+int eidos_host_update_snapshot(EidosHost *h, EidosBytes payload) {
+  g_assert(h->owner == g_thread_self());
+  if (h->closed || h->applying || h->settling || !eidos_ui_snapshot(h->app, payload))
+    return 0;
+  flush(h);
+  return 1;
+}
+EidosUiSize eidos_host_size_that_fits(EidosHost *h, float width) {
+  g_assert(h->owner == g_thread_self());
+  if (h->closed || h->applying || h->settling || !isfinite(width) || width < 0)
+    return (EidosUiSize){0, -1};
+  h->intrinsic = TRUE;
+  h->proposed_width = width;
+  flush(h);
+  return h->preferred;
+}
+void eidos_host_use_fixed_viewport(EidosHost *h) {
+  g_assert(h->owner == g_thread_self());
+  if (!h->closed && h->intrinsic && !h->applying && !h->settling) {
+    h->intrinsic = FALSE;
+    h->preferred.height = h->delivered.height = -1;
+    gtk_widget_queue_resize(h->root);
+    flush(h);
+  }
+}
 GtkWidget *eidos_host_root(EidosHost *h) { return h->root; }
 EidosHost *eidos_host_create_application(EidosNativeRegistry *registry) {
   EidosUi *app = eidos_app_create();
@@ -893,6 +1004,7 @@ EidosHost *eidos_host_create(EidosUi *app, EidosNativeRegistry *registry) {
 static EidosHost *host_create_internal(EidosUi *app, EidosNativeRegistry *registry, gboolean managed) {
   EidosHost *h = g_new0(EidosHost, 1);
   h->app = app;
+  h->preferred.height = h->delivered.height = -1;
   h->managed = managed;
   h->registry = registry;
   h->owner = g_thread_self();

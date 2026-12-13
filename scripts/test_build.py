@@ -7,6 +7,7 @@ import datetime
 import sys
 import subprocess
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('eidos_build', Path(__file__).with_name('build.py'))
@@ -57,15 +58,53 @@ class BuildTests(unittest.TestCase):
                     build.sign_apple(source, bundle, settings, mobile, False)
                 self.assertEqual((bundle / relative).read_bytes(), b'owned profile')
 
-    def test_windows_embeds_required_native_manifest(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory)
-            with patch.object(build, 'capture', return_value='host: x86_64-pc-windows-msvc'), patch.object(build, 'rust', return_value=source / 'app.lib'), patch.object(build, 'run') as run:
-                build.windows(source)
-            arguments = run.call_args.args
-            self.assertIn('/utf-8', arguments)
-            self.assertIn('/MANIFEST:EMBED', arguments)
-            self.assertIn('/MANIFESTINPUT:' + str(source / 'eidos.manifest'), arguments)
+    def test_windows_winui_project(self):
+        spec = importlib.util.spec_from_file_location('winui_native', Path(__file__).with_name('winui_native.py'))
+        native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native)
+        for triple, platform, external, artifact in [
+            ('x86_64-pc-windows-msvc', 'x64', False, 'Eidos.exe'),
+            ('aarch64-pc-windows-msvc', 'ARM64', True, 'EidosHost.dll'),
+        ]:
+            with self.subTest(triple=triple), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory).resolve()
+                folders = ['native & ui', 'native2']
+                for folder in folders:
+                    (source / folder).mkdir()
+                    (source / folder / 'plugin.cpp').touch()
+                config = {'sources': folders, 'entry': 'external' if external else 'standalone'}
+                (source / 'eidos-build.json').write_text(json.dumps({'native': config}))
+                library = source / 'rust & app.lib'
+                with patch.dict(sys.modules, winui_native=native), patch.object(sys, 'platform', 'win32'), \
+                     patch.object(build, 'capture', return_value='host: ' + triple), \
+                     patch.object(build, 'rust', return_value=library) as rust, \
+                     patch.object(subprocess, 'run') as run, patch('builtins.print') as report:
+                    build.windows(source)
+                rust.assert_called_once_with(source, triple)
+                report.assert_called_once_with(source / 'build' / artifact)
+                run.assert_called_once_with(['msbuild', 'Eidos.vcxproj', '/restore', '/t:Build',
+                                             '/p:Configuration=Release', '/p:Platform=' + platform],
+                                            cwd=source, check=True)
+                project = ET.parse(source / 'Eidos.vcxproj')
+                ns = {'': native.NAMESPACE}
+                self.assertEqual(project.findtext('PropertyGroup/EidosExternal', namespaces=ns), str(external).lower())
+                packages = {p.get('Include'): p.get('Version') for p in project.findall('ItemGroup/PackageReference', ns)}
+                self.assertEqual(packages['Microsoft.WindowsAppSDK'], '2.6.5')
+                self.assertEqual(packages['Microsoft.Windows.CppWinRT'], '3.0.260818.1')
+                settings = project.find('ItemDefinitionGroup', ns)
+                self.assertIn('/utf-8', settings.findtext('ClCompile/AdditionalOptions', namespaces=ns))
+                self.assertIn('native & ui', settings.findtext('ClCompile/AdditionalIncludeDirectories', namespaces=ns))
+                self.assertIn('rust & app.lib', settings.findtext('Link/AdditionalDependencies', namespaces=ns))
+                self.assertIn('eidos.manifest', settings.findtext('Manifest/AdditionalManifestFiles', namespaces=ns))
+                self.assertEqual(project.findtext('PropertyGroup/EmbedManifest', namespaces=ns), 'true')
+                definitions = settings.findall('ClCompile/PreprocessorDefinitions', ns)
+                self.assertTrue(any('EIDOS_EXTERNAL_HOST' in d.text and 'EidosExternal' in d.get('Condition', '') for d in definitions))
+                self.assertIn('EidosHost.lib', settings.findtext('Link/ImportLibrary', namespaces=ns))
+                files = project.findall('ItemGroup[@Label="NativeSources"]/ClCompile', ns)
+                self.assertEqual([Path(f.get('Include')) for f in files], [Path(d) / 'plugin.cpp' for d in folders])
+                self.assertEqual(len({f.findtext('ObjectFileName', namespaces=ns) for f in files}), 2)
+        with self.assertRaisesRegex(ValueError, 'MSVC'):
+            native.build(source, library, [], False, 'x86_64-pc-windows-gnu')
 
     def test_unicode_application_metadata(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -116,7 +116,9 @@
     }
     func macTarget(_ info: NSDraggingInfo) -> Target? {
       guard let host, info.draggingSourceOperationMask.contains(.copy) else { return nil }
-      return target(at: host.root.convert(info.draggingLocation, from: nil))
+      // NSView.hitTest expects coordinates in the receiver's superview.
+      let windowPoint = info.draggingLocation
+      return target(at: host.root.superview?.convert(windowPoint, from: nil) ?? windowPoint)
     }
     func macOperation(_ info: NSDraggingInfo) -> NSDragOperation {
       guard let target = macTarget(info) else { return [] }

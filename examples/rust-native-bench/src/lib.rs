@@ -18,10 +18,15 @@ struct Controls {
     blank: Signal<bool>,
     list: Option<VirtualList>,
 }
-/// Configure the next app on this thread. kind: 0 variable list, 1 retained drawing.
+/// Configure the next app on this thread. kind: 0 variable list, 1 retained drawing, 2 multiline scroll.
 #[no_mangle]
 pub extern "C" fn eidos_bench_config(kind: u32, count: u64) -> i32 {
-    if kind > 1 || count == 0 || count > 1_000_000 {
+    let max_count = match kind {
+        0 | 1 => 1_000_000,
+        2 => 10_000,
+        _ => return 0,
+    };
+    if count == 0 || count > max_count {
         return 0;
     }
     CONFIG.with(|c| c.set((kind, count as usize)));
@@ -63,17 +68,34 @@ pub extern "C" fn eidos_bench_action(op: u32, value: f64) -> i32 {
 }
 fn app() -> Ui {
     let (kind, initial) = CONFIG.with(Cell::get);
-    let count = signal(initial);
-    let width = signal(360.);
-    let expanded = signal(BTreeSet::new());
-    let phase = signal(0.);
-    let blank = signal(false);
     let mut ui = Ui::new(
         "Eidos Native Benchmark",
         "dev.eidos.nativebench",
         if kind == 0 { 360. } else { 800. },
         if kind == 0 { 480. } else { 600. },
     );
+    if kind == 2 {
+        CONTROLS.with_borrow_mut(|controls| *controls = None);
+        ui.scroll(style! {grow:1}, |ui| {
+            for i in 0..initial {
+                ui.text(move || {
+                    format!(
+                        "Report {i:03} / revision 000000. The latest measurements cover layout, \
+                         input handling and changes to visible rows. Each label wraps across \
+                         multiple lines as the window narrows. The next sample tracks changes \
+                         across all visible items.\nDetails for this entry include the sample \
+                         period, the current value and the previous reading."
+                    )
+                });
+            }
+        });
+        return ui;
+    }
+    let count = signal(initial);
+    let width = signal(360.);
+    let expanded = signal(BTreeSet::new());
+    let phase = signal(0.);
+    let blank = signal(false);
     let list = if kind == 0 {
         let source_count = count.clone();
         let row_expanded = expanded.clone();
@@ -146,6 +168,31 @@ eidos::app!(app);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multiline_scroll_mounts_every_label_without_action_state() {
+        assert_eq!(eidos_bench_config(2, 0), 0);
+        assert_eq!(eidos_bench_config(2, 10_001), 0);
+        assert_eq!(eidos_bench_config(3, 1), 0);
+        assert_eq!(eidos_bench_config(2, 60), 1);
+        let app = eidos::create_app(app);
+        assert!(!app.is_null());
+        let size = unsafe { eidos::eidos_ui_initial_size(app) };
+        assert_eq!((size.width, size.height), (800., 600.));
+        let nodes = unsafe { &*app }.inspect();
+        assert_eq!(nodes.iter().filter(|n| n.kind == 6).count(), 1);
+        let labels: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.text.starts_with("Report "))
+            .collect();
+        assert_eq!(labels.len(), 60);
+        assert!(labels
+            .iter()
+            .all(|n| n.text.contains("revision 000000.")
+                && n.text.contains("\nDetails for this entry")));
+        assert_eq!(eidos_bench_action(0, 1000.), 0);
+        unsafe { eidos::eidos_ui_destroy(app) };
+        assert_eq!(eidos_bench_action(1, 0.), 0);
+    }
     #[test]
     fn production_fixtures_expose_lazy_rows_and_retained_scene_batches() {
         assert_eq!(eidos_bench_config(0, 1_000_000), 1);

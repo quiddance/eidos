@@ -17,7 +17,13 @@ Each JSON report contains workload parameters, raw sample durations in nanosecon
 
 Measure native presentation with the platform profiler while running a generated app. The [native performance lab](../examples/rust-performance-lab) lets you create 100, 1,000, or 10,000 native rows, update one or all of them, reorder them, and mount or remove the collection. Windows limits this unvirtualized workload to 1,000 rows because each row consumes native window handles. Its displayed timings cover Rust propagation and command queuing; native application of those commands and frame presentation happen afterward. Keep the same hardware, display refresh rate, build configuration, and workload when comparing results.
 
-## Native comparisons
+## Main content and embedded surfaces
+
+The [six-platform surface measurements](results/2026-12-13-surfaces/) cover sparse text updates, opacity animation, resizing, keyed reordering, nested springs, mounting and removal, canvas dragging and multiline text. The [surface drivers](surfaces/) include a native resize reference for each toolkit.
+
+The [paired WinUI runs](results/2026-12-13-winui/) compare both Windows builds on the same VM. They include separate timings for native text measurement and XAML layout.
+
+## Native list and drawing comparisons
 
 See the [latest six-platform measurements](results/2026-12-04-followup/) for raw samples, native-baseline ratios, charts, hardware details, and workload limits. The [preceding capture](results/2026-12-04-optimized/) and [first capture](results/2026-12-04/) remain available with their original measurement scopes.
 
@@ -91,3 +97,15 @@ python3 benchmarks/native/apple/visible.py build/promotion-composition --warmup 
 ```
 
 Use new output directories. The second command captures only the harness's own window and stores timestamp metadata, not images or audio. See the report for workload scope, raw data, and summary reproduction.
+
+## Multiline window resizing on macOS
+
+On macOS 14 or later, keep the benchmark window visible while it resizes from 640 to 800 points and back in four-point steps.
+
+```sh
+python3 benchmarks/native/apple/resize.py build/resize-check --labels 60 --samples 240
+```
+
+The benchmark mounts all labels in a scroll view. It runs four trials in one process, with measurement reuse disabled for the first and last trials and enabled for the middle two. Each trial skips 40 warmup updates. The harness checks that every native view has the same frame at each width in both modes.
+
+Choose a fresh output directory for each run. `raw.json` records individual updates and `summary.json` groups them by mode. Compare `measurements` and `hits` to see how often AppKit measured a label or reused a result. `totalMs` covers the window resize, Eidos layout and AppKit layout. `intervalMs` measures the time between display-link callbacks. Neither measures physical frame presentation.

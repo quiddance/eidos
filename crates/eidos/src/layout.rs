@@ -558,6 +558,126 @@ mod tests {
     fn fixture() -> Ui {
         Ui::new("Layout", "dev.eidos.layouttests", 400., 300.)
     }
+    #[derive(Default)]
+    struct Metrics {
+        calls: Cell<usize>,
+        line_height: Cell<f32>,
+    }
+
+    unsafe extern "C" fn wrapped(context: *mut c_void, _: u32, width: f32, _: f32) -> UiSize {
+        let metrics = &*(context as *const Metrics);
+        metrics.calls.set(metrics.calls.get() + 1);
+        let width = if width < 0. {
+            180.
+        } else {
+            width.clamp(1., 180.)
+        };
+        UiSize {
+            width,
+            height: (180. / width).ceil() * metrics.line_height.get(),
+        }
+    }
+
+    fn intrinsic(ui: &mut Ui, width: f32, metrics: &Metrics) -> (f32, usize) {
+        let mut out = Frames::default();
+        let mut size = UiSize::default();
+        assert_eq!(
+            unsafe {
+                eidos_ui_layout_intrinsic(
+                    ui,
+                    width,
+                    Some(wrapped),
+                    metrics as *const _ as *mut c_void,
+                    &mut out,
+                    &mut size,
+                )
+            },
+            1,
+            "{}",
+            ui.error.borrow()
+        );
+        near(size.width, width);
+        (size.height, out.len)
+    }
+
+    fn drain(ui: &mut Ui) {
+        assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn intrinsic_wraps_at_content_width_and_reuses_measurements() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(15.);
+        let text = signal("Initial");
+        let content = text.clone();
+        ui.column(style! {padding:10}, |ui| {
+            ui.text(move || content.get().into());
+        });
+        drain(&mut ui);
+        assert_eq!(intrinsic(&mut ui, 200., &metrics), (35., 3));
+        assert_eq!(intrinsic(&mut ui, 110., &metrics), (50., 3));
+        let calls = metrics.calls.get();
+        assert_eq!(intrinsic(&mut ui, 110., &metrics), (50., 0));
+        assert_eq!(metrics.calls.get(), calls);
+        metrics.line_height.set(20.);
+        assert_eq!(unsafe { eidos_ui_invalidate_measurements(&mut ui) }, 1);
+        assert_eq!(intrinsic(&mut ui, 110., &metrics), (60., 3));
+        metrics.line_height.set(25.);
+        text.set("Changed");
+        drain(&mut ui);
+        assert_eq!(intrinsic(&mut ui, 110., &metrics), (70., 3));
+        near(frames(&mut ui, 110., 0.)[&0].height, 0.);
+        near(intrinsic(&mut ui, 110., &metrics).0, 70.);
+        near(frames(&mut ui, 110., 300.)[&0].height, 300.);
+    }
+
+    #[test]
+    fn hiding_a_row_shrinks_a_cached_root_at_the_same_width() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(20.);
+        let shown = signal(true);
+        let visible = shown.clone();
+        ui.text(|| "Always".into());
+        ui.show_when(
+            move || visible.get(),
+            |ui| {
+                ui.text(|| "Extra".into());
+            },
+        );
+        drain(&mut ui);
+        near(intrinsic(&mut ui, 180., &metrics).0, 40.);
+        shown.set(false);
+        drain(&mut ui);
+        near(intrinsic(&mut ui, 180., &metrics).0, 20.);
+    }
+
+    #[test]
+    fn intrinsic_defers_measurement_until_conditional_rows_are_applied() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(20.);
+        let viewport = ui.viewport();
+        ui.text(|| "Always".into());
+        ui.show_when(
+            move || viewport.get().height == 0. && viewport.get().width <= 180.,
+            |ui| {
+                ui.text(|| "Extra".into());
+            },
+        );
+        drain(&mut ui);
+        for _ in 0..2 {
+            assert_eq!(intrinsic(&mut ui, 180., &metrics), (-1., 0));
+            assert_eq!(metrics.calls.get(), 0);
+        }
+        drain(&mut ui);
+        near(intrinsic(&mut ui, 180., &metrics).0, 40.);
+        assert_eq!(intrinsic(&mut ui, 181., &metrics), (-1., 0));
+        drain(&mut ui);
+        near(intrinsic(&mut ui, 181., &metrics).0, 20.);
+    }
+
     #[test]
     fn grid_spans_auto_placement_and_fractional_tracks() {
         let mut ui = fixture();

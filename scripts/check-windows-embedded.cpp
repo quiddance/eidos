@@ -1,0 +1,247 @@
+#include "host.h"
+#include "windows-fixture-watchdog.h"
+#include <cstring>
+#include <filesystem>
+#include <string_view>
+#include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
+#include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
+
+namespace xaml = winrt::Microsoft::UI::Xaml;
+namespace controls = xaml::Controls;
+namespace dispatch = winrt::Microsoft::UI::Dispatching;
+
+template <typename... Args>
+static void trace(const char *format, Args... args) {
+  if constexpr (sizeof...(args) == 0)
+    std::fputs(format, stderr);
+  else
+    std::fprintf(stderr, format, args...);
+  std::fputc('\n', stderr);
+  std::fflush(stderr);
+}
+[[noreturn]] static void finish(int status, const char *message) {
+  std::fprintf(stderr, "%s: %s\n", status ? "FAIL" : "PASS", message);
+  std::fflush(stderr);
+  ExitProcess(status);
+}
+static void expect(bool condition, const char *message) {
+  if (!condition)
+    finish(1, message);
+}
+static void checked(int ok) {
+  if (!ok)
+    finish(1, eidos_windows_host_error());
+}
+static controls::Button findButton(xaml::DependencyObject const &root) {
+  using Tree = xaml::Media::VisualTreeHelper;
+  if (auto button = root.try_as<controls::Button>())
+    return button;
+  for (int i = 0; i < Tree::GetChildrenCount(root); ++i)
+    if (auto button = findButton(Tree::GetChild(root, i)))
+      return button;
+  return nullptr;
+}
+
+struct Surface {
+  EidosWindowsHost *host{};
+  xaml::FrameworkElement root{nullptr};
+  unsigned sizes{}, intents{};
+  EidosUiSize last{};
+  const char *name{};
+  void mount(controls::StackPanel const &parent, const char *label) {
+    name = label;
+    trace("%s creating host", name);
+    host = eidos_windows_host_create(nullptr, nullptr, nullptr);
+    checked(host != nullptr);
+    root = eidos_windows_root(host);
+    expect(root != nullptr, "missing XAML root");
+    checked(eidos_windows_host_lifecycle(host, EIDOS_LAUNCH));
+    if (!std::strcmp(label, "one")) measure(180);
+    parent.Children().Append(root);
+    trace("%s mounted", name);
+    checked(eidos_windows_host_callbacks(
+        host, this,
+        [](void *context, EidosUiSize size) {
+          auto &self = *static_cast<Surface *>(context);
+          expect(self.host != nullptr, "size after disposal");
+          self.last = size;
+          ++self.sizes;
+          trace("%s preferred #%u %.1f x %.1f", self.name, self.sizes,
+                size.width, size.height);
+        },
+        [](void *context, EidosBytes bytes) {
+          auto &self = *static_cast<Surface *>(context);
+          expect(self.host != nullptr, "intent after disposal");
+          expect(bytes.len == 7 && !std::memcmp(bytes.data, "refresh", 7),
+                 "incorrect intent");
+          ++self.intents;
+          trace("%s refresh intent #%u", self.name, self.intents);
+        }));
+  }
+  float measure(float width) {
+    EidosUiSize size{};
+    checked(eidos_windows_host_measure(host, width, &size));
+    expect(size.width == width && size.height > 0, "invalid intrinsic size");
+    trace("%s measure %.1f x %.1f", name, width, size.height);
+    return size.height;
+  }
+  void snapshot(std::string_view value) {
+    trace("%s snapshot %zu bytes", name, value.size());
+    checked(eidos_windows_host_snapshot(
+        host, {reinterpret_cast<const uint8_t *>(value.data()), value.size()}));
+  }
+  void dispose() {
+    trace("%s disposing", name);
+    auto *previous = std::exchange(host, nullptr);
+    eidos_windows_host_dispose(previous);
+  }
+};
+
+struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
+  xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider metadata;
+  xaml::Window window{nullptr};
+  controls::StackPanel panel{nullptr};
+  Surface one, two;
+  float empty{}, wrapped{};
+  unsigned attempts{};
+  static constexpr std::string_view message =
+      "A paragraph with enough words to wrap at a narrow proposed width. "
+      "The preferred height should grow as soon as the available width "
+      "decreases.";
+
+  Smoke() {
+    trace("Application constructed");
+    ResourceManagerRequested(
+        [](auto const &, xaml::ResourceManagerRequestedEventArgs const &args) {
+          wchar_t executable[MAX_PATH];
+          auto n = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+          expect(n && n < MAX_PATH, "cannot resolve executable directory");
+          auto pri = std::filesystem::path(executable).parent_path() /
+                     L"Microsoft.UI.Xaml.Controls.pri";
+          trace("Loading %ls", pri.c_str());
+          args.CustomResourceManager(
+              winrt::Microsoft::Windows::ApplicationModel::Resources::
+                  ResourceManager(pri.c_str()));
+        });
+  }
+
+  auto GetXamlType(winrt::Windows::UI::Xaml::Interop::TypeName const &type) {
+    return metadata.GetXamlType(type);
+  }
+  auto GetXamlType(winrt::hstring const &name) {
+    return metadata.GetXamlType(name);
+  }
+  auto GetXmlnsDefinitions() { return metadata.GetXmlnsDefinitions(); }
+
+  void later(void (Smoke::*step)()) {
+    expect(panel.DispatcherQueue().TryEnqueue(
+               dispatch::DispatcherQueuePriority::Low,
+               [this, step] {
+                 try {
+                   (this->*step)();
+                 } catch (...) {
+                   finish(1, winrt::to_string(winrt::to_message()).c_str());
+                 }
+               }),
+           "could not schedule smoke step");
+  }
+  void OnLaunched(xaml::LaunchActivatedEventArgs const &) {
+    try {
+      trace("OnLaunched, loading XAML controls");
+      UnhandledException(
+          [](auto const &, xaml::UnhandledExceptionEventArgs const &error) {
+            trace("Unhandled XAML exception 0x%08x",
+                  static_cast<unsigned>(error.Exception().value));
+            finish(1, winrt::to_string(error.Message()).c_str());
+          });
+      Resources().MergedDictionaries().Append(
+          controls::XamlControlsResources{});
+      trace("Creating XAML window");
+      window = xaml::Window();
+      panel = controls::StackPanel();
+      window.Content(panel);
+      one.mount(panel, "one");
+      two.mount(panel, "two");
+      window.Activate();
+      trace("Window activated");
+      later(&Smoke::measureBoth);
+    } catch (...) {
+      finish(1, winrt::to_string(winrt::to_message()).c_str());
+    }
+  }
+  void measureBoth() {
+    expect(one.root != two.root && one.root.XamlRoot() && two.root.XamlRoot(),
+           "roots must be distinct and attached");
+    empty = one.measure(180);
+    expect(one.last.height == empty, "Loaded did not notify the attached size");
+    one.sizes = 0;
+    expect(two.measure(180) == empty, "different initial heights");
+    one.snapshot(message);
+    float wide = one.measure(480);
+    wrapped = one.measure(180);
+    expect(wrapped > wide && wide > empty, "conditional text did not wrap");
+    expect(two.measure(180) == empty, "snapshot leaked to sibling");
+    later(&Smoke::activate);
+  }
+  void activate() {
+    expect(one.sizes == 1 && one.last.height == wrapped,
+           "preferred size did not coalesce");
+    one.snapshot({});
+    expect(one.measure(180) == empty, "hidden row still contributes height");
+    auto button = findButton(one.root);
+    expect(button != nullptr, "missing Refresh button");
+    trace("Invoking Refresh through its automation peer");
+    xaml::Automation::Peers::ButtonAutomationPeer(button).Invoke();
+    expect(!one.intents, "intent delivered synchronously");
+    later(&Smoke::teardown);
+  }
+  void teardown() {
+    if (!one.intents && !two.intents && ++attempts < 16) {
+      later(&Smoke::teardown);
+      return;
+    }
+    expect(one.intents == 1 && !two.intents, "intent routed to wrong surface");
+    expect(one.sizes == 2 && one.last.height == empty,
+           "missing size change on hide");
+    one.snapshot(message);
+    expect(one.measure(180) == wrapped && one.sizes == 2,
+           "size was not deferred");
+    one.dispose();
+    panel.Children().RemoveAt(0);
+    two.snapshot(message);
+    later(&Smoke::verify);
+  }
+  void verify() {
+    expect(two.root.XamlRoot() && two.measure(180) == wrapped &&
+               two.last.height == wrapped && one.sizes == 2,
+           "sibling or disposal failed");
+    checked(eidos_windows_host_resize(two.host, 300, 100));
+    two.snapshot({});
+    expect(two.root.Height() == 100, "fixed viewport changed with content");
+    panel.Children().Clear();
+    two.dispose();
+    finish(0, "WinUI embedded roots, wrapping, isolation, intent and deferred "
+              "disposal");
+  }
+};
+
+int wmain() {
+  trace("Starting WinUI embedded smoke");
+  OwnedFixtureWatchdog watchdog;
+  try {
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
+    trace("STA initialized, entering Application::Start");
+    xaml::Application::Start([](auto const &) { winrt::make<Smoke>(); });
+  } catch (...) {
+    finish(1, winrt::to_string(winrt::to_message()).c_str());
+  }
+  finish(1, "application exited before verification");
+}

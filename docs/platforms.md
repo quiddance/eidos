@@ -48,7 +48,7 @@ Device bundles are unsigned by default. Supply an issued provisioning profile an
 
 ## Windows
 
-Install Visual Studio Build Tools with C++ support and the Windows SDK, a Rust MSVC toolchain, and Python 3.10 or later. Open a Developer Command Prompt for the architecture of your Rust toolchain.
+Install Visual Studio Build Tools with the v145 C++ toolset, Windows SDK 10.0.28000.0, Rust for MSVC and Python 3.10 or later. Use an x64 or ARM64 Developer Command Prompt that matches your Rust toolchain. MSBuild restores Microsoft.WindowsAppSDK 2.6.5 and Microsoft.Windows.CppWinRT 3.0.260818.1 from NuGet.
 
 ```bat
 cargo run -p eidos-cli -- build examples/rust-task-manager --target windows --out build/windows
@@ -56,7 +56,21 @@ python scripts/build.py windows build/windows
 build\windows\build\Eidos.exe
 ```
 
-The adapter uses Win32 controls and per-monitor DPI awareness. The native compiler and Rust target must agree on architecture.
+The standalone executable starts a WinUI 3 application. Keep its self-contained Windows App SDK files beside the executable, including the language folders. For an existing XAML tree, use the [external host](native-integration.md#mount-a-winui-surface).
+
+### Cross-build Windows ARM64 on macOS
+
+The cross-build uses a prepared SDK. Install the Rust target with `rustup target add aarch64-pc-windows-msvc`. Set these environment variables before running the same generation and build commands with `python3`.
+
+| Variable | Directory |
+|---|---|
+| `EIDOS_LLVM_BIN` | Host tools including `clang-cl` and `lld-link` |
+| `EIDOS_MSVC_ROOT` | SDK root containing `VC/Tools/MSVC/14.52.37025` and `Windows Kits/10` with SDK 10.0.28000.0 |
+| `EIDOS_WINUI_PROVIDERS` | Matching SDK inputs with `generated/winrt` projections, `nuget/microsoft.windowsappsdk.*/2.6.5` packages and `direct` startup files |
+
+For a standalone executable, `direct` must contain the self-contained ARM64 build's generated `APP.MANIFEST`, `UNDOCKEDREGFREEWINRT-AUTOINITIALIZER.OBJ` and `WINDOWSAPPRUNTIMEAUTOINITIALIZER.OBJ`. Use the same SDK version for the projections, manifest and runtime. The cross-build produces binaries only. Stage them with the corresponding self-contained runtime, Visual C++ runtime, `Microsoft.UI.Xaml.Controls.pri` and XAML language resources such as `en-US/Microsoft.ui.xaml.dll.mui` and `en-US/Microsoft.UI.Xaml.Phone.dll.mui`.
+
+To build the [embedded consumer](../scripts/check-windows-embedded.cpp) and [Tasks accessibility check](../scripts/check-windows-tasks.cpp) on macOS, run `python3 scripts/build-winui-checks.py build/winui-checks` with a new output directory. Stage the files from `embedded/build` and `task-manager/build` with the runtime. In a signed-in Windows session, run `EmbeddedCheck.exe` and `TasksCheck.exe Eidos.exe` from the corresponding directories.
 
 ## Linux
 
@@ -91,5 +105,3 @@ The APK targets ARM64 devices and emulators running Android 8.0 (API 26) or late
 Set `identifier` in `[package.metadata.eidos]` and pass the same value to `Ui::new`. Use a reverse-DNS value you control, such as `com.example.counter`. Use at least two dot-separated ASCII alphanumeric segments, each starting with a letter. A segment can contain up to 63 characters; the complete identifier can contain up to 128. The identifier distinguishes installed apps and Linux application instances. Keep it stable when updating an app.
 
 `title`, `width`, and `height` in the package metadata describe the packaged app. Match them to the arguments passed to `Ui::new` so installation metadata and the running window agree.
-
-Windows character shortcuts require Windows 10 version 1607 or later. An embedded host must expose an accurate supported Windows version through its application manifest; otherwise character shortcuts remain unhandled to preserve native dead-key state.

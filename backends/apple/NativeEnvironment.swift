@@ -65,7 +65,7 @@ final class NativeEnvironment {
       host.check(eidos_ui_environment(host.app, EidosBytes(
         data: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), len: bytes.count)))
     }
-    host.flush()
+    host.invalidate()
   }
   func close() {
     if let observer {

@@ -1,119 +1,112 @@
 #pragma once
-#include "host.h"
-#include <commctrl.h>
-#include <stdexcept>
-static void check(EidosUi *, int);
+#include "runtime.h"
+#include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
+
 namespace eidos_focus {
-struct Observation {
+using Object = xaml::DependencyObject;
+inline Object focused(EidosHost *host) {
+  if (!host || host->stopped || !host->root.XamlRoot())
+    return nullptr;
+  return xaml::Input::FocusManager::GetFocusedElement(host->root.XamlRoot())
+      .try_as<Object>();
+}
+inline Object parent(Object const &view) {
+  return xaml::Media::VisualTreeHelper::GetParent(view);
+}
+inline bool active(EidosHost *host, Object view) {
+  if (!host || host->stopped || !host->root.IsLoaded())
+    return false;
+  for (; view; view = parent(view)) {
+    if (auto element = view.try_as<xaml::UIElement>();
+        element && element.Visibility() != xaml::Visibility::Visible)
+      return false;
+    if (auto control = view.try_as<controls::Control>();
+        control && !control.IsEnabled())
+      return false;
+    if (view == host->root)
+      return true;
+  }
+  return false;
+}
+inline bool enabled(EidosHost *host, EidosHost::Node const &node) {
+  for (auto *n = &node; n;) {
+    if ((n->appearance.mask & 128) && !n->appearance.enabled)
+      return false;
+    if (n->parent < 0)
+      return true;
+    auto it = host->nodes.find(uint32_t(n->parent));
+    if (it == host->nodes.end())
+      return false;
+    n = &it->second;
+  }
+  return false;
+}
+struct Observation : std::enable_shared_from_this<Observation> {
   EidosHost *host;
-  HWINEVENTHOOK hook = nullptr;
-  HWND watched = nullptr;
-  uint32_t request = 0, last = UINT32_MAX;
-  bool dirty = true, draining = false, queued = false;
-  inline static thread_local std::unordered_map<HWINEVENTHOOK, Observation *> observers;
-  explicit Observation(EidosHost *owner) : host(owner) {
-    hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr,
-                          event, GetCurrentProcessId(), GetCurrentThreadId(),
-                          WINEVENT_OUTOFCONTEXT);
-    if (!hook) throw std::runtime_error("could not observe native focus");
-    try { observers.emplace(hook, this); }
-    catch (...) { UnhookWinEvent(hook); hook = nullptr; throw; }
-  }
-  void schedule() {
-    if (host && !host->stopped && !queued && (dirty || request))
-      queued = PostMessageW(host->root, WM_APP + 3, host->wakeToken.generation, 0) != FALSE;
-  }
-  void mark() { dirty = true; schedule(); }
-  static void CALLBACK event(HWINEVENTHOOK hook, DWORD, HWND, LONG, LONG,
-                             DWORD, DWORD) {
-    auto it = observers.find(hook);
-    if (it != observers.end()) it->second->mark();
-  }
-  static LRESULT CALLBACK watch(HWND window, UINT message, WPARAM w, LPARAM l,
-                                UINT_PTR id, DWORD_PTR context) {
-    auto *self = reinterpret_cast<Observation *>(context);
-    if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_NCDESTROY)
-      self->mark();
-    if (message == WM_NCDESTROY) {
-      self->watched = nullptr;
-      RemoveWindowSubclass(window, watch, id);
+  // Use COM identity so descendants inside a control template resolve in
+  // O(depth).
+  std::unordered_map<Object, uint32_t> owners;
+  EidosHost::Node *owner(Object view) const {
+    for (; view && view != host->root; view = parent(view)) {
+      auto it = owners.find(view);
+      if (it == owners.end())
+        continue;
+      auto node = host->nodes.find(it->second);
+      return node == host->nodes.end() ? nullptr : &node->second;
     }
-    return DefSubclassProc(window, message, w, l);
+    return nullptr;
   }
+  uint32_t request = 0, last = UINT32_MAX;
+  bool queued = false, observing = false;
+  explicit Observation(EidosHost *h) : host(h) {}
   static bool ownerKind(uint32_t kind) {
     return kind != EIDOS_UI_COLUMN && kind != EIDOS_UI_ROW &&
            kind != EIDOS_UI_STACK && kind != EIDOS_UI_SCROLL &&
            kind != EIDOS_UI_VIRTUAL_LIST;
   }
-  uint32_t owner(HWND window) {
-    while (window && window != host->root) {
-      auto token = reinterpret_cast<UINT_PTR>(GetPropW(window, L"EidosNode"));
-      if (token) {
-        auto it = host->nodes.find(static_cast<uint32_t>(token - 1));
-        if (it != host->nodes.end() && it->second.view == window && ownerKind(it->second.kind))
-          return it->first;
-      }
-      window = GetParent(window);
-    }
-    return 0;
+  void capture(EidosCommand const &c) {
+    if (c.op == EIDOS_REQUEST_FOCUS)
+      request = c.id;
+    observing = true;
+    schedule();
   }
-  bool enabled(HWND window) {
-    for (; window; window = GetParent(window)) {
-      if (!IsWindowEnabled(window)) return false;
-      if (window == host->root) return true;
-    }
-    return false;
-  }
-  void capture(const EidosCommand &command) {
-    if (command.op == EIDOS_REQUEST_FOCUS) request = command.id;
-    dirty = true;
-  }
-  void drain() {
-    queued = false;
-    if (!host || draining || host->stopped || host->applying || host->settling || host->pumping) return;
-    draining = true;
-    if (request) {
-      uint32_t target = std::exchange(request, 0);
-      auto it = host->nodes.find(target);
-      HWND top = GetAncestor(host->root, GA_ROOT);
-      if (it != host->nodes.end() && top == GetForegroundWindow() && top == GetActiveWindow()) {
-        auto &node = it->second;
-        if (ownerKind(node.kind) && enabled(node.view) && IsWindowVisible(node.view) &&
-            IsChild(host->root, node.view)) {
-          if (node.native.request_focus) node.native.request_focus(node.native.state);
-          else if (GetWindowLongPtrW(node.view, GWL_STYLE) & WS_TABSTOP) SetFocus(node.view);
+  void schedule() {
+    if (!host || !observing || queued)
+      return;
+    queued = true;
+    host->defer([weak = weak_from_this()](EidosHost &h) {
+      auto self = weak.lock();
+      if (!self || !self->host)
+        return;
+      self->queued = false;
+      if (self->request && h.root.IsLoaded()) {
+        auto it = h.nodes.find(std::exchange(self->request, 0));
+        if (it != h.nodes.end()) {
+          auto &node = it->second;
+          if ((!h.owner || h.owner == GetForegroundWindow()) &&
+              ownerKind(node.kind) && active(&h, node.view) &&
+              enabled(&h, node)) {
+            if (node.native.request_focus)
+              node.native.request_focus(node.native.state);
+            else
+              node.view.Focus(xaml::FocusState::Programmatic);
+          }
         }
       }
-      if (!host) { draining = false; return; }
-      dirty = true;
-    }
-    if (dirty) {
-      dirty = false;
-      HWND current = GetFocus();
-      if (current != watched) {
-        if (watched) RemoveWindowSubclass(watched, watch, reinterpret_cast<UINT_PTR>(this));
-        watched = nullptr;
-        if (current && IsChild(host->root, current) &&
-            SetWindowSubclass(current, watch, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this)))
-          watched = current;
-      }
-      uint32_t value = owner(current);
-      if (value != last) {
-        last = value;
-        uint8_t bytes[12] = {1};
-        for (unsigned i = 0; i < 4; ++i) bytes[4 + i] = static_cast<uint8_t>(value >> (i * 8));
-        int result = eidos_ui_focus(host->app, {bytes, sizeof bytes});
-        if (host) { check(host->app, result); host->schedule(); }
-      }
-    }
-    draining = false;
+      if (!self->host)
+        return;
+      auto node = self->owner(focused(&h));
+      uint32_t value = node && ownerKind(node->kind) ? node->id : 0;
+      if (value == self->last)
+        return;
+      self->last = value;
+      uint8_t bytes[12] = {1};
+      memcpy(bytes + 4, &value, 4);
+      h.check(eidos_ui_focus(h.app, {bytes, sizeof bytes}));
+      if (self->host)
+        h.flush();
+    });
   }
-  void close() {
-    host = nullptr;
-    if (watched) RemoveWindowSubclass(watched, watch, reinterpret_cast<UINT_PTR>(this));
-    watched = nullptr;
-    if (hook) { observers.erase(hook); UnhookWinEvent(hook); hook = nullptr; }
-  }
-  ~Observation() { close(); }
 };
-}
+} // namespace eidos_focus

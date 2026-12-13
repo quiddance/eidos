@@ -1,14 +1,16 @@
 #pragma once
 #include <atomic>
-#include <commctrl.h>
 #include <mutex>
-#include <ole2.h>
-#include <shlobj.h>
-#include <wrl/client.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Foundation.Collections.h>
 namespace eidos_transfers {
+namespace data = winrt::Windows::ApplicationModel::DataTransfer;
+namespace storage = winrt::Windows::Storage;
+namespace streams = storage::Streams;
 using eidos_interactions::integer;
 using eidos_interactions::put;
-using Microsoft::WRL::ComPtr;
 constexpr size_t limit = 16u * 1024u * 1024u, budgetLimit = 32u * 1024u * 1024u;
 inline void append(std::vector<uint8_t> &v, uint64_t value, unsigned n) {
   size_t p = v.size();
@@ -105,43 +107,32 @@ struct Reservation {
 struct Source {
   uint32_t id = 0, kind = 0;
   uint64_t revision = 0;
-  HWND window = nullptr;
+  xaml::FrameworkElement view{nullptr};
   std::vector<uint8_t> body;
   std::vector<File> files;
   std::wstring text;
   std::shared_ptr<Reservation> reservation;
-  POINT origin{};
-  bool armed = false;
+
+  bool wasDraggable = false;
+  winrt::event_token start{};
   std::atomic_bool live{true};
-};
-struct Coordinator;
-struct Load {
-  uint32_t id = 0, kind = 0, error = 0, maxFiles = 0;
-  uint64_t revision = 0, serial = 0;
-  size_t maximum = 0;
-  std::vector<uint8_t> body;
-  std::shared_ptr<Reservation> reservation;
-  ComPtr<IStream> marshaled;
-  std::atomic_bool cancelled{false};
-  std::atomic<DWORD> thread{0};
-  std::mutex cancellation;
-  std::weak_ptr<Coordinator> owner;
-  void cancel() {
-    std::lock_guard lock(cancellation);
-    cancelled = true;
-    DWORD worker = thread.load();
-    if (worker)
-      CoCancelCall(worker, 0);
-  }
 };
 struct Target {
   uint32_t id = 0, kinds = 0, maxFiles = 0;
-  uint64_t revision = 0;
+  uint64_t revision = 0, session = 0;
   size_t maximum = 0;
-  HWND window = nullptr;
-  bool registered = false;
-  ComPtr<IDropTarget> native;
-  std::shared_ptr<Load> load;
+  xaml::FrameworkElement view{nullptr};
+  bool wasDrop = false;
+  winrt::event_token over{}, drop{};
+  winrt::Windows::Foundation::IAsyncInfo operation{nullptr};
+  void cancel() {
+    session = 0;
+    if (auto op = std::exchange(operation, nullptr))
+      try {
+        op.Cancel();
+      } catch (winrt::hresult_error const &) {
+      }
+  }
 };
 struct Event {
   uint32_t id, state, error;
@@ -149,396 +140,96 @@ struct Event {
   std::vector<uint8_t> body;
   std::shared_ptr<Reservation> reservation;
 };
-/* Read-only streams retain immutable source bytes even after the drag retires.
- */
-class FileStream final : public IStream {
-  std::atomic<ULONG> refs{1};
-  std::shared_ptr<Source> source;
-  size_t start, length, position = 0;
 
-public:
-  FileStream(std::shared_ptr<Source> s, const File &f)
-      : source(std::move(s)), start(f.offset), length(f.size) {}
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (id == IID_IUnknown || id == IID_ISequentialStream ||
-        id == IID_IStream) {
-      *out = static_cast<IStream *>(this);
-      AddRef();
-      return S_OK;
+inline winrt::fire_and_forget
+writeFile(std::shared_ptr<Source> source, File file,
+          storage::StreamedFileDataRequest request) {
+  try {
+    // The provider may outlive the source registration and its UI thread.
+    auto scratch = std::make_shared<Reservation>(source->reservation->budget,
+                                                 65536, false);
+    streams::DataWriter writer(request);
+    for (size_t offset = 0; offset < file.size;) {
+      if (!source->live)
+        throw winrt::hresult_canceled();
+      auto count = std::min<size_t>(65536, file.size - offset);
+      auto begin = source->body.data() + file.offset + offset;
+      writer.WriteBytes({begin, begin + count});
+      if (co_await writer.StoreAsync() != count)
+        throw winrt::hresult_error(E_FAIL);
+      offset += count;
     }
-    return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    ULONG n = --refs;
-    if (!n)
-      delete this;
-    return n;
-  }
-  HRESULT STDMETHODCALLTYPE Read(void *out, ULONG count, ULONG *read) override {
-    if (!out && count)
-      return STG_E_INVALIDPOINTER;
-    size_t n = std::min<size_t>(count, length - position);
-    if (n)
-      memcpy(out, source->body.data() + start + position, n);
-    position += n;
-    if (read)
-      *read = (ULONG)n;
-    return n == count ? S_OK : S_FALSE;
-  }
-  HRESULT STDMETHODCALLTYPE Write(const void *, ULONG, ULONG *) override {
-    return STG_E_ACCESSDENIED;
-  }
-  HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER move, DWORD origin,
-                                 ULARGE_INTEGER *out) override {
-    int64_t base = origin == STREAM_SEEK_SET   ? 0
-                   : origin == STREAM_SEEK_CUR ? (int64_t)position
-                   : origin == STREAM_SEEK_END ? (int64_t)length
-                                               : -1;
-    if (base < 0 || move.QuadPart < -base || move.QuadPart > INT64_MAX - base)
-      return STG_E_INVALIDFUNCTION;
-    uint64_t next = base + move.QuadPart;
-    if (next > length)
-      return STG_E_INVALIDFUNCTION;
-    position = (size_t)next;
-    if (out)
-      out->QuadPart = position;
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override {
-    return STG_E_ACCESSDENIED;
-  }
-  HRESULT STDMETHODCALLTYPE CopyTo(IStream *out, ULARGE_INTEGER count,
-                                   ULARGE_INTEGER *read,
-                                   ULARGE_INTEGER *written) override {
-    if (!out)
-      return E_POINTER;
-    size_t n = (size_t)std::min<uint64_t>(count.QuadPart, length - position);
-    ULONG done = 0;
-    HRESULT hr =
-        out->Write(source->body.data() + start + position, (ULONG)n, &done);
-    position += done;
-    if (read)
-      read->QuadPart = done;
-    if (written)
-      written->QuadPart = done;
-    return hr;
-  }
-  HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return S_OK; }
-  HRESULT STDMETHODCALLTYPE Revert() override { return STG_E_REVERTED; }
-  HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER,
-                                       DWORD) override {
-    return STG_E_INVALIDFUNCTION;
-  }
-  HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER,
-                                         DWORD) override {
-    return STG_E_INVALIDFUNCTION;
-  }
-  HRESULT STDMETHODCALLTYPE Stat(STATSTG *stat, DWORD) override {
-    if (!stat)
-      return E_POINTER;
-    *stat = {};
-    stat->type = STGTY_STREAM;
-    stat->cbSize.QuadPart = length;
-    stat->grfMode = STGM_READ;
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE Clone(IStream **out) override {
-    if (!out)
-      return E_POINTER;
-    auto *copy =
-        new (std::nothrow) FileStream(source, File{L"", start, length});
-    if (!copy)
-      return E_OUTOFMEMORY;
-    copy->position = position;
-    *out = copy;
-    return S_OK;
-  }
-};
-class MediumOwner final : public IUnknown {
-  std::atomic<ULONG> refs{1};
-
-public:
-  HGLOBAL memory = nullptr;
-  std::shared_ptr<Reservation> reservation;
-  MediumOwner(std::shared_ptr<Budget> budget, size_t bytes)
-      : reservation(
-            std::make_shared<Reservation>(std::move(budget), bytes, false)) {}
-  ~MediumOwner() {
-    if (memory)
-      GlobalFree(memory);
-  }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (id != IID_IUnknown)
-      return E_NOINTERFACE;
-    *out = this;
-    AddRef();
-    return S_OK;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    ULONG n = --refs;
-    if (!n)
-      delete this;
-    return n;
-  }
-};
-class DataObject final : public IDataObject {
-  std::atomic<ULONG> refs{1};
-  std::shared_ptr<Source> source;
-
-public:
-  explicit DataObject(std::shared_ptr<Source> s) : source(std::move(s)) {}
-  static CLIPFORMAT descriptor() {
-    return (CLIPFORMAT)RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW);
-  }
-  static CLIPFORMAT contents() {
-    return (CLIPFORMAT)RegisterClipboardFormatW(CFSTR_FILECONTENTS);
-  }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (id == IID_IUnknown || id == IID_IDataObject) {
-      *out = static_cast<IDataObject *>(this);
-      AddRef();
-      return S_OK;
-    }
-    return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    ULONG n = --refs;
-    if (!n)
-      delete this;
-    return n;
-  }
-  HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC *f) override {
-    if (!f)
-      return E_POINTER;
-    if (!source->live)
-      return E_ABORT;
-    if (f->dwAspect != DVASPECT_CONTENT)
-      return DV_E_DVASPECT;
-    if (source->kind == 1 && f->cfFormat == CF_UNICODETEXT &&
-        (f->tymed & TYMED_HGLOBAL))
-      return S_OK;
-    if (source->kind == 2 && f->cfFormat == descriptor() &&
-        (f->tymed & TYMED_HGLOBAL))
-      return S_OK;
-    if (source->kind == 2 && f->cfFormat == contents() &&
-        (f->tymed & TYMED_ISTREAM) && f->lindex >= 0 &&
-        (size_t)f->lindex < source->files.size())
-      return S_OK;
-    return DV_E_FORMATETC;
-  }
-  HRESULT STDMETHODCALLTYPE GetData(FORMATETC *f, STGMEDIUM *out) override {
-    if (!out)
-      return E_POINTER;
-    *out = {};
-    HRESULT hr = QueryGetData(f);
-    if (FAILED(hr))
-      return hr;
-    if (f->cfFormat == contents()) {
-      auto *stream = new (std::nothrow)
-          FileStream(source, source->files[(size_t)f->lindex]);
-      if (!stream)
-        return E_OUTOFMEMORY;
-      out->tymed = TYMED_ISTREAM;
-      out->pstm = stream;
-      return S_OK;
-    }
-    size_t bytes = source->kind == 1
-                       ? (source->text.size() + 1) * sizeof(wchar_t)
-                       : offsetof(FILEGROUPDESCRIPTORW, fgd) +
-                             source->files.size() * sizeof(FILEDESCRIPTORW);
-    ComPtr<MediumOwner> owner;
+    writer.DetachStream();
+    request.Close();
+  } catch (...) {
     try {
-      owner.Attach(new MediumOwner(source->reservation->budget, bytes));
+      request.FailAndClose(storage::StreamedFileFailureMode::Failed);
     } catch (...) {
-      return E_OUTOFMEMORY;
     }
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
-    owner->memory = memory;
-    if (!memory)
-      return E_OUTOFMEMORY;
-    void *p = GlobalLock(memory);
-    if (!p)
-      return E_OUTOFMEMORY;
-    if (source->kind == 1)
-      memcpy(p, source->text.c_str(), bytes);
-    else {
-      auto *group = (FILEGROUPDESCRIPTORW *)p;
-      group->cItems = (UINT)source->files.size();
-      for (size_t i = 0; i < source->files.size(); i++) {
-        auto &file = group->fgd[i];
-        file.dwFlags = FD_FILESIZE | FD_ATTRIBUTES;
-        file.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
-        file.nFileSizeLow = (DWORD)source->files[i].size;
-        wcsncpy_s(file.cFileName, source->files[i].name.c_str(), _TRUNCATE);
-      }
+  }
+}
+inline winrt::fire_and_forget provide(std::shared_ptr<Source> source,
+                                      xaml::DragStartingEventArgs args) {
+  xaml::DragOperationDeferral deferral{nullptr};
+  try {
+    args.AllowedOperations(data::DataPackageOperation::Copy);
+    args.Data().RequestedOperation(data::DataPackageOperation::Copy);
+    if (source->kind == 1) {
+      args.Data().SetText(source->text);
+      co_return;
     }
-    GlobalUnlock(memory);
-    out->tymed = TYMED_HGLOBAL;
-    out->hGlobal = memory;
-    out->pUnkForRelease = owner.Detach();
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC *, STGMEDIUM *) override {
-    return DATA_E_FORMATETC;
-  }
-  HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC *,
-                                                  FORMATETC *out) override {
-    if (out)
-      out->ptd = nullptr;
-    return E_NOTIMPL;
-  }
-  HRESULT STDMETHODCALLTYPE SetData(FORMATETC *, STGMEDIUM *, BOOL) override {
-    return E_NOTIMPL;
-  }
-  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,
-                                          IEnumFORMATETC **out) override {
-    if (direction != DATADIR_GET)
-      return E_NOTIMPL;
-    FORMATETC formats[2]{};
-    formats[0] = {
-        (CLIPFORMAT)(source->kind == 1 ? CF_UNICODETEXT : descriptor()),
-        nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    formats[1] = {contents(), nullptr, DVASPECT_CONTENT, 0, TYMED_ISTREAM};
-    return SHCreateStdEnumFmtEtc(source->kind == 1 ? 1 : 2, formats, out);
-  }
-  HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC *, DWORD, IAdviseSink *,
-                                    DWORD *) override {
-    return OLE_E_ADVISENOTSUPPORTED;
-  }
-  HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override {
-    return OLE_E_ADVISENOTSUPPORTED;
-  }
-  HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override {
-    return OLE_E_ADVISENOTSUPPORTED;
-  }
-};
-class DropSource final : public IDropSource {
-  std::atomic<ULONG> refs{1};
-  std::shared_ptr<Source> source;
-
-public:
-  explicit DropSource(std::shared_ptr<Source> s) : source(std::move(s)) {}
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (id == IID_IUnknown || id == IID_IDropSource) {
-      *out = static_cast<IDropSource *>(this);
-      AddRef();
-      return S_OK;
+    deferral = args.GetDeferral();
+    auto items = winrt::single_threaded_vector<storage::IStorageItem>();
+    for (auto const &file : source->files) {
+      auto item = co_await storage::StorageFile::CreateStreamedFileAsync(
+          file.name,
+          [source, file](storage::StreamedFileDataRequest const &request) {
+            writeFile(source, file, request);
+          },
+          nullptr);
+      if (!source->live)
+        throw winrt::hresult_canceled();
+      items.Append(item);
     }
-    return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    ULONG n = --refs;
-    if (!n)
-      delete this;
-    return n;
-  }
-  HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape,
-                                              DWORD keys) override {
-    return escape || !source->live ? DRAGDROP_S_CANCEL
-           : (keys & MK_LBUTTON)   ? S_OK
-                                   : DRAGDROP_S_DROP;
-  }
-  HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
-    return DRAGDROP_S_USEDEFAULTCURSORS;
-  }
-};
-struct Medium {
-  STGMEDIUM value{};
-  ~Medium() {
-    if (value.tymed)
-      ReleaseStgMedium(&value);
-  }
-};
-class DropTarget final : public IDropTarget {
-  std::atomic<ULONG> refs{1};
-  std::weak_ptr<Coordinator> owner;
-  uint32_t id;
-  uint64_t revision;
-  ComPtr<IDataObject> object;
-
-public:
-  DropTarget(std::weak_ptr<Coordinator> o, uint32_t i, uint64_t r)
-      : owner(std::move(o)), id(i), revision(r) {}
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (iid == IID_IUnknown || iid == IID_IDropTarget) {
-      *out = static_cast<IDropTarget *>(this);
-      AddRef();
-      return S_OK;
+    args.Data().SetStorageItems(items, true);
+  } catch (...) {
+    try {
+      args.Cancel(true);
+    } catch (...) {
     }
-    return E_NOINTERFACE;
   }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    ULONG n = --refs;
-    if (!n)
-      delete this;
-    return n;
-  }
-  HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *, DWORD, POINTL,
-                                      DWORD *) override;
-  HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD *) override;
-  HRESULT STDMETHODCALLTYPE DragLeave() override {
-    ComPtr<IDropTarget> lifetime(this);
-    object.Reset();
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE Drop(IDataObject *, DWORD, POINTL,
-                                 DWORD *) override;
-};
+  if (deferral)
+    try {
+      deferral.Complete();
+    } catch (...) {
+    }
+}
 struct Coordinator : std::enable_shared_from_this<Coordinator> {
   EidosHost *host;
-  HWND dispatch;
-  UINT_PTR generation;
-  std::atomic_bool closed{false};
   std::shared_ptr<Budget> budget = std::make_shared<Budget>();
   std::unordered_map<uint32_t, std::shared_ptr<Source>> sources;
   std::unordered_map<uint32_t, std::shared_ptr<Target>> targets;
   std::vector<std::weak_ptr<Source>> snapshots;
-  std::mutex mutex;
+
   std::deque<Event> events;
   uint64_t serial = 0;
   bool posted = false;
-  explicit Coordinator(EidosHost *h)
-      : host(h), dispatch(h->root), generation(h->wakeToken.generation) {}
-  bool attached(HWND window) {
-    if (!host || host->stopped || !IsWindow(window) ||
-        !IsWindowVisible(window) ||
-        (window != host->root && !IsChild(host->root, window)))
+  explicit Coordinator(EidosHost *h) : host(h) {}
+  bool attached(uint32_t id) {
+    if (!host)
       return false;
-    for (HWND ancestor = window; ancestor; ancestor = GetParent(ancestor)) {
-      if (!IsWindowEnabled(ancestor))
-        return false;
-      if (ancestor == host->root)
-        break;
-    }
-    return true;
+    auto node = host->nodes.find(id);
+    return node != host->nodes.end() &&
+           eidos_focus::active(host, node->second.view) &&
+           eidos_focus::enabled(host, node->second);
   }
   void emit(Event event) {
-    std::lock_guard lock(mutex);
-    if (closed)
+    if (!host || host->stopped)
       return;
     for (const Event &old : events) {
       if (old.id == event.id &&
-          (old.state >= 3 ? old.state : 0) == (event.state >= 3 ? event.state : 0) &&
+          (old.state >= 3 ? old.state : 0) ==
+              (event.state >= 3 ? event.state : 0) &&
           (old.revision > event.revision ||
            (old.revision == event.revision && old.serial > event.serial)))
         return;
@@ -552,517 +243,231 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
                                 }),
                  events.end());
     events.push_back(std::move(event));
-    if (!posted)
-      posted = PostMessageW(dispatch, WM_APP + 7, generation, 0) != 0;
-  }
-  void schedule() {
-    std::lock_guard lock(mutex);
-    if (!closed && !posted && !events.empty())
-      posted = PostMessageW(dispatch, WM_APP + 7, generation, 0) != 0;
-  }
-  void drain() {
-    {
-      std::lock_guard lock(mutex);
-      posted = false;
-    }
-    if (!host || host->applying || host->settling)
+
+    if (posted)
       return;
-    while (host) {
-      Event e{};
-      {
-        std::lock_guard lock(mutex);
-        if (events.empty())
-          break;
-        e = std::move(events.front());
-        events.pop_front();
-      }
-      bool current = e.state == 3 ? (sources.find(e.id) != sources.end() &&
-                                     sources.at(e.id)->revision == e.revision)
-                                  : (targets.find(e.id) != targets.end() &&
-                                     targets.at(e.id)->revision == e.revision);
-      if (e.state == 1 || e.state == 2) {
-        auto target = targets.find(e.id);
-        if (target != targets.end() && target->second->load &&
-            target->second->load->serial == e.serial)
-          target->second->load.reset();
-      }
-      if (!current && e.state < 3)
-        continue;
-      std::vector<uint8_t> bytes = std::move(e.body);
-      bytes.insert(bytes.begin(), 32, 0);
-      put(bytes.data(), 1, 4);
-      put(bytes.data() + 4, e.id, 4);
-      put(bytes.data() + 8, e.revision, 8);
-      put(bytes.data() + 16, e.serial, 8);
-      put(bytes.data() + 24, e.state, 4);
-      put(bytes.data() + 28, e.error, 4);
-      int result = eidos_ui_transfer(host->app, {bytes.data(), bytes.size()});
-      if (host && !result)
-        throw std::runtime_error("Transfer callback failed");
-      if (host)
-        host->schedule();
-    }
-  }
-  uint32_t offered(const Target &t, IDataObject *object) {
-    if (!object)
-      return 0;
-    FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    if ((t.kinds & 2) && SUCCEEDED(object->QueryGetData(&format)))
-      return 2;
-    format.cfFormat = DataObject::descriptor();
-    if ((t.kinds & 2) && SUCCEEDED(object->QueryGetData(&format)))
-      return 2;
-    format.cfFormat = CF_UNICODETEXT;
-    if ((t.kinds & 1) && SUCCEEDED(object->QueryGetData(&format)))
-      return 1;
-    return 0;
-  }
-  static bool readStream(IStream *stream, Load &load, size_t maximum,
-                         std::vector<uint8_t> &out) {
-    if (!stream) {
-      load.error = 6;
-      return false;
-    }
-    uint8_t buffer[16384];
-    for (;;) {
-      if (load.cancelled) {
-        load.error = 5;
-        return false;
-      }
-      ULONG count = 0;
-      HRESULT hr = stream->Read(
-          buffer, (ULONG)std::min(sizeof(buffer), maximum - out.size() + 1),
-          &count);
-      if (FAILED(hr)) {
-        load.error = 6;
-        return false;
-      }
-      if (count > maximum - out.size()) {
-        load.error = 4;
-        return false;
-      }
-      out.insert(out.end(), buffer, buffer + count);
-      if (hr == S_FALSE || !count)
-        return true;
-    }
-  }
-  static bool readFile(const std::wstring &path, Load &load, size_t maximum,
-                       std::vector<uint8_t> &out) {
-    HANDLE file =
-        CreateFileW(path.c_str(), GENERIC_READ,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    nullptr, OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-      load.error = 6;
-      return false;
-    }
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(file, &info) ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-      CloseHandle(file);
-      load.error = 1;
-      return false;
-    }
-    HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!event) {
-      CloseHandle(file);
-      load.error = 6;
-      return false;
-    }
-    uint64_t offset = 0;
-    bool success = false;
-    for (;;) {
-      if (load.cancelled) {
-        load.error = 5;
-        break;
-      }
-      uint8_t buffer[16384];
-      OVERLAPPED operation{};
-      operation.hEvent = event;
-      operation.Offset = (DWORD)offset;
-      operation.OffsetHigh = (DWORD)(offset >> 32);
-      ResetEvent(event);
-      DWORD count = 0;
-      BOOL ready =
-          ReadFile(file, buffer,
-                   (DWORD)std::min(sizeof(buffer), maximum - out.size() + 1),
-                   nullptr, &operation);
-      DWORD error = ready ? ERROR_SUCCESS : GetLastError();
-      if (!ready && error == ERROR_IO_PENDING) {
-        while (WaitForSingleObject(event, 50) == WAIT_TIMEOUT) {
-          if (load.cancelled) {
-            CancelIoEx(file, &operation);
-            break;
-          }
+    posted = true;
+    host->defer([weak = weak_from_this()](EidosHost &h) {
+      auto self = weak.lock();
+      if (!self)
+        return;
+      self->posted = false;
+      while (self->host && !self->events.empty()) {
+        auto e = std::move(self->events.front());
+        self->events.pop_front();
+        if (e.state < 3) {
+          auto it = self->targets.find(e.id);
+          if (it == self->targets.end() || it->second->revision != e.revision ||
+              it->second->session != e.serial)
+            continue;
         }
-        ready = GetOverlappedResult(file, &operation, &count, TRUE);
-        error = ready ? ERROR_SUCCESS : GetLastError();
-      } else if (ready) {
-        ready = GetOverlappedResult(file, &operation, &count, TRUE);
-        error = ready ? ERROR_SUCCESS : GetLastError();
+        auto bytes = std::move(e.body);
+        if (bytes.empty())
+          bytes.resize(32);
+        put(bytes.data(), 1, 4);
+        put(bytes.data() + 4, e.id, 4);
+        put(bytes.data() + 8, e.revision, 8);
+        put(bytes.data() + 16, e.serial, 8);
+        put(bytes.data() + 24, e.state, 4);
+        put(bytes.data() + 28, e.error, 4);
+        h.check(eidos_ui_transfer(h.app, {bytes.data(), bytes.size()}));
+        if (self->host)
+          h.flush();
       }
-      if (error == ERROR_HANDLE_EOF) {
-        success = true;
-        break;
-      }
-      if (!ready) {
-        load.error = load.cancelled ? 5 : 6;
-        break;
-      }
-      if (count > maximum - out.size()) {
-        load.error = 4;
-        break;
-      }
-      out.insert(out.end(), buffer, buffer + count);
-      offset += count;
-      if (!count) {
-        success = true;
-        break;
-      }
-    }
-    CloseHandle(event);
-    CloseHandle(file);
-    return success;
+    });
   }
-  static void intake(Load &load, IDataObject *object) {
-    FORMATETC format{(CLIPFORMAT)(load.kind == 1 ? CF_UNICODETEXT : CF_HDROP),
-                     nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    Medium medium;
-    if (load.kind == 1) {
-      if (FAILED(object->GetData(&format, &medium.value)) ||
-          medium.value.tymed != TYMED_HGLOBAL) {
-        load.error = 6;
-        return;
-      }
-      size_t size = GlobalSize(medium.value.hGlobal);
-      if (size > 2 * (1024u * 1024u + 1) || size % sizeof(wchar_t)) {
-        load.error = 4;
-        return;
-      }
-      auto *p = (const wchar_t *)GlobalLock(medium.value.hGlobal);
-      if (!p) {
-        load.error = 6;
-        return;
-      }
-      size_t count = 0;
-      while (count < size / 2 && p[count])
-        ++count;
-      int needed =
-          count < size / 2
-              ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, p,
-                                    (int)count, nullptr, 0, nullptr, nullptr)
-              : 0;
-      if (count == size / 2 || (count && !needed))
-        load.error = 3;
-      else if ((size_t)needed > std::min(load.maximum, size_t(1024u * 1024u)))
-        load.error = 4;
-      else {
-        append(load.body, 1, 4);
-        append(load.body, 1, 4);
-        append(load.body, (size_t)needed, 4);
-        load.body.resize(12 + (size_t)needed);
-        if (needed)
-          WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, p, (int)count,
-                              (char *)load.body.data() + 12, needed, nullptr,
-                              nullptr);
-      }
-      GlobalUnlock(medium.value.hGlobal);
-      return;
-    }
-    bool paths = SUCCEEDED(object->QueryGetData(&format));
-    if (!paths)
-      format.cfFormat = DataObject::descriptor();
-    if (FAILED(object->GetData(&format, &medium.value)) ||
-        medium.value.tymed != TYMED_HGLOBAL) {
-      load.error = 6;
-      return;
-    }
-    size_t size = GlobalSize(medium.value.hGlobal);
-    if (size > 128u * 1024u) {
-      load.error = 4;
-      return;
-    }
-    void *locked = GlobalLock(medium.value.hGlobal);
-    if (!locked) {
-      load.error = 6;
-      return;
-    }
-    std::vector<std::wstring> names;
-    std::vector<std::wstring> filenames;
-    if (paths) {
-      if (size < sizeof(DROPFILES)) {
-        GlobalUnlock(medium.value.hGlobal);
-        load.error = 3;
-        return;
-      }
-      auto *drop = (const DROPFILES *)locked;
-      if (!drop->fWide || drop->pFiles < sizeof(DROPFILES) ||
-          drop->pFiles >= size || (size - drop->pFiles) % 2) {
-        GlobalUnlock(medium.value.hGlobal);
-        load.error = 3;
-        return;
-      }
-      const wchar_t *list =
-          (const wchar_t *)((const uint8_t *)locked + drop->pFiles);
-      size_t remaining = (size - drop->pFiles) / 2;
-      if (remaining < 2 || list[remaining - 1] || list[remaining - 2]) {
-        GlobalUnlock(medium.value.hGlobal);
-        load.error = 3;
-        return;
-      }
-      UINT count =
-          DragQueryFileW((HDROP)medium.value.hGlobal, 0xffffffff, nullptr, 0);
-      if (!count || count > load.maxFiles)
-        load.error = 4;
-      for (UINT i = 0; i < count && !load.error; i++) {
-        UINT n = DragQueryFileW((HDROP)medium.value.hGlobal, i, nullptr, 0);
-        if (!n || n > 32767) {
-          load.error = 3;
-          break;
-        }
-        std::wstring path(n + 1, L'\0');
-        DragQueryFileW((HDROP)medium.value.hGlobal, i, path.data(), n + 1);
-        path.resize(n);
-        auto slash = path.find_last_of(L"/\\");
-        names.push_back(
-            path.substr(slash == std::wstring::npos ? 0 : slash + 1));
-        filenames.push_back(std::move(path));
-      }
-    } else {
-      if (size < offsetof(FILEGROUPDESCRIPTORW, fgd)) {
-        load.error = 3;
-      } else {
-        auto *group = (FILEGROUPDESCRIPTORW *)locked;
-        UINT count = group->cItems;
-        if (!count || count > load.maxFiles ||
-            size < offsetof(FILEGROUPDESCRIPTORW, fgd) +
-                       size_t(count) * sizeof(FILEDESCRIPTORW))
-          load.error = 4;
-        for (UINT i = 0; i < count && !load.error; i++) {
-          size_t n = wcsnlen_s(group->fgd[i].cFileName, MAX_PATH);
-          if (n == MAX_PATH ||
-              (group->fgd[i].dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            load.error = 3;
-            break;
-          }
-          names.emplace_back(group->fgd[i].cFileName, n);
-        }
-      }
-    }
-    GlobalUnlock(medium.value.hGlobal);
-    if (load.error)
-      return;
-    append(load.body, 2, 4);
-    append(load.body, names.size(), 4);
-    size_t total = 0;
-    for (size_t i = 0; i < names.size(); i++) {
-      if (load.cancelled) {
-        load.error = 5;
-        return;
-      }
-      std::string name = utf8(names[i].data(), names[i].size());
-      if (!basename((const uint8_t *)name.data(), name.size(), false)) {
-        load.error = 3;
-        return;
-      }
-      append(load.body, name.size(), 4);
-      size_t lengthOffset = load.body.size();
-      append(load.body, 0, 8);
-      load.body.insert(load.body.end(), name.begin(), name.end());
-      size_t start = load.body.size();
-      size_t maximum = start + load.maximum - total;
-      if (paths) {
-        if (!readFile(filenames[i], load, maximum, load.body))
-          return;
-      } else {
-        FORMATETC content{DataObject::contents(), nullptr, DVASPECT_CONTENT,
-                          (LONG)i, TYMED_ISTREAM | TYMED_HGLOBAL};
-        Medium data;
-        if (FAILED(object->GetData(&content, &data.value))) {
-          load.error = 6;
-          return;
-        }
-        if (data.value.tymed == TYMED_ISTREAM) {
-          if (!readStream(data.value.pstm, load, maximum, load.body))
-            return;
-        } else if (data.value.tymed == TYMED_HGLOBAL) {
-          size_t n = GlobalSize(data.value.hGlobal);
-          if (n > load.maximum - total) {
-            load.error = 4;
-            return;
-          }
-          auto *p = (uint8_t *)GlobalLock(data.value.hGlobal);
-          if (!p && n) {
-            load.error = 6;
-            return;
-          }
-          if (n)
-            load.body.insert(load.body.end(), p, p + n);
-          if (p)
-            GlobalUnlock(data.value.hGlobal);
-        } else {
-          load.error = 1;
-          return;
-        }
-      }
-      size_t bytes = load.body.size() - start;
-      put(load.body.data() + lengthOffset, bytes, 8);
-      total += bytes;
-    }
-  }
-  static void CALLBACK worker(PTP_CALLBACK_INSTANCE, void *context) {
-    std::unique_ptr<std::shared_ptr<Load>> holder(
-        static_cast<std::shared_ptr<Load> *>(context));
-    auto load = *holder;
-    HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (SUCCEEDED(initialized)) {
-      CoEnableCallCancellation(nullptr);
-      load->thread = GetCurrentThreadId();
-      ComPtr<IDataObject> object;
-      HRESULT hr = CoGetInterfaceAndReleaseStream(load->marshaled.Detach(),
-                                                  IID_PPV_ARGS(&object));
-      try {
-        if (FAILED(hr) || !object)
-          load->error = 6;
-        else if (load->cancelled)
-          load->error = 5;
-        else {
-          load->body.reserve(load->maximum + 32 + 8 + 16 * (12 + 255));
-          intake(*load, object.Get());
-        }
-      } catch (...) {
-        load->error = 6;
-      }
-      object.Reset();
-      {
-        std::lock_guard lock(load->cancellation);
-        load->thread = 0;
-      }
-      CoDisableCallCancellation(nullptr);
-      CoUninitialize();
-    } else
-      load->error = 6;
-    if (load->error)
-      load->body.clear();
-    if (load->cancelled)
-      return;
-    if (auto owner = load->owner.lock()) {
-      Event event{
-          load->id,     load->error ? 2u : 1u, load->error,      load->revision,
-          load->serial, std::move(load->body), load->reservation};
-      owner->emit(std::move(event));
-    }
-  }
-  bool drop(uint32_t id, uint64_t revision, IDataObject *object) {
-    auto it = targets.find(id);
-    if (it == targets.end() || it->second->revision != revision ||
-        !attached(it->second->window))
-      return false;
-    auto target = it->second;
-    uint32_t kind = offered(*target, object);
-    auto current = targets.find(id);
-    if (!kind || !host || closed || current == targets.end() ||
-        current->second != target || !attached(target->window))
-      return false;
-    if (target->load) {
-      target->load->cancel();
-      target->load.reset();
-    }
-    auto load = std::make_shared<Load>();
-    load->id = id;
-    load->revision = revision;
-    load->serial = ++serial;
-    load->kind = kind;
-    load->maximum = target->maximum;
-    load->maxFiles = target->maxFiles;
-    load->owner = shared_from_this();
+  static winrt::fire_and_forget
+  receive(std::weak_ptr<Coordinator> weak, std::shared_ptr<Target> target,
+          uint64_t session, uint32_t kind, xaml::DragEventArgs args,
+          std::shared_ptr<Reservation> reservation) {
+    xaml::DragOperationDeferral deferral{nullptr};
+    uint32_t error = 0;
+    std::vector<uint8_t> bytes;
+    // Cancellation can race each await. Only the active session can publish.
+    auto current = [&] { return target->session == session; };
     try {
-      load->reservation =
-          std::make_shared<Reservation>(budget, load->maximum + 70000, true);
-    } catch (...) {
-      emit({id, 2, 7, revision, load->serial, {}, {}});
-      return false;
-    }
-    if (FAILED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, object,
-                                                     &load->marshaled))) {
-      emit({id, 2, 6, revision, load->serial, {}, {}});
-      return false;
-    }
-    current = targets.find(id);
-    if (!host || closed || current == targets.end() ||
-        current->second != target) {
-      CoReleaseMarshalData(load->marshaled.Get());
-      load->marshaled.Reset();
-      return false;
-    }
-    auto *job = new (std::nothrow) std::shared_ptr<Load>(load);
-    if (!job)
-      return false;
-    target->load = load;
-    emit({id, 0, 0, revision, load->serial, {}, {}});
-    if (!TrySubmitThreadpoolCallback(worker, job, nullptr)) {
-      delete job;
-      target->load.reset();
-      emit({id, 2, 6, revision, load->serial, {}, {}});
-      return false;
-    }
-    return true;
-  }
-  static LRESULT CALLBACK sourceProc(HWND window, UINT message, WPARAM wparam,
-                                     LPARAM lparam, UINT_PTR,
-                                     DWORD_PTR context) {
-    auto *raw = reinterpret_cast<Coordinator *>(context);
-    auto self = raw->shared_from_this();
-    std::shared_ptr<Source> source;
-    for (auto &entry : self->sources)
-      if (entry.second->window == window) {
-        source = entry.second;
-        break;
-      }
-    if (source && self->host && !self->host->applying &&
-        !self->host->settling && !self->host->pumping) {
-      if (message == WM_LBUTTONDOWN) {
-        source->origin = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        source->armed = true;
-      } else if (message == WM_LBUTTONUP || message == WM_CAPTURECHANGED)
-        source->armed = false;
-      else if (message == WM_MOUSEMOVE && source->armed &&
-               (wparam & MK_LBUTTON) && self->attached(window)) {
-        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        if (abs(point.x - source->origin.x) >= GetSystemMetrics(SM_CXDRAG) ||
-            abs(point.y - source->origin.y) >= GetSystemMetrics(SM_CYDRAG)) {
-          source->armed = false;
-          ComPtr<IDataObject> data;
-          data.Attach(new DataObject(source));
-          ComPtr<IDropSource> native;
-          native.Attach(new DropSource(source));
-          DWORD effect = 0;
-          DoDragDrop(data.Get(), native.Get(), DROPEFFECT_COPY, &effect);
-          return 0; /* Nested native loop may have destroyed this window and
-                       host. */
+      deferral = args.GetDeferral();
+      auto view = args.DataView();
+      size_t maximum = target->maximum;
+      if (kind == 1)
+        maximum = std::min<size_t>(maximum, 1024 * 1024);
+      bytes.reserve(maximum + 4400);
+      bytes.resize(32);
+      append(bytes, kind, 4);
+      if (kind == 1) {
+        auto read = view.GetTextAsync();
+        target->operation = read;
+        auto value = co_await read;
+        if (!current())
+          throw 5u;
+        if (value.size() > maximum)
+          throw 4u;
+        if (wmemchr(value.c_str(), 0, value.size()))
+          throw 3u;
+        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                                    value.c_str(), int(value.size()), nullptr,
+                                    0, nullptr, nullptr);
+        if (!n && !value.empty())
+          throw 3u;
+        if (size_t(n) > maximum)
+          throw 4u;
+        append(bytes, 1, 4);
+        append(bytes, n, 4);
+        auto start = bytes.size();
+        bytes.resize(start + n);
+        if (n &&
+            !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.c_str(),
+                                 int(value.size()),
+                                 reinterpret_cast<char *>(bytes.data() + start),
+                                 n, nullptr, nullptr))
+          throw 3u;
+      } else {
+        auto get = view.GetStorageItemsAsync();
+        target->operation = get;
+        auto items = co_await get;
+        if (!current())
+          throw 5u;
+        if (!items.Size())
+          throw 3u;
+        if (items.Size() > target->maxFiles)
+          throw 4u;
+        append(bytes, items.Size(), 4);
+        for (auto item : items) {
+          auto file = item.try_as<storage::StorageFile>();
+          if (!file)
+            throw 1u;
+          auto name = file.Name();
+          if (name.size() > 255)
+            throw 3u;
+          auto label = utf8(name.c_str(), name.size());
+          if (!basename(reinterpret_cast<const uint8_t *>(label.data()),
+                        label.size(), false))
+            throw 3u;
+          append(bytes, label.size(), 4);
+          auto length = bytes.size();
+          append(bytes, 0, 8);
+          bytes.insert(bytes.end(), label.begin(), label.end());
+          auto start = bytes.size();
+          auto open = file.OpenReadAsync();
+          target->operation = open;
+          auto stream = co_await open;
+          if (!current())
+            throw 5u;
+          if (stream.Size() > maximum)
+            throw 4u;
+          streams::DataReader reader(stream.GetInputStreamAt(0));
+          reader.InputStreamOptions(streams::InputStreamOptions::Partial);
+          for (;;) {
+            auto load = reader.LoadAsync(
+                uint32_t(std::min<size_t>(65536, maximum + 1)));
+            target->operation = load;
+            uint32_t count = co_await load;
+            if (!current())
+              throw 5u;
+            if (count > maximum)
+              throw 4u;
+            if (!count)
+              break;
+            auto offset = bytes.size();
+            bytes.resize(offset + count);
+            reader.ReadBytes(
+                {bytes.data() + offset, bytes.data() + offset + count});
+            maximum -= count;
+          }
+          put(bytes.data() + length, bytes.size() - start, 8);
+          stream.Close();
         }
       }
+    } catch (uint32_t code) {
+      error = code;
+    } catch (...) {
+      error = 6;
     }
-    return DefSubclassProc(window, message, wparam, lparam);
+    try {
+      auto self = weak.lock();
+      if (!self || !current() || !self->attached(target->id))
+        error = 5;
+      if (error)
+        args.AcceptedOperation(data::DataPackageOperation::None);
+      if (self && current()) {
+        target->operation = nullptr;
+        if (error)
+          bytes.clear();
+        self->emit({target->id, error ? 2u : 1u, error, target->revision,
+                    session, std::move(bytes), reservation});
+      }
+    } catch (...) {
+    }
+    if (deferral)
+      try {
+        deferral.Complete();
+      } catch (...) {
+      }
+  }
+  void drag(uint32_t id, xaml::DragEventArgs const &args, bool drop) {
+    auto it = targets.find(id);
+    if (it == targets.end() || !attached(id))
+      return;
+    auto target = it->second;
+    if ((args.AllowedOperations() & data::DataPackageOperation::Copy) ==
+        data::DataPackageOperation::None)
+      return;
+    auto view = args.DataView();
+    uint32_t kind =
+        (target->kinds & 2) &&
+                view.Contains(data::StandardDataFormats::StorageItems())
+            ? 2
+        : (target->kinds & 1) &&
+                view.Contains(data::StandardDataFormats::Text())
+            ? 1
+            : 0;
+    if (!kind)
+      return;
+    args.Handled(true);
+    args.AcceptedOperation(data::DataPackageOperation::Copy);
+    if (!drop)
+      return;
+    target->cancel();
+    target->session = ++serial;
+    std::shared_ptr<Reservation> reservation;
+    try {
+      reservation =
+          std::make_shared<Reservation>(budget, target->maximum + 70000, true);
+    } catch (...) {
+      args.AcceptedOperation(data::DataPackageOperation::None);
+      emit({id, 2, 7, target->revision, serial, {}, {}});
+      return;
+    }
+    emit({id, 0, 0, target->revision, serial, {}, reservation});
+    receive(weak_from_this(), target, serial, kind, args, reservation);
   }
   void removeSource(uint32_t id) {
     auto it = sources.find(id);
     if (it == sources.end())
       return;
-    RemoveWindowSubclass(it->second->window, sourceProc, (UINT_PTR)this);
+    auto source = it->second;
     sources.erase(it);
+    source->view.DragStarting(source->start);
+    try {
+      source->view.CanDrag(source->wasDraggable);
+    } catch (winrt::hresult_error const &) {
+    }
+    source->view = nullptr;
   }
   void removeTarget(uint32_t id) {
     auto it = targets.find(id);
     if (it == targets.end())
       return;
     auto target = it->second;
-    if (target->load)
-      target->load->cancel();
-    if (target->registered)
-      RevokeDragDrop(target->window);
     targets.erase(it);
+    target->cancel();
+    target->view.DragOver(target->over);
+    target->view.Drop(target->drop);
+    try {
+      target->view.AllowDrop(target->wasDrop);
+    } catch (winrt::hresult_error const &) {
+    }
+    target->view = nullptr;
   }
   void capture(const EidosCommand &c) {
     if (c.op == 28 || c.op == 29) {
@@ -1079,11 +484,15 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     uint64_t revision = integer(c.text.data, 8);
     if (!revision)
       throw std::runtime_error("Invalid transfer revision");
-    auto &node = host->lookup(c.id);
-    if (node.kind == 4) {
+    auto &node = host->nodes.at(c.id);
+    if (node.kind == EIDOS_UI_INPUT) {
       emit({c.id, c.op == 26 ? 3u : 4u, 1, revision, 0, {}, {}});
       return;
     }
+    if (c.op == 26 && !sources.count(c.id) && sources.size() >= 256)
+      throw std::runtime_error("Transfer source limit");
+    if (c.op == 27 && !targets.count(c.id) && targets.size() >= 256)
+      throw std::runtime_error("Transfer target limit");
     if (c.op == 26) {
       if (c.text.len < 16 || c.text.len > limit + 4300)
         throw std::runtime_error("Invalid transfer body");
@@ -1137,15 +546,23 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
       source->id = c.id;
       source->kind = kind;
       source->revision = revision;
-      source->window = node.view;
+      source->view = node.view;
       source->body.assign(c.text.data + 8, c.text.data + c.text.len);
       source->files = std::move(files);
       source->text = std::move(text);
-      if (!SetWindowSubclass(node.view, sourceProc, (UINT_PTR)this,
-                             (DWORD_PTR)this)) {
-        emit({c.id, 3, 2, revision, 0, {}, {}});
-        return;
-      }
+
+      source->wasDraggable = node.view.CanDrag();
+      source->start = node.view.DragStarting(
+          [weak = weak_from_this(),
+           id = c.id](auto const &, xaml::DragStartingEventArgs const &args) {
+            auto self = weak.lock();
+            if (!self || !self->attached(id) || !self->sources.count(id)) {
+              args.Cancel(true);
+              return;
+            }
+            provide(self->sources.at(id), args);
+          });
+      node.view.CanDrag(true);
       snapshots.erase(std::remove_if(snapshots.begin(), snapshots.end(),
                                      [](const auto &s) { return s.expired(); }),
                       snapshots.end());
@@ -1171,12 +588,24 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
       target->kinds = kinds;
       target->maxFiles = files;
       target->maximum = (size_t)maximum;
-      target->window = node.view;
-      target->native.Attach(new DropTarget(shared_from_this(), c.id, revision));
-      HRESULT hr = RegisterDragDrop(node.view, target->native.Get());
-      target->registered = SUCCEEDED(hr);
+      target->view = node.view;
+
+      target->wasDrop = node.view.AllowDrop();
+      target->over = node.view.DragOver(
+          [weak = weak_from_this(),
+           id = c.id](auto const &, xaml::DragEventArgs const &args) {
+            if (auto self = weak.lock())
+              self->drag(id, args, false);
+          });
+      target->drop =
+          node.view.Drop([weak = weak_from_this(), id = c.id](
+                             auto const &, xaml::DragEventArgs const &args) {
+            if (auto self = weak.lock())
+              self->drag(id, args, true);
+          });
+      node.view.AllowDrop(true);
       targets.emplace(c.id, target);
-      emit({c.id, 4, SUCCEEDED(hr) ? 0u : 2u, revision, 0, {}, {}});
+      emit({c.id, 4, 0, revision, 0, {}, {}});
     }
   }
   void remove(uint32_t id) {
@@ -1184,7 +613,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     removeTarget(id);
   }
   void close() {
-    closed = true;
+
     host = nullptr;
     for (auto &weak : snapshots)
       if (auto source = weak.lock())
@@ -1194,61 +623,8 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
       removeSource(sources.begin()->first);
     while (!targets.empty())
       removeTarget(targets.begin()->first);
-    std::lock_guard lock(mutex);
+
     events.clear();
   }
 };
-inline HRESULT DropTarget::DragEnter(IDataObject *data, DWORD, POINTL,
-                                     DWORD *effect) {
-  ComPtr<IDropTarget> lifetime(this);
-  if (!effect)
-    return E_POINTER;
-  object = data;
-  return DragOver(0, {}, effect);
-}
-inline HRESULT DropTarget::DragOver(DWORD, POINTL, DWORD *effect) {
-  ComPtr<IDropTarget> lifetime(this);
-  if (!effect)
-    return E_POINTER;
-  DWORD allowed = *effect;
-  *effect = DROPEFFECT_NONE;
-  auto hub = owner.lock();
-  if (!hub)
-    return S_OK;
-  try {
-    auto t = hub->targets.find(id);
-    std::shared_ptr<Target> target =
-        t == hub->targets.end() ? nullptr : t->second;
-    ComPtr<IDataObject> retained = object;
-    if (target && target->revision == revision &&
-        hub->attached(target->window) && (allowed & DROPEFFECT_COPY)) {
-      uint32_t kind = hub->offered(*target, retained.Get());
-      auto current = hub->targets.find(id);
-      if (kind && hub->host && !hub->closed && current != hub->targets.end() &&
-          current->second == target && hub->attached(target->window))
-        *effect = DROPEFFECT_COPY;
-    }
-  } catch (...) {
-    return E_FAIL;
-  }
-  return S_OK;
-}
-inline HRESULT DropTarget::Drop(IDataObject *data, DWORD, POINTL,
-                                DWORD *effect) {
-  ComPtr<IDropTarget> lifetime(this);
-  if (!effect)
-    return E_POINTER;
-  DWORD allowed = *effect;
-  *effect = DROPEFFECT_NONE;
-  auto hub = owner.lock();
-  try {
-    if (hub && (allowed & DROPEFFECT_COPY) && hub->drop(id, revision, data))
-      *effect = DROPEFFECT_COPY;
-  } catch (...) {
-    object.Reset();
-    return E_FAIL;
-  }
-  object.Reset();
-  return S_OK;
-}
 } // namespace eidos_transfers

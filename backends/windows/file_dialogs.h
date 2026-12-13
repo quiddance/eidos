@@ -48,60 +48,39 @@ bool EidosServices::queue_work(std::shared_ptr<Request> r) {
   changed.notify_one();
   return true;
 }
-LRESULT CALLBACK EidosServices::file_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-  if (message == WM_NCCREATE) {
-    auto *create = reinterpret_cast<CREATESTRUCTW *>(lparam);
-    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
-    return TRUE;
-  }
-  auto *state = reinterpret_cast<EidosServices *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-  if ((message == WM_APP + 51 || (message == WM_TIMER && wparam == 1)) && state) {
-    // Modal dispatch owns its state and never runs inside an EidosHost method.
-    auto owner = state->shared_from_this();
-    KillTimer(window, 1);
-    if (!owner->closing && owner->file_request && !owner->file_request->file_dispatched) {
-      if (owner->owner_ready && owner->owner_ready(owner->window, owner->generation))
-        { if (owner->file_request->kind >= 9) owner->show_prompt(); else owner->show_file(); }
-      else if (IsWindow(owner->window)) SetTimer(window, 1, 10, nullptr);
-      else {
-        error(*owner->file_request, EIDOS_SERVICE_UNAVAILABLE, "File picker owner is unavailable");
-        owner->file_complete(owner->file_request);
-      }
-    }
-    return 0;
-  }
-  return DefWindowProcW(window, message, wparam, lparam);
-}
 bool EidosServices::begin_file(std::shared_ptr<Request> r) {
-  if (file_request) { error(*r, EIDOS_SERVICE_BUSY, "A file request is already active"); return false; }
-  if (!r->prepare_file()) { error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot prepare file cancellation"); return false; }
-  if (!owner_ready || !IsWindow(window)) {
-    error(*r, EIDOS_SERVICE_UNAVAILABLE, "A live window is required for file selection"); return false;
+  if (file_request) {
+    error(*r, EIDOS_SERVICE_BUSY, "A presentation is already active");
+    return false;
   }
-  if (!file_dispatcher) {
-    WNDCLASSW type{};
-    type.hInstance = GetModuleHandleW(nullptr);
-    type.lpfnWndProc = file_proc;
-    type.lpszClassName = L"EidosFileRequests";
-    if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-      error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot create file picker dispatch"); return false;
+  const bool prompt = r->kind == EIDOS_SERVICE_ALERT || r->kind == EIDOS_SERVICE_CONFIRM;
+  if (!prompt) {
+    if (!IsWindow(window)) {
+      error(*r, EIDOS_SERVICE_UNAVAILABLE, "A live window is required for file selection");
+      return false;
     }
-    file_dispatcher = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0,
-                                      HWND_MESSAGE, nullptr, type.hInstance, this);
-    if (!file_dispatcher) { error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot create file picker dispatch"); return false; }
+    if (!r->prepare_file()) {
+      error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot prepare file cancellation");
+      return false;
+    }
   }
   file_request = r;
-  if (!PostMessageW(file_dispatcher, WM_APP + 51, 0, 0)) {
-    file_request.reset();
-    error(*r, EIDOS_SERVICE_UNAVAILABLE, "Cannot schedule file picker"); return false;
-  }
+  schedule([weak = weak_from_this(), r, prompt] {
+    auto self = weak.lock();
+    if (!self || self->closing || self->file_request != r) return;
+    if (r->cancelled || (!prompt && !IsWindow(self->window))) {
+      error(*r, EIDOS_SERVICE_UNAVAILABLE, "Presentation owner unavailable");
+      self->file_complete(r);
+    } else if (prompt) self->show_prompt();
+    else self->show_file();
+  });
   return true;
 }
 void EidosServices::file_complete(std::shared_ptr<Request> r) {
   std::lock_guard<std::mutex> lock(mutex);
   if (closing) return;
   completed.push_back(std::move(r));
-  PostMessageW(window, WM_APP + 2, generation, 0);
+  notify();
 }
 // The default overwrite prompt decides consent. Remember its destination only;
 // a later choice of another filename must not inherit that consent.
@@ -194,17 +173,13 @@ void EidosServices::show_file() {
 }
 void EidosServices::cancel_file(uint32_t id) {
   if (file_request && file_request->id == id && active_prompt)
-    SendMessageW(active_prompt, TDM_CLICK_BUTTON, IDCANCEL, 0);
+    dismiss_prompt();
   if (file_request && file_request->id == id && active_dialog)
     active_dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
 }
 void EidosServices::close_files() {
-  if (active_prompt) SendMessageW(active_prompt, TDM_CLICK_BUTTON, IDCANCEL, 0);
+  dismiss_prompt();
   if (active_dialog) active_dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
-  if (file_dispatcher) {
-    DestroyWindow(file_dispatcher);
-    file_dispatcher = nullptr;
-  }
   file_request.reset();
 }
 // Only the worker waits for cancellation retirement. The UI signals the request

@@ -1,0 +1,90 @@
+import AppKit
+import EidosHost
+
+@_silgen_name("details_create") func detailsCreate() -> OpaquePointer?
+
+func button(in view: NSView) -> NSButton? {
+  if let control = view as? NSButton { return control }
+  for child in view.subviews {
+    if let control = button(in: child) { return control }
+  }
+  return nil
+}
+func label(_ text: String, in view: NSView) -> NSTextField? {
+  if let field = view as? NSTextField, field.stringValue == text { return field }
+  for child in view.subviews {
+    if let field = label(text, in: child) { return field }
+  }
+  return nil
+}
+func checkWrapping(_ field: NSTextField) {
+  let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: .greatestFiniteMagnitude)
+  let measured = field.cell!.cellSize(forBounds: bounds).height
+  precondition(measured > 0 && abs(field.frame.height - measured) <= 1)
+}
+func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08)) }
+
+_ = NSApplication.shared
+let a = EidosHost()
+let b = EidosHost(application: detailsCreate()!, registry: EidosNativeRegistry())
+var sizes: [CGSize] = []
+var actions: [Data] = []
+a.onPreferredSizeChanged = { sizes.append($0) }
+a.onIntent = { actions.append($0) }
+b.onIntent = { _ in fatalError("misrouted intent") }
+a.lifecycle(0)
+b.lifecycle(0)
+let empty = a.sizeThatFits(width: 180)
+let original = b.sizeThatFits(width: 180)
+precondition(empty.height > 0)
+let text = Data(String(repeating: "A wrapping label with several words. ", count: 6).utf8)
+precondition(a.updateSnapshot(text))
+let wide = a.sizeThatFits(width: 480)
+let narrow = a.sizeThatFits(width: 180)
+precondition(narrow.height > wide.height && wide.height > empty.height)
+precondition(b.sizeThatFits(width: 180) == original)
+settle()
+precondition(sizes == [narrow] && a.root.intrinsicContentSize.height == narrow.height)
+button(in: a.root)!.performClick(nil)
+settle()
+precondition(actions == [Data("refresh".utf8)])
+a.invalidate()
+precondition(!a.updateSnapshot(Data([0xff])))
+precondition(!a.updateSnapshot(Data([0])))
+precondition(a.updateSnapshot(Data()))
+settle()
+precondition(sizes == [narrow, empty])
+a.resize(CGSize(width: 250, height: 70))
+precondition(a.updateSnapshot(text))
+settle()
+precondition(sizes.count == 2 && a.root.frame.height == 70)
+_ = a.sizeThatFits(width: 100)
+button(in: a.root)!.performClick(nil)
+precondition(a.close() == nil)
+settle()
+precondition(sizes.count == 2 && actions.count == 1 && !a.updateSnapshot(text))
+precondition(b.updateSnapshot(text))
+precondition(b.sizeThatFits(width: 180) == narrow)
+let message = label(String(decoding: text, as: UTF8.self), in: b.root)!
+checkWrapping(message)
+precondition(b.sizeThatFits(width: 480) == wide)
+checkWrapping(message)
+precondition(b.sizeThatFits(width: 180) == narrow)
+checkWrapping(message)
+settle()
+var changes: [CGSize] = []
+b.onPreferredSizeChanged = { changes.append($0) }
+let shorter = String(repeating: "A different wrapping label. ", count: 3)
+precondition(b.updateSnapshot(Data(shorter.utf8)))
+settle()
+precondition(changes.count == 1 && changes[0].width == 180 && changes[0].height < narrow.height)
+precondition(message.stringValue == shorter && b.root.intrinsicContentSize.height == changes[0].height)
+checkWrapping(message)
+message.font = .systemFont(ofSize: 24)
+b.invalidate()
+settle()
+precondition(changes.count == 2 && changes[1].width == 180 && changes[1].height > changes[0].height)
+precondition(b.root.intrinsicContentSize.height == changes[1].height)
+checkWrapping(message)
+precondition(b.close() == nil)
+print("PASS embedded surfaces. Empty, wide and narrow heights", empty.height, wide.height, narrow.height)

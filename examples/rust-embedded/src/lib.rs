@@ -1,0 +1,37 @@
+use eidos::{signal, ui, Ui};
+
+fn details(title: &'static str) -> Ui {
+    let mut ui = Ui::new(title, "dev.eidos.embedded", 360., 160.);
+    let message = signal(String::new());
+    let incoming = message.clone();
+    ui.on_snapshot(move |bytes| {
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        if text.contains('\0') {
+            return Err("A label cannot contain NUL".into());
+        }
+        incoming.set(text.to_owned());
+        Ok(())
+    });
+    let visible = message.clone();
+    let intents = ui.host_intents();
+    ui! { ui,
+        column(padding: 12, gap: 8) {
+            text(move || title.to_owned());
+            show_when(move || !visible.get().is_empty(), move |ui: &mut Ui| {
+                let message = message.clone();
+                ui.text(move || message.get());
+            });
+            button("Refresh", move || { intents.send(b"refresh"); });
+        }
+    }
+    ui
+}
+fn app() -> Ui {
+    details("Overview")
+}
+eidos::app!(app);
+
+#[no_mangle]
+pub extern "C" fn details_create() -> *mut Ui {
+    eidos::create_app(|| details("Details"))
+}

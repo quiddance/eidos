@@ -1,132 +1,70 @@
 #pragma once
-#include "eidos_ui.h"
-#include <array>
-#include <atomic>
-#include <memory>
-#include <roapi.h>
-#include <windows.h>
-#include <windows.ui.viewmanagement.h>
-#include <wrl.h>
-#include <wrl/wrappers/corewrappers.h>
-#pragma comment(lib, "runtimeobject.lib")
-
-namespace eidos_environment {
-namespace vm = ABI::Windows::UI::ViewManagement;
-using Microsoft::WRL::ComPtr;
-struct Wake {
-  HWND window;
-  UINT_PTR generation;
-  std::atomic<bool> dirty{true}, closed{false};
-  Wake(HWND value, UINT_PTR token) : window(value), generation(token) {}
-  void mark() {
-    if (!closed.load() && !dirty.exchange(true))
-      PostMessageW(window, WM_APP + 2, generation, 0);
+#include "runtime.h"
+#include <winrt/Windows.UI.ViewManagement.h>
+struct Environment {
+  winrt::Windows::UI::ViewManagement::UISettings settings;
+  winrt::event_token theme{}, motion{}, scale{}, loaded{}, unloaded{},
+      changed{};
+  controls::Canvas root;
+  xaml::XamlRoot tree{nullptr};
+  double rasterScale = 0;
+  void detach() {
+    if (tree)
+      tree.Changed(changed);
+    tree = nullptr;
+  }
+  explicit Environment(EidosHost &host) : root(host.root) {
+    // UISettings may notify a worker. Resolve the weak host only on its
+    // dispatcher.
+    auto invalidate = [weak = host.weak_from_this(),
+                       queue = host.queue](auto const &, auto const &) {
+      queue.TryEnqueue([weak] {
+        if (auto h = weak.lock(); h && !h->stopped) {
+          h->defer([](EidosHost &live) {
+            live.environment->report(live);
+            ++live.textEpoch;
+            live.check(eidos_ui_invalidate_measurements(live.app));
+            live.flush();
+          });
+        }
+      });
+    };
+    // Detached controls can report text-only sizes before XAML applies
+    // templates.
+    loaded =
+        root.Loaded([this, invalidate](auto const &sender, auto const &args) {
+          detach();
+          tree = root.XamlRoot();
+          if (tree) {
+            rasterScale = tree.RasterizationScale();
+            changed = tree.Changed(
+                [this, invalidate](auto const &source, auto const &event) {
+                  if (rasterScale != source.RasterizationScale()) {
+                    rasterScale = source.RasterizationScale();
+                    invalidate(source, event);
+                  }
+                });
+          }
+          invalidate(sender, args);
+        });
+    unloaded = root.Unloaded([this](auto const &, auto const &) { detach(); });
+    theme = root.ActualThemeChanged(invalidate);
+    motion = settings.AnimationsEnabledChanged(invalidate);
+    scale = settings.TextScaleFactorChanged(invalidate);
+  }
+  ~Environment() {
+    detach();
+    root.Loaded(loaded);
+    root.Unloaded(unloaded);
+    root.ActualThemeChanged(theme);
+    settings.AnimationsEnabledChanged(motion);
+    settings.TextScaleFactorChanged(scale);
+  }
+  void report(EidosHost &host) {
+    uint32_t data[] = {1,
+                       root.ActualTheme() == xaml::ElementTheme::Dark ? 2u : 1u,
+                       settings.AnimationsEnabled() ? 1u : 2u};
+    host.check(eidos_ui_environment(
+        host.app, {reinterpret_cast<uint8_t *>(data), sizeof data}));
   }
 };
-struct Observation {
-  std::shared_ptr<Wake> wake;
-  ComPtr<vm::IUISettings> settings;
-  ComPtr<vm::IUISettings3> colors;
-  ComPtr<vm::IUISettings6> animations;
-  EventRegistrationToken colorToken{}, motionToken{};
-  bool colorAttached = false, motionAttached = false, initialized = false,
-       delivered = false;
-  std::array<uint8_t, 12> previous{};
-  Observation(HWND window, UINT_PTR generation)
-      : wake(std::make_shared<Wake>(window, generation)) {
-    HRESULT result = RoInitialize(RO_INIT_SINGLETHREADED);
-    if (result == RPC_E_CHANGED_MODE)
-      result = RoInitialize(RO_INIT_MULTITHREADED);
-    initialized = SUCCEEDED(result);
-    if (!initialized)
-      return;
-    ComPtr<IInspectable> instance;
-    if (FAILED(RoActivateInstance(
-            Microsoft::WRL::Wrappers::HStringReference(
-                RuntimeClass_Windows_UI_ViewManagement_UISettings)
-                .Get(),
-            &instance)) ||
-        FAILED(instance.As(&settings)))
-      return;
-    instance.As(&colors);
-    instance.As(&animations);
-    std::weak_ptr<Wake> weak = wake;
-    if (colors) {
-      auto handler =
-          Microsoft::WRL::Callback<ABI::Windows::Foundation::ITypedEventHandler<
-              vm::UISettings *, IInspectable *>>(
-              [weak](vm::IUISettings *, IInspectable *) -> HRESULT {
-                if (auto state = weak.lock())
-                  state->mark();
-                return S_OK;
-              });
-      if (handler)
-        colorAttached = SUCCEEDED(
-            colors->add_ColorValuesChanged(handler.Get(), &colorToken));
-    }
-    if (animations) {
-      auto handler =
-          Microsoft::WRL::Callback<ABI::Windows::Foundation::ITypedEventHandler<
-              vm::UISettings *,
-              vm::UISettingsAnimationsEnabledChangedEventArgs *>>(
-              [weak](vm::IUISettings *,
-                     vm::IUISettingsAnimationsEnabledChangedEventArgs *)
-                  -> HRESULT {
-                if (auto state = weak.lock())
-                  state->mark();
-                return S_OK;
-              });
-      if (handler)
-        motionAttached = SUCCEEDED(animations->add_AnimationsEnabledChanged(
-            handler.Get(), &motionToken));
-    }
-  }
-  std::array<uint8_t, 12> read() const {
-    uint32_t color = 0, motion = 0;
-    ABI::Windows::UI::Color foreground{};
-    if (colors && SUCCEEDED(colors->GetColorValue(vm::UIColorType_Foreground,
-                                                  &foreground))) {
-      // Microsoft's documented Win32 UISettings foreground classification.
-      color = 5u * foreground.G + 2u * foreground.R + foreground.B > 8u * 128u
-                  ? 2
-                  : 1;
-    }
-    boolean enabled = false;
-    if (settings && SUCCEEDED(settings->get_AnimationsEnabled(&enabled)))
-      motion = enabled ? 1 : 2;
-    std::array<uint8_t, 12> bytes{};
-    uint32_t values[]{1, color, motion};
-    for (unsigned field = 0; field < 3; field++)
-      for (unsigned i = 0; i < 4; i++)
-        bytes[field * 4 + i] = uint8_t(values[field] >> (i * 8));
-    return bytes;
-  }
-  int deliver(EidosUi *app) {
-    if (wake->closed || !wake->dirty.exchange(false))
-      return 1;
-    auto bytes = read();
-    if (delivered && previous == bytes)
-      return 1;
-    previous = bytes;
-    delivered = true;
-    return eidos_ui_environment(app, {bytes.data(), bytes.size()});
-  }
-  void close() {
-    if (wake->closed.exchange(true))
-      return;
-    if (colorAttached)
-      colors->remove_ColorValuesChanged(colorToken);
-    if (motionAttached)
-      animations->remove_AnimationsEnabledChanged(motionToken);
-    colorAttached = motionAttached = false;
-    animations.Reset();
-    colors.Reset();
-    settings.Reset();
-    if (initialized) {
-      RoUninitialize();
-      initialized = false;
-    }
-  }
-  ~Observation() { close(); }
-};
-} // namespace eidos_environment

@@ -133,9 +133,16 @@ EidosBytes eidos_ui_last_error(EidosUi *app);
  * A CREATE includes its initial text, static accessible label, and boolean value.
  * Empty slices may have NULL data. No pointer is NUL-terminated.
  * Status 1=success, 0=error; errors never unwind across the C boundary. */
+/* Application-defined binary messages, at most 1 MiB. Copy intent text before
+ * releasing the batch and deliver later on the UI loop while the host is live. */
+enum { EIDOS_HOST_INTENT=30 };
+int32_t eidos_ui_snapshot(EidosUi *app, EidosBytes payload);
 int32_t eidos_ui_updates(EidosUi *app, EidosCommands *out);
 int32_t eidos_ui_event(EidosUi *app, uint32_t id, uint32_t kind, EidosBytes text, uint8_t checked);
 int32_t eidos_ui_layout(EidosUi *app, float width, float height, EidosUiMeasure measure, void *context, EidosFrames *out);
+/* Commits changed frames at the proposed width. The reactive viewport height is
+ * zero. If preferred->height is -1, apply pending updates and retry. */
+int32_t eidos_ui_layout_intrinsic(EidosUi *app, float width, EidosUiMeasure measure, void *context, EidosFrames *out, EidosUiSize *preferred);
 int32_t eidos_ui_invalidate_measurements(EidosUi *app);
 /* Scroll offsets are logical f64 values, not the bounded native scrollbar offset.
  * Report actual viewport width/height. Layout can enqueue new rows and corrected

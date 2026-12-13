@@ -223,8 +223,11 @@ pub(crate) fn prepare(
 mod tests {
     use super::*;
     fn directory() -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "eidos-assets-{}-{}",
+            "eidos-assets-{}-{}-{}",
+            NEXT.fetch_add(1, Ordering::Relaxed),
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -29,7 +29,7 @@ Choose a fallback for unknown values. For example, use a neutral custom palette 
 
 Color preference does not guarantee that every native control uses that palette. Use it to choose colors for custom presentation; native controls retain their platform appearance and accessibility behavior. This API observes preferences and does not change system settings.
 
-Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode; the generated app theme currently stays light. Windows observes the native UISettings preference without automatically recoloring Win32 controls. GTK reports color preference on version 4.20 or later; older supported GTK versions return `None`.
+Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode; the generated app theme currently stays light. Windows follows the effective XAML theme and the system animation preference. GTK reports color preference on version 4.20 or later; older supported GTK versions return `None`.
 
 GTK uses the reduced-motion preference on version 4.22 or later and falls back to its animation-enabled setting on older versions.
 

@@ -43,7 +43,6 @@ import AppKit
     func windowDidBecomeKey(_ notification: Notification) { host?.menus.refreshBar(nil); host?.lifecycle(UInt32(EIDOS_ACTIVATE)) }
     func windowDidResignKey(_ notification: Notification) { host?.lifecycle(UInt32(EIDOS_DEACTIVATE)) }
     func windowDidResize(_ notification: Notification) { host.layout() }
-    func windowDidChangeBackingProperties(_ notification: Notification) { host.invalidate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { NativeWindows.mayTerminateAfterLastWindowClosed }
   }
   let application = NSApplication.shared
@@ -79,10 +78,6 @@ import AppKit
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
       host.layout()
-    }
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-      super.traitCollectionDidChange(previousTraitCollection)
-      host.refreshFonts()
     }
   }
   final class EidosSceneDelegate: UIResponder, UIWindowSceneDelegate {

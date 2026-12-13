@@ -89,6 +89,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-embedded"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
 name = "eidos-environment-lab"
 version = "0.1.0"
 dependencies = [
@@ -220,6 +227,13 @@ dependencies = [
 
 [[package]]
 name = "eidos-strings"
+version = "0.1.0"
+dependencies = [
+ "eidos",
+]
+
+[[package]]
+name = "eidos-surface-bench"
 version = "0.1.0"
 dependencies = [
  "eidos",

@@ -1,124 +1,43 @@
 #pragma once
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include "canvas.h"
-#include "eidos_ui.h"
 #include "native_extensions.h"
-#include <deque>
-#include <atomic>
-#include <algorithm>
-#include <array>
-#include <map>
-#include <memory>
-#include <string>
-#include <tuple>
-#include <unordered_map>
-#include <windows.h>
-struct EidosServices;
-namespace eidos_images { struct Pool; }
-namespace eidos_environment { struct Observation; }
-namespace eidos_focus { struct Observation; }
-namespace eidos_shortcuts { struct Coordinator; }
-namespace eidos_menus { struct Coordinator; }
-namespace eidos_interactions { struct Coordinator; }
-namespace eidos_transfers { struct Coordinator; }
-struct EidosHost {
-  struct ExtensionToken {
-    EidosHost *host;
-    uint32_t id;
-    bool live = true;
-  };
-  struct ExtensionEvent {
-    uint32_t id;
-    bool invalidate;
-    std::vector<uint8_t> bytes;
-  };
-  struct WakeToken {
-    HWND window;
-    UINT_PTR generation;
-  };
-  struct Node {
-    uint32_t id, kind;
-    int32_t parent;
-    HWND view;
-    EidosFrame frame{};
-    int scroll = 0;
-    int64_t content = -1;
-    EidosAppearance appearance{};
-    HFONT customFont = nullptr;
-    std::shared_ptr<void> fontOwner;
-    HBRUSH background = nullptr;
-    WNDPROC original = nullptr;
-    EidosVirtual virtualInfo{};
-    NativeDrawing drawing;
-    float sentWidth = -1, sentHeight = -1;
-    bool viewportPending = false;
-    bool pointerActive = false;
-    double requestedOffset = 0;
-    double wheelRemainder = 0;
-    bool measurementValid = false;
-    LONG measuredWidth = 0;
-    EidosUiSize measuredSize{};
-    EidosNativeView native{};
-    std::unique_ptr<ExtensionToken> extensionToken;
-  };
-  std::shared_ptr<EidosServices> services;
-  std::shared_ptr<eidos_images::Pool> images;
-  std::unique_ptr<eidos_environment::Observation> environment;
-  std::shared_ptr<eidos_focus::Observation> focus;
-  std::shared_ptr<eidos_shortcuts::Coordinator> shortcuts;
-  std::shared_ptr<eidos_menus::Coordinator> menus;
-  std::shared_ptr<eidos_interactions::Coordinator> interactions;
-  std::shared_ptr<eidos_transfers::Coordinator> transfers;
-  EidosUi *app;
-  HWND root;
-  HFONT font = nullptr;
-  // Keep one reusable size; mounted controls retain their own shared owners.
-  std::shared_ptr<void> recentFont;
-  int recentFontHeight = 0;
-  using TextMeasureKey =
-      std::tuple<std::wstring, LONG,
-                 std::array<unsigned char, sizeof(LOGFONTW)>>;
-  std::map<TextMeasureKey, EidosUiSize> textMeasures;
-  size_t textMeasureBytes = 0;
-  EidosNativeRegistry registry;
-  std::deque<ExtensionEvent> extensionEvents;
-  WakeToken wakeToken{};
-  bool embedded = false;
-  bool stopped = false;
-  bool applying = false;
-  bool settling = false;
-  bool pumping = false;
-  bool pending = false;
-  bool builtinStateDirty = false;
-  ULONG_PTR graphicsToken = 0;
-  std::unordered_map<uint32_t, Node> nodes;
-  EidosHost(HWND, EidosUi *, const EidosNativeRegistry * = nullptr,
-            bool embedded = false);
-  void shutdown() noexcept;
-  void disposeExtension(Node &);
-  static void emitExtension(void *, EidosBytes);
-  static void invalidateExtension(void *);
-  ~EidosHost();
-  Node &lookup(uint32_t);
-  void create(const EidosCommand &);
-  void remove(const EidosCommand *, size_t);
-  void flush();
-  void layout();
-  void refreshMetrics();
-  void changed(HWND, int);
-  void scroll(uint32_t, int, int);
-  void place(Node &);
-  void updateScroll(Node &);
-  void appearance(Node &, EidosAppearance);
-  void syncBuiltinState();
-  void clip(Node &);
-  COLORREF backgroundColor(const Node &) const;
-  HBRUSH color(HWND, HDC);
-  void paint(Node &, HDC, bool);
-  void release(Node &);
-  void schedule();
-  void pump();
-  void pointer(Node &, UINT, WPARAM, LPARAM);
-};
+#include <winrt/Microsoft.UI.Xaml.h>
+
+#if defined(EIDOS_HOST_STATIC)
+#define EIDOS_HOST_API
+#elif defined(EIDOS_HOST_EXPORTS)
+#define EIDOS_HOST_API __declspec(dllexport)
+#else
+#define EIDOS_HOST_API __declspec(dllimport)
+#endif
+struct EidosWindowsHost;
+using EidosPreferredSizeChanged = void (*)(void *, EidosUiSize);
+using EidosIntent = void (*)(void *, EidosBytes);
+// The caller owns the WinUI Application, dispatcher, and XAML parent. All calls
+// run on its UI thread. Creation consumes app even on failure. A null app uses
+// the linked factory. Optional owner is the top-level window for system
+// dialogs.
+extern "C" {
+EIDOS_HOST_API EidosWindowsHost *
+eidos_windows_host_create(HWND owner, EidosUi *app,
+                          const EidosNativeRegistry *registry);
+// Returns a retained IFrameworkElement interface. Prefer eidos_windows_root().
+EIDOS_HOST_API void *eidos_windows_host_root(EidosWindowsHost *host);
+EIDOS_HOST_API int eidos_windows_host_measure(EidosWindowsHost *, float width,
+                                              EidosUiSize *out);
+EIDOS_HOST_API int eidos_windows_host_resize(EidosWindowsHost *, float width,
+                                             float height);
+EIDOS_HOST_API int eidos_windows_host_callbacks(EidosWindowsHost *,
+                                                void *context,
+                                                EidosPreferredSizeChanged,
+                                                EidosIntent);
+EIDOS_HOST_API int eidos_windows_host_snapshot(EidosWindowsHost *, EidosBytes);
+EIDOS_HOST_API int eidos_windows_host_drain(EidosWindowsHost *);
+EIDOS_HOST_API int eidos_windows_host_lifecycle(EidosWindowsHost *,
+                                                uint32_t event);
+EIDOS_HOST_API void eidos_windows_host_dispose(EidosWindowsHost *);
+EIDOS_HOST_API const char *eidos_windows_host_error();
+}
+inline winrt::Microsoft::UI::Xaml::FrameworkElement
+eidos_windows_root(EidosWindowsHost *host) {
+  return {eidos_windows_host_root(host), winrt::take_ownership_from_abi};
+}

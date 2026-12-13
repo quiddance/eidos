@@ -1,113 +1,215 @@
 #pragma once
+#include <stdexcept>
+
+#ifndef EIDOS_EXTERNAL_HOST
+#include <filesystem>
+#include <microsoft.ui.xaml.window.h>
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
+#include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Graphics.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
+
 namespace eidos_windows {
-struct Request { uint32_t op; uint64_t token; HWND target; UINT_PTR generation; bool unsupported; };
-struct Manager {
-  HWND dispatcher = nullptr;
-  std::deque<Request> queue;
-  std::map<HWND, uint64_t> windows;
-  bool standalone = false, draining = false;
-  static Manager &get() { static Manager value; return value; }
-  void maybeQuit() { if (standalone && windows.empty() && queue.empty() && !draining) PostQuitMessage(0); }
-  static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l) {
-    if (message != WM_APP + 71) return DefWindowProcW(window,message,w,l);
-    auto &self=get();
-    if (self.draining) return 0;
-    for(auto &pending:self.queue) {
-      if(pending.unsupported) continue;
-      if(reinterpret_cast<UINT_PTR>(GetPropW(pending.target,L"EidosHostGeneration"))==pending.generation) {
-        auto *host=reinterpret_cast<EidosHost *>(GetWindowLongPtrW(pending.target,GWLP_USERDATA));
-        if(!host || (host->wakeToken.generation==pending.generation && (host->applying || host->settling || host->pumping))) return 0;
-      }
-    }
-    self.draining=true;
-    struct Reset { Manager &manager; ~Reset() { manager.draining=false; manager.maybeQuit(); } } reset{self};
-    try {
-    while (!self.queue.empty()) {
-      Request request=self.queue.front(); self.queue.pop_front();
-      if(request.unsupported) { if(request.op==21) eidos_window_event(request.token,3); else recordError("Window management unsupported by embedded host"); continue; }
-      if (request.op==21) {
-        EidosUi *app=eidos_window_claim(request.token);
-        if (!app) continue;
-        HWND native=nullptr;
-        bool adopted=false;
-        try {
-          WNDCLASSW cls{}; cls.lpfnWndProc=windowProc; cls.hInstance=GetModuleHandleW(nullptr);
-          cls.lpszClassName=L"EidosManagedWindow"; cls.hCursor=LoadCursor(nullptr,IDC_ARROW);
-          cls.hbrBackground=(HBRUSH)(COLOR_WINDOW+1); RegisterClassW(&cls);
-          registerHostClasses();
-          EidosUiSize size=eidos_ui_initial_size(app);
-          UINT dpi=GetDpiForSystem(); RECT bounds{0,0,MulDiv((int)size.width,dpi,96),MulDiv((int)size.height,dpi,96)};
-          AdjustWindowRectExForDpi(&bounds,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
-          native=CreateWindowW(cls.lpszClassName,wide(eidos_ui_title(app)).c_str(),WS_OVERLAPPEDWINDOW,
-              CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,nullptr,nullptr,cls.hInstance,nullptr);
-          if (!native) throw std::runtime_error("Cannot create application window");
-          // Constructor assumes ownership even if initialization throws.
-          adopted=true;
-          auto *host=new EidosHost(native,app);
-          SetWindowLongPtrW(native,GWLP_USERDATA,(LONG_PTR)host);
-          self.windows[native]=request.token;
-          check(host->app,eidos_ui_lifecycle(host->app,EIDOS_LAUNCH));
-          check(host->app,eidos_window_event(request.token,1));
-          ShowWindow(native,SW_SHOWNORMAL);
-        } catch (...) {
-          eidos_window_event(request.token,5);
-          if (native) DestroyWindow(native);
-          if (!adopted) eidos_ui_destroy(app);
-        }
-      } else {
-        HWND native=nullptr;
-        auto entry=self.windows.find(request.target);
-        if(entry!=self.windows.end()) {
-          auto *host=reinterpret_cast<EidosHost *>(GetWindowLongPtrW(request.target,GWLP_USERDATA));
-          if(host && host->wakeToken.generation==request.generation) native=request.target;
-        }
-        if (!native) continue;
-        if (request.op==23) DestroyWindow(native);
-        else if (request.op==22) { ShowWindow(native,SW_RESTORE); SetForegroundWindow(native); }
-      }
-    }
-    } catch(const std::exception &error) { recordError(error.what()); }
-      catch(...) { recordError("Native window dispatch failed"); }
-    if(!self.queue.empty()) PostMessageW(self.dispatcher,WM_APP+71,0,0);
-    return 0;
+static std::map<uint64_t, std::shared_ptr<EidosHost>> windows;
+static unsigned pendingOpens;
+static int result;
+
+static void exitIfIdle() {
+  if (windows.empty() && !pendingOpens) {
+    eidos_windows_shutdown();
+    xaml::Application::Current().Exit();
   }
-  void capture(EidosHost *host, const EidosCommand &command) {
-    if (command.id || command.index!=1 || command.text.len!=8 || !command.text.data)
-      throw std::runtime_error("Invalid window command");
-    uint64_t token=0; for(unsigned i=0;i<8;++i) token|=uint64_t(command.text.data[i])<<(8*i);
-    if ((command.op==21 && !token) || queue.size()>=96) throw std::runtime_error("Invalid window token or queue");
-    if (!dispatcher) {
-      WNDCLASSW cls{}; cls.lpfnWndProc=procedure; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"EidosWindowRequests";
-      RegisterClassW(&cls);
-      dispatcher=CreateWindowW(cls.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
-      if (!dispatcher) throw std::runtime_error("Cannot schedule application windows");
+}
+
+static void open(EidosUi *application, uint64_t token) {
+  std::unique_ptr<EidosUi, decltype(&eidos_ui_destroy)> app(application,
+                                                            eidos_ui_destroy);
+  std::shared_ptr<EidosHost> host;
+  try {
+    if (!app)
+      throw std::runtime_error("Could not create Eidos application");
+    host = std::make_shared<EidosHost>();
+    auto window = host->window = xaml::Window();
+    winrt::com_ptr<IWindowNative> native;
+    winrt::check_hresult(window.as(__uuidof(IWindowNative), native.put_void()));
+    winrt::check_hresult(native->get_WindowHandle(&host->owner));
+    window.Title(wide(eidos_ui_title(app.get())));
+    auto size = eidos_ui_initial_size(app.get());
+    auto scale = GetDpiForWindow(host->owner) / 96.0;
+    window.AppWindow().ResizeClient({int(std::lround(size.width * scale)),
+                                     int(std::lround(size.height * scale))});
+
+    controls::Grid grid;
+    controls::RowDefinition menu, content;
+    menu.Height(xaml::GridLengthHelper::Auto());
+    content.Height({1, xaml::GridUnitType::Star});
+    grid.RowDefinitions().Append(menu);
+    grid.RowDefinitions().Append(content);
+    host->bar = controls::MenuBar();
+    host->bar.Visibility(xaml::Visibility::Collapsed);
+    grid.Children().Append(host->bar);
+    controls::Grid::SetRow(host->root, 1);
+    grid.Children().Append(host->root);
+    window.Content(grid);
+
+    host->start(app.release(), nullptr);
+    windows.emplace(token, host);
+    std::weak_ptr<EidosHost> weak = host;
+    host->root.SizeChanged([weak](auto const &, auto const &args) {
+      if (auto h = weak.lock(); h && !h->stopped) {
+        auto size = args.NewSize();
+        try {
+          h->resize(size.Width, size.Height, false);
+        } catch (...) {
+          recordException();
+        }
+      }
+    });
+    window.Activated([weak](auto const &, auto const &args) {
+      if (auto h = weak.lock(); h && !h->stopped) {
+        try {
+          h->lifecycle(args.WindowActivationState() ==
+                               xaml::WindowActivationState::Deactivated
+                           ? EIDOS_DEACTIVATE
+                           : EIDOS_ACTIVATE);
+        } catch (...) {
+          recordException();
+        }
+      }
+    });
+    window.VisibilityChanged([weak](auto const &, auto const &args) {
+      if (auto h = weak.lock(); h && !h->stopped) {
+        try {
+          h->lifecycle(args.Visible() ? EIDOS_FOREGROUND : EIDOS_BACKGROUND);
+        } catch (...) {
+          recordException();
+        }
+      }
+    });
+    window.Closed([weak, token](auto const &, auto const &) {
+      if (auto h = weak.lock(); h && windows.erase(token)) {
+        try {
+          if (token)
+            eidos_window_event(token, 2);
+          h->close();
+        } catch (...) {
+          recordException();
+        }
+        exitIfIdle();
+      }
+    });
+    host->lifecycle(EIDOS_LAUNCH);
+    window.Activate();
+    if (token)
+      host->check(eidos_window_event(token, 1));
+  } catch (...) {
+    recordException();
+    if (token)
+      eidos_window_event(token, 5);
+    else
+      result = 1;
+    windows.erase(token);
+    if (host) {
+      try {
+        host->close();
+      } catch (...) {
+        recordException();
+      }
+      try {
+        if (host->window)
+          host->window.Close();
+      } catch (...) {
+        recordException();
+      }
     }
-    if(command.op!=21 && token!=eidos_ui_window_token(host->app)) throw std::runtime_error("Window token owner mismatch");
-    queue.push_back({command.op,token,host->root,host->wakeToken.generation,host->embedded});
-    if (!PostMessageW(dispatcher,WM_APP+71,0,0)) { queue.pop_back(); throw std::runtime_error("Cannot post window operation"); }
+  }
+}
+
+struct Application
+    : xaml::ApplicationT<Application, xaml::Markup::IXamlMetadataProvider> {
+  xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider metadata;
+  Application() {
+    wchar_t executable[MAX_PATH];
+    auto n = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (!n || n == MAX_PATH)
+      return;
+    auto pri = std::filesystem::path(executable).parent_path() /
+               L"Microsoft.UI.Xaml.Controls.pri";
+    if (GetFileAttributesW(pri.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      ResourceManagerRequested([pri](auto const &, auto const &args) {
+        args.CustomResourceManager(winrt::Microsoft::Windows::ApplicationModel::
+                                       Resources::ResourceManager(pri.c_str()));
+      });
+    }
+  }
+  auto GetXamlType(winrt::Windows::UI::Xaml::Interop::TypeName const &type) {
+    return metadata.GetXamlType(type);
+  }
+  auto GetXamlType(winrt::hstring const &name) {
+    return metadata.GetXamlType(name);
+  }
+  auto GetXmlnsDefinitions() { return metadata.GetXmlnsDefinitions(); }
+  void OnLaunched(xaml::LaunchActivatedEventArgs const &) {
+    DispatcherShutdownMode(xaml::DispatcherShutdownMode::OnExplicitShutdown);
+    Resources().MergedDictionaries().Append(controls::XamlControlsResources{});
+    open(eidos_app_create(), 0);
+    exitIfIdle();
   }
 };
-}
-static void captureWindowCommand(EidosHost *host,const EidosCommand &command) { eidos_windows::Manager::get().capture(host,command); }
-static void registerApplicationWindow(HWND window, bool initial) {
-  auto &manager=eidos_windows::Manager::get();
-  manager.windows[window]=0;
-  if(initial) manager.standalone=true;
-  if(!manager.queue.empty()) PostMessageW(manager.dispatcher,WM_APP+71,0,0);
-}
-static void retireApplicationWindow(HWND window) {
-  auto &manager=eidos_windows::Manager::get();
-  manager.windows.erase(window);
-  if(!manager.queue.empty()) PostMessageW(manager.dispatcher,WM_APP+71,0,0);
-  manager.maybeQuit();
-}
+} // namespace eidos_windows
 
-static EidosHost *applicationHost(HWND window) {
-  if (!eidos_windows::Manager::get().windows.count(window)) return nullptr;
-  return reinterpret_cast<EidosHost *>(GetWindowLongPtrW(window,GWLP_USERDATA));
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  try {
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
+    xaml::Application::Start(
+        [](auto const &) { winrt::make<eidos_windows::Application>(); });
+    return eidos_windows::result;
+  } catch (...) {
+    recordException();
+    return 1;
+  }
 }
+#endif
 
-static void wakeWindowCommands() {
-  auto &manager=eidos_windows::Manager::get();
-  if(!manager.queue.empty() && manager.dispatcher) PostMessageW(manager.dispatcher,WM_APP+71,0,0);
+void EidosHost::windowCommand(EidosCommand const &c) {
+  if (c.id || c.index != 1 || c.text.len != 8 || !c.text.data)
+    throw std::runtime_error("Invalid window command");
+  uint64_t token = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    token |= uint64_t(c.text.data[i]) << (8 * i);
+  if (c.op == EIDOS_WINDOW_OPEN) {
+    if (!token)
+      throw std::runtime_error("Invalid window token");
+    // Ownership of an already dispatched request survives closure of its
+    // opener.
+#ifdef EIDOS_EXTERNAL_HOST
+    if (!queue.TryEnqueue([token] { eidos_window_event(token, 3); }))
+      throw std::runtime_error("Cannot dispatch window request");
+#else
+    ++eidos_windows::pendingOpens;
+    if (!queue.TryEnqueue([token] {
+          if (auto app = eidos_window_claim(token))
+            eidos_windows::open(app, token);
+          --eidos_windows::pendingOpens;
+          eidos_windows::exitIfIdle();
+        })) {
+      --eidos_windows::pendingOpens;
+      throw std::runtime_error("Cannot dispatch window request");
+    }
+#endif
+    return;
+  }
+#ifndef EIDOS_EXTERNAL_HOST
+  defer([token, op = c.op](EidosHost &host) {
+    if (token != eidos_ui_window_token(host.app))
+      throw std::runtime_error("Window token owner mismatch");
+    if (op == EIDOS_WINDOW_CLOSE)
+      host.window.Close();
+    else if (op == EIDOS_WINDOW_ACTIVATE)
+      host.window.Activate();
+  });
+#endif
 }

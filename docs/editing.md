@@ -21,7 +21,7 @@ The shared text uses LF line endings. `EditorState::plain` converts CRLF and CR 
 
 `TextStyle` supports bold, italic, underline, strikethrough and an optional foreground `Color`. `TextRun` applies a style to a nonempty range. Runs must be sorted and disjoint; text outside them uses native defaults. `format(range, edit)` splits and merges runs as needed while retaining attributes that the closure does not change. Formatting an empty range does nothing. Set native typing attributes through the platform's editing commands when available.
 
-On Windows, the editor’s outer `foreground` property does not override RichEdit’s automatic text color. Use `TextRun` with a foreground `Color` to color document text, including a run covering the whole document. These colors use their RGB channels; alpha does not make native glyphs translucent.
+On Windows, the editor uses a WinUI `RichEditBox`. Use a `TextRun` with a foreground `Color` to set the color of a range.
 
 `validate()` checks the state before you submit it. The encoded document, including its text and formatting, must fit within 1 MiB and contain at most 4,096 runs. Invalid reactive states fail instead of silently truncating text.
 
@@ -55,7 +55,7 @@ Change a value and its bounds in the same signal update. Every state must satisf
 
 Color pickers accept opaque RGB colors: the alpha byte of `Color` must be 255. `Color::rgb(...)` sets it for you. The control uses native color selection on Apple platforms, GTK and Windows. Android presents native red, green and blue sliders in an owned dialog because Android has no standard color dialog.
 
-Apple color selection can update the signal continuously. Closing its panel retains the selected color. Windows and GTK color dialogs, and Android picker dialogs, commit on confirmation; Cancel leaves the original signal value intact. Inline date and time controls apply changes immediately. A disabled or removed control dismisses its owned presentation and ignores any late result.
+Apple color selection can update the signal continuously. Closing its panel retains the selected color. The WinUI color flyout commits on OK. Dismissing it preserves the original color. GTK color dialogs and Android picker dialogs commit on confirmation. Inline date and time controls apply changes immediately. A disabled or removed control dismisses its owned presentation and ignores any late result.
 
 ## Split panes
 

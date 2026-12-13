@@ -339,40 +339,59 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
     return (EidosUiSize){0, 0};
   return (EidosUiSize){values[0], values[1]};
 }
-JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_layout(
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_hostSnapshot(
+    JNIEnv *env, jobject self, jlong value, jbyteArray payload) {
+  (void)self;
+  jsize length = (*env)->GetArrayLength(env, payload);
+  jbyte *data = length ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+  if (length && !data)
+    return;
+  int ok = eidos_ui_snapshot(app(value), (EidosBytes){(const uint8_t *)data, (size_t)length});
+  if (data)
+    (*env)->ReleaseByteArrayElements(env, payload, data, JNI_ABORT);
+  check(env, app(value), ok);
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_invalidateMeasurements(
+    JNIEnv *env, jobject self, jlong value) {
+  (void)self;
+  check(env, app(value), eidos_ui_invalidate_measurements(app(value)));
+}
+JNIEXPORT jfloat JNICALL Java_dev_eidos_EidosViewHost_layout(
     JNIEnv *env, jobject self, jlong value, jfloat width, jfloat height) {
   jclass cls = (*env)->GetObjectClass(env, self);
   if (!cls)
-    return;
+    return -1;
   Context context = {env, self,
                      (*env)->GetMethodID(env, cls, "measure", "(IFF)[F")};
   if (!context.measure)
-    return;
+    return -1;
   jmethodID apply = (*env)->GetMethodID(env, cls, "frames", "([I[F)V");
   if (!apply)
-    return;
+    return -1;
   EidosFrames batch = {0};
-  check(env, app(value),
-        eidos_ui_layout(app(value), width, height, measure, &context, &batch));
+  EidosUiSize size = {width, height};
+  check(env, app(value), height < 0
+      ? eidos_ui_layout_intrinsic(app(value), width, measure, &context, &batch, &size)
+      : eidos_ui_layout(app(value), width, height, measure, &context, &batch));
   if ((*env)->ExceptionCheck(env) || !batch.len)
-    return;
+    return size.height;
   if (batch.len > INT32_MAX / 4) {
     fail(env, "Too many frames");
-    return;
+    return -1;
   }
   jintArray ids = (*env)->NewIntArray(env, (jsize)batch.len);
   if (!ids)
-    return;
+    return -1;
   jfloatArray frames = (*env)->NewFloatArray(env, (jsize)batch.len * 4);
   if (!frames)
-    return;
+    return -1;
   jint *iddata = (*env)->GetIntArrayElements(env, ids, NULL);
   if (!iddata)
-    return;
+    return -1;
   jfloat *data = (*env)->GetFloatArrayElements(env, frames, NULL);
   if (!data) {
     (*env)->ReleaseIntArrayElements(env, ids, iddata, JNI_ABORT);
-    return;
+    return -1;
   }
   for (size_t i = 0; i < batch.len; i++) {
     const EidosFrame *f = &batch.data[i];
@@ -385,6 +404,7 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_layout(
   (*env)->ReleaseIntArrayElements(env, ids, iddata, 0);
   (*env)->ReleaseFloatArrayElements(env, frames, data, 0);
   (*env)->CallVoidMethod(env, self, apply, ids, frames);
+  return size.height;
 }
 
 JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_scroll(

@@ -1,8 +1,10 @@
 #pragma once
-#include <interactioncontext.h>
+#include "runtime.h"
+#include "focus.h"
+#include "shortcuts.h"
+#include <winrt/Microsoft.UI.Input.h>
 #include <set>
-#include <windowsx.h>
-#pragma comment(lib, "ninput.lib")
+#include <array>
 namespace eidos_interactions {
 inline uint64_t integer(const uint8_t *p, unsigned n) {
   uint64_t value = 0;
@@ -24,13 +26,13 @@ inline void real64(uint8_t *p, double value) {
   memcpy(&bits, &value, 8);
   put(p, bits, 8);
 }
-struct Coordinator;
+
 struct Canvas {
-  Coordinator *owner;
   uint32_t id, kinds = 0, flags = 0, supported = 0;
   uint64_t revision = 0;
-  HWND window;
-  HINTERACTIONCONTEXT context = nullptr;
+  xaml::FrameworkElement view{nullptr};
+  winrt::event_token down{}, move{}, up{}, cancelled{}, lost{}, leave{},
+      wheel{}, start{}, delta{}, end{}, hold{}, unload{};
   std::set<uint32_t> contacts;
   std::set<uint64_t> delivered;
   uint32_t deliveredGestures = 0;
@@ -39,9 +41,26 @@ struct Canvas {
   std::array<std::array<uint8_t, 16>, 4> last{}, lastDelivered{};
   bool hasLast[4]{};
   bool cancelling = false;
+
   ~Canvas() {
-    if (context)
-      DestroyInteractionContext(context);
+    if (!view)
+      return;
+    view.PointerPressed(down);
+    view.PointerMoved(move);
+    view.PointerReleased(up);
+    view.PointerCanceled(cancelled);
+    view.PointerCaptureLost(lost);
+    view.PointerExited(leave);
+    view.PointerWheelChanged(wheel);
+    view.ManipulationStarted(start);
+    view.ManipulationDelta(delta);
+    view.ManipulationCompleted(end);
+    view.Holding(hold);
+    view.Unloaded(unload);
+    try {
+      view.ReleasePointerCaptures();
+    } catch (...) {
+    }
   }
 };
 struct Event {
@@ -57,11 +76,16 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   bool posted = false, overflow = false;
   size_t capabilities = 0;
   explicit Coordinator(EidosHost *h) : host(h) {}
+
   void schedule() {
-    if (host && !host->applying && !host->settling && !posted &&
-        (!events.empty() || overflow || capabilities))
-      posted = PostMessageW(host->root, WM_APP + 6, host->wakeToken.generation,
-                            0) != 0;
+    if (host && !host->stopped && !posted &&
+        (!events.empty() || overflow || capabilities)) {
+      posted = true;
+      host->defer([weak = weak_from_this()](EidosHost &) {
+        if (auto self = weak.lock())
+          self->drain();
+      });
+    }
   }
   void queue(Event event) {
     auto canvas = canvases.find(event.id);
@@ -101,8 +125,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         c.cancelPending = true;
         c.contacts.clear();
         c.cancelling = true;
-        if (c.context)
-          StopInteractionContext(c.context);
+        c.view.ReleasePointerCaptures();
         c.cancelling = false;
         std::fill(std::begin(c.active), std::end(c.active), false);
       }
@@ -141,11 +164,11 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     if (host && !result)
       throw std::runtime_error("Native interaction callback failed");
     if (host)
-      host->schedule();
+      host->flush();
   }
   void drain() {
     posted = false;
-    if (!host || host->applying || host->settling)
+    if (!host)
       return;
     while (host && capabilities) {
       Canvas *c = nullptr;
@@ -251,26 +274,16 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     put(p + 20, phase, 4);
     if (kind) {
       real64(p + 24, GetTickCount64() / 1000.0);
-      float factor = 1;
-      if (host) {
-        auto node = host->nodes.find(c.id);
-        if (node != host->nodes.end()) {
-          RECT bounds;
-          GetClientRect(c.window, &bounds);
-          float dpi = GetDpiForWindow(c.window) / 96.f;
-          factor = std::min(bounds.right / dpi / node->second.drawing.width,
-                            bounds.bottom / dpi / node->second.drawing.height);
-        }
-      }
+
+      auto &node = host->nodes.at(c.id);
+      float factor =
+          std::min(float(c.view.ActualWidth()) / node.drawingWidth,
+                   float(c.view.ActualHeight()) / node.drawingHeight);
       if (!std::isfinite(factor) || factor <= 0)
         factor = 1;
-      if (kind == 4 && host) {
-        auto &n = host->lookup(c.id);
-        RECT bounds;
-        GetClientRect(c.window, &bounds);
-        float dpi = GetDpiForWindow(c.window) / 96.f;
-        x -= (bounds.right / dpi - n.drawing.width * factor) / 2;
-        y -= (bounds.bottom / dpi - n.drawing.height * factor) / 2;
+      if (kind == 4) {
+        x -= float(c.view.ActualWidth() - node.drawingWidth * factor) / 2;
+        y -= float(c.view.ActualHeight() - node.drawingHeight * factor) / 2;
       }
       real(p + 32, x / factor);
       real(p + 36, y / factor);
@@ -294,8 +307,8 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     c.contacts.clear();
     for (auto contact : contacts)
       pointer(c, 3, contact, 0, 0, 0, 0);
-    if (c.context)
-      StopInteractionContext(c.context);
+    if (!contacts.empty())
+      c.view.ReleasePointerCaptures();
     for (unsigned i = 0; i < 4; i++)
       if (c.active[i]) {
         c.active[i] = false;
@@ -316,65 +329,172 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     }
     return false;
   }
-  static void CALLBACK output(void *data,
-                              const INTERACTION_CONTEXT_OUTPUT *output) {
-    auto &c = *static_cast<Canvas *>(data);
-    auto &s = *c.owner;
-    if (!s.host || c.cancelling)
+
+  bool usable(Canvas &c) {
+    if (!host || host->stopped)
+      return false;
+    auto it = host->nodes.find(c.id);
+    return it != host->nodes.end() && eidos_focus::active(host, c.view) &&
+           eidos_focus::enabled(host, it->second);
+  }
+  void input(Canvas &c, uint32_t phase,
+             xaml::Input::PointerRoutedEventArgs const &args) {
+    if (c.cancelling || (host->applying && phase != 3))
       return;
-    uint32_t phase = (output->interactionFlags & INTERACTION_FLAG_CANCEL)  ? 3
-                     : (output->interactionFlags & INTERACTION_FLAG_END)   ? 2
-                     : (output->interactionFlags & INTERACTION_FLAG_BEGIN) ? 0
-                                                                           : 1;
-    float dpi = GetDpiForWindow(c.window) / 96.f;
-    if (output->interactionId == INTERACTION_ID_MANIPULATION) {
-      const auto &value = output->arguments.manipulation.cumulative;
-      for (unsigned i = 0; i < 3; i++)
-        if (c.kinds & (1u << i)) {
-          c.active[i] = phase < 2;
-          s.gesture(c, i + 1, phase, i == 0 ? value.translationX / dpi : 0,
-                    i == 0 ? value.translationY / dpi : 0,
-                    i == 1 ? value.scale : 1, i == 2 ? value.rotation : 0);
-        }
-    } else if (output->interactionId == INTERACTION_ID_HOLD && (c.kinds & 8)) {
-      c.active[3] = phase < 2;
-      POINT point{(LONG)output->x, (LONG)output->y};
-      ScreenToClient(c.window, &point);
-      s.gesture(c, 4, phase, point.x / dpi, point.y / dpi);
+    if (!usable(c)) {
+      cancel(c);
+      return;
+    }
+    if (phase == 3) {
+      auto pointer = args.Pointer();
+      auto id = pointer.PointerDeviceType() ==
+                        winrt::Microsoft::UI::Input::PointerDeviceType::Mouse
+                    ? 0
+                    : pointer.PointerId();
+      if (c.contacts.count(id))
+        cancel(c);
+      return;
+    }
+    auto point = args.GetCurrentPoint(c.view);
+    auto p = point.Position();
+    auto props = point.Properties();
+    using Device = winrt::Microsoft::UI::Input::PointerDeviceType;
+    auto type = point.PointerDeviceType();
+    uint32_t device = type == Device::Touch ? 2 : type == Device::Pen ? 3 : 1;
+    uint32_t id = device == 1 ? 0 : point.PointerId();
+    bool present = c.contacts.count(id) != 0;
+    if (phase == 6) {
+      bool horizontal = props.IsHorizontalMouseWheel();
+      UINT lines = 3;
+      SystemParametersInfoW(horizontal ? SPI_GETWHEELSCROLLCHARS
+                                       : SPI_GETWHEELSCROLLLINES,
+                            0, &lines, 0);
+      float step = lines == WHEEL_PAGESCROLL ? float(c.view.ActualHeight())
+                                             : float(lines) * 16;
+      float delta = props.MouseWheelDelta() / 120.f * step;
+      pointer(c, 6, id, device, p.X, p.Y, 0, false, 0, horizontal ? delta : 0,
+              horizontal ? 0 : -delta);
+      if (c.flags & 1)
+        args.Handled(true);
+      return;
+    }
+    if (props.IsCanceled()) {
+      if (present)
+        cancel(c);
+      return;
+    }
+    if (phase == 5 && (present || device == 2))
+      return;
+    if (phase == 1 && !present) {
+      if (device == 2 || point.IsInContact())
+        return;
+      phase = 4;
+    }
+    if (phase == 0) {
+      if (present || c.contacts.size() >= 32)
+        return;
+      if (!c.view.CapturePointer(args.Pointer()))
+        return;
+      c.contacts.insert(id);
+    } else if (phase == 2 && !c.contacts.erase(id))
+      return;
+    uint32_t buttons = (props.IsLeftButtonPressed() ? 1 : 0) |
+                       (props.IsRightButtonPressed() ? 2 : 0) |
+                       (props.IsMiddleButtonPressed() ? 4 : 0);
+    // Windows substitutes 0.5 for devices without a pressure sensor.
+    bool pressure = point.IsInContact() &&
+                    (device == 3 || (device == 2 && props.Pressure() != 0.5f));
+    pointer(c, phase, id, device, p.X, p.Y, buttons, pressure,
+            pressure ? std::clamp(props.Pressure(), 0.f, 1.f) : 0.f);
+    if (phase == 2)
+      c.view.ReleasePointerCapture(args.Pointer());
+    if (phase <= 2 && ((c.flags & 2) || !parentScroll(c)))
+      args.Handled(true);
+  }
+  void manipulate(Canvas &c, uint32_t phase,
+                  winrt::Microsoft::UI::Input::ManipulationDelta const &value) {
+    if (host->applying || c.cancelling || !usable(c))
+      return;
+    for (unsigned i = 0; i < 3; ++i) {
+      if (!(c.kinds & (1u << i)) || (phase && !c.active[i]))
+        continue;
+      c.active[i] = phase < 2;
+      gesture(c, i + 1, phase, i == 0 ? value.Translation.X : 0,
+              i == 0 ? value.Translation.Y : 0,
+              i == 1 && value.Scale > 0 ? value.Scale : 1,
+              i == 2 ? value.Rotation * 0.01745329252f : 0);
     }
   }
-  Canvas &canvas(uint32_t id) {
-    auto found = canvases.find(id);
-    if (found != canvases.end())
-      return *found->second;
-    auto &node = host->lookup(id);
-    if (node.kind != EIDOS_UI_CANVAS)
-      throw std::runtime_error("Interaction target is not canvas");
-    auto c = std::make_unique<Canvas>();
-    c->owner = this;
-    c->id = id;
-    c->window = node.view;
-    auto *result = c.get();
-    canvases.emplace(id, std::move(c));
-    return *result;
+  void attach(EidosHost::Node &node) {
+    auto item = std::make_unique<Canvas>();
+    auto &c = *item;
+    auto view = node.view;
+    c.view = view;
+    c.id = node.id;
+    auto handler = [weak = weak_from_this(), id = node.id](auto callback) {
+      return [weak, id, callback](auto const &, auto const &args) {
+        auto self = weak.lock();
+        if (!self || !self->host)
+          return;
+        auto it = self->canvases.find(id);
+        if (it != self->canvases.end())
+          callback(*self, *it->second, args);
+      };
+    };
+    auto point = [&](uint32_t phase) {
+      return handler([phase](Coordinator &s, Canvas &c, auto const &args) {
+        s.input(c, phase, args);
+      });
+    };
+    c.down = view.PointerPressed(point(0));
+    c.move = view.PointerMoved(point(1));
+    c.up = view.PointerReleased(point(2));
+    c.cancelled = view.PointerCanceled(point(3));
+    c.lost = view.PointerCaptureLost(point(3));
+    c.leave = view.PointerExited(point(5));
+    c.wheel = view.PointerWheelChanged(point(6));
+    auto manipulation = [&](uint32_t phase) {
+      return handler([phase](Coordinator &s, Canvas &c, auto const &args) {
+        s.manipulate(c, phase, args.Cumulative());
+      });
+    };
+    c.start = view.ManipulationStarted(manipulation(0));
+    c.delta = view.ManipulationDelta(manipulation(1));
+    c.end = view.ManipulationCompleted(manipulation(2));
+    c.hold = view.Holding(
+        handler([](Coordinator &s, Canvas &c,
+                   xaml::Input::HoldingRoutedEventArgs const &args) {
+          if (!(c.kinds & 8) || !s.usable(c))
+            return;
+          using State = winrt::Microsoft::UI::Input::HoldingState;
+          uint32_t phase = args.HoldingState() == State::Started     ? 0
+                           : args.HoldingState() == State::Completed ? 2
+                                                                     : 3;
+          if (phase && !c.active[3])
+            return;
+          c.active[3] = phase == 0;
+          auto p = args.GetPosition(c.view);
+          s.gesture(c, 4, phase, p.X, p.Y);
+        }));
+    c.unload = view.Unloaded(
+        handler([](Coordinator &s, Canvas &c, auto const &) { s.cancel(c); }));
+    canvases.emplace(c.id, std::move(item));
   }
-  void capture(const EidosCommand &command) {
-    auto &c = canvas(command.id);
+  void capture(EidosCommand const &command) {
+    auto &c = *canvases.at(command.id);
+    using Modes = xaml::Input::ManipulationModes;
     if (command.op == 25) {
       if (command.text.len)
         throw std::runtime_error("Invalid gesture removal");
       cancel(c);
-      if (c.context) {
-        DestroyInteractionContext(c.context);
-        c.context = nullptr;
-      }
+      c.view.ManipulationMode(Modes::System);
+      c.view.IsHoldingEnabled(false);
       if (c.capabilitiesPending) {
         c.capabilitiesPending = false;
-        capabilities--;
+        --capabilities;
       }
       c.revision = 0;
-      c.kinds = 0;
-      c.flags = 0;
+      c.kinds = c.flags = 0;
       return;
     }
     if (command.index != 1 || command.text.len != 16 || !command.text.data)
@@ -384,140 +504,25 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
              flags = (uint32_t)integer(command.text.data + 12, 4);
     if (!revision || revision <= c.revision || (kinds & ~15u) || (flags & ~3u))
       throw std::runtime_error("Invalid gesture options");
+
     cancel(c);
-    if (c.context) {
-      DestroyInteractionContext(c.context);
-      c.context = nullptr;
-    }
     c.revision = revision;
-    c.kinds = kinds;
     c.flags = flags;
-    c.supported = 0;
-    if (SUCCEEDED(CreateInteractionContext(&c.context))) {
-      INTERACTION_CONTEXT_CONFIGURATION configuration[2]{};
-      configuration[0].interactionId = INTERACTION_ID_MANIPULATION;
-      unsigned manipulation = INTERACTION_CONFIGURATION_FLAG_MANIPULATION;
-      if (kinds & 1)
-        manipulation |=
-            INTERACTION_CONFIGURATION_FLAG_MANIPULATION_TRANSLATION_X |
-            INTERACTION_CONFIGURATION_FLAG_MANIPULATION_TRANSLATION_Y;
-      if (kinds & 2)
-        manipulation |= INTERACTION_CONFIGURATION_FLAG_MANIPULATION_SCALING;
-      if (kinds & 4)
-        manipulation |= INTERACTION_CONFIGURATION_FLAG_MANIPULATION_ROTATION;
-      configuration[0].enable = static_cast<INTERACTION_CONFIGURATION_FLAGS>(
-          (kinds & 7) ? manipulation : 0);
-      configuration[1].interactionId = INTERACTION_ID_HOLD;
-      configuration[1].enable = static_cast<INTERACTION_CONFIGURATION_FLAGS>(
-          (kinds & 8) ? INTERACTION_CONFIGURATION_FLAG_HOLD : 0);
-      if (SUCCEEDED(SetPropertyInteractionContext(
-              c.context, INTERACTION_CONTEXT_PROPERTY_MEASUREMENT_UNITS, 1)) &&
-          SUCCEEDED(RegisterOutputCallbackInteractionContext(c.context, output,
-                                                             &c)) &&
-          SUCCEEDED(SetInteractionConfigurationInteractionContext(
-              c.context, 2, configuration)))
-        c.supported = 15;
-      else {
-        DestroyInteractionContext(c.context);
-        c.context = nullptr;
-      }
-    }
-    gesture(c, 0, 0, 0, 0, 0, 0);
-  }
-  bool input(uint32_t id, UINT message, WPARAM wparam, LPARAM lparam) {
-    if (!host || host->applying)
-      return false;
-    Canvas &c = canvas(id);
-    if (!IsWindowVisible(c.window) || !IsWindowEnabled(c.window)) {
-      cancel(c);
-      return false;
-    }
-    if (message == WM_POINTERCAPTURECHANGED) {
-      cancel(c);
-      return true;
-    }
-    if (message == WM_POINTERDOWN || message == WM_POINTERUPDATE ||
-        message == WM_POINTERUP) {
-      uint32_t pointerId = GET_POINTERID_WPARAM(wparam);
-      POINTER_INFO info{};
-      if (!GetPointerInfo(pointerId, &info))
-        return false;
-      if (info.pointerType == PT_MOUSE)
-        return false;
-      bool down = message == WM_POINTERDOWN;
-      auto present = c.contacts.find(pointerId) != c.contacts.end();
-      if (down && !present) {
-        if (c.contacts.size() >= 32)
-          return true;
-        c.contacts.insert(pointerId);
-        present = true;
-      }
-      bool delegate = parentScroll(c) && !(c.flags & 2);
-      if (!present)
-        return !delegate;
-      POINT p = info.ptPixelLocation;
-      ScreenToClient(c.window, &p);
-      float dpi = GetDpiForWindow(c.window) / 96.f;
-      bool pressure = false;
-      float force = 0;
-      uint32_t device = info.pointerType == PT_TOUCH ? 2
-                        : info.pointerType == PT_PEN ? 3
-                                                     : 0;
-      if (device == 3) {
-        POINTER_PEN_INFO pen{};
-        if (GetPointerPenInfo(pointerId, &pen) &&
-            (pen.penMask & PEN_MASK_PRESSURE)) {
-          pressure = true;
-          force = std::clamp(pen.pressure / 1024.f, 0.f, 1.f);
-        }
-      }
-      if (device == 2) {
-        POINTER_TOUCH_INFO touch{};
-        if (GetPointerTouchInfo(pointerId, &touch) &&
-            (touch.touchMask & TOUCH_MASK_PRESSURE)) {
-          pressure = true;
-          force = std::clamp(touch.pressure / 1024.f, 0.f, 1.f);
-        }
-      }
-      uint32_t phase = (info.pointerFlags & POINTER_FLAG_CANCELED) ? 3
-                       : down                                      ? 0
-                       : message == WM_POINTERUP                   ? 2
-                                                                   : 1;
-      uint32_t buttons =
-          (info.pointerFlags & POINTER_FLAG_FIRSTBUTTON ? 1 : 0) |
-          (info.pointerFlags & POINTER_FLAG_SECONDBUTTON ? 2 : 0) |
-          (info.pointerFlags & POINTER_FLAG_THIRDBUTTON ? 4 : 0);
-      pointer(c, phase, pointerId, device, p.x / dpi, p.y / dpi, buttons,
-              pressure, force);
-      if (c.context && ((c.flags & 2) || !parentScroll(c))) {
-        if (FAILED(
-                BufferPointerPacketsInteractionContext(c.context, 1, &info)) ||
-            FAILED(ProcessBufferedPacketsInteractionContext(c.context)))
-          cancel(c);
-      } else if (delegate && phase == 1)
-        cancel(c);
-      if (phase >= 2)
-        c.contacts.erase(pointerId);
-      return !delegate;
-    }
-    if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
-      POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-      ScreenToClient(c.window, &point);
-      float dpi = GetDpiForWindow(c.window) / 96.f;
-      UINT lines = 3;
-      SystemParametersInfoW(message == WM_MOUSEHWHEEL ? SPI_GETWHEELSCROLLCHARS
-                                                      : SPI_GETWHEELSCROLLLINES,
-                            0, &lines, 0);
-      float step = lines == WHEEL_PAGESCROLL
-                       ? float(host->lookup(id).frame.height)
-                       : float(lines) * 16.f;
-      float delta = GET_WHEEL_DELTA_WPARAM(wparam) / 120.f * step;
-      pointer(c, 6, 0, 1, point.x / dpi, point.y / dpi, 0, false, 0,
-              message == WM_MOUSEHWHEEL ? delta : 0,
-              message == WM_MOUSEWHEEL ? -delta : 0);
-      return (c.flags & 1) != 0;
-    }
-    return false;
+    c.kinds = kinds;
+    c.supported = 15;
+    c.deliveredGestures = 0;
+    Modes modes = Modes::None;
+    if (kinds & 1)
+      modes |= Modes::TranslateX | Modes::TranslateY;
+    if (kinds & 2)
+      modes |= Modes::Scale;
+    if (kinds & 4)
+      modes |= Modes::Rotate;
+    if (!(flags & 2) && parentScroll(c))
+      modes = Modes::System;
+    c.view.ManipulationMode(modes);
+    c.view.IsHoldingEnabled((kinds & 8) != 0);
+    gesture(c, 0, 0);
   }
   void remove(uint32_t id) {
     auto found = canvases.find(id);
@@ -535,3 +540,102 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   }
 };
 } // namespace eidos_interactions
+#include "transfers.h"
+#include "menus.h"
+
+struct EidosInput : std::enable_shared_from_this<EidosInput> {
+  EidosHost *host;
+  std::shared_ptr<eidos_focus::Observation> focus;
+  std::shared_ptr<eidos_shortcuts::Coordinator> shortcuts;
+  std::shared_ptr<eidos_menus::Coordinator> menus;
+  std::shared_ptr<eidos_interactions::Coordinator> interactions;
+  std::shared_ptr<eidos_transfers::Coordinator> transfers;
+  winrt::event_token got{}, lost{}, key{}, loaded{};
+  explicit EidosInput(EidosHost *h)
+      : host(h), focus(std::make_shared<eidos_focus::Observation>(h)),
+        shortcuts(std::make_shared<eidos_shortcuts::Coordinator>(h, focus)),
+        menus(std::make_shared<eidos_menus::Coordinator>(h)),
+        interactions(std::make_shared<eidos_interactions::Coordinator>(h)),
+        transfers(std::make_shared<eidos_transfers::Coordinator>(h)) {
+    auto changed = [f = std::weak_ptr(focus), keys = std::weak_ptr(shortcuts)](
+                       auto const &, auto const &) {
+      if (auto k = keys.lock())
+        ++k->epoch;
+      if (auto observer = f.lock())
+        observer->schedule();
+    };
+    got = h->root.GotFocus(changed);
+    lost = h->root.LostFocus(changed);
+    loaded = h->root.Loaded(changed);
+    key = h->root.PreviewKeyDown(
+        [weak = std::weak_ptr(shortcuts)](
+            auto const &, xaml::Input::KeyRoutedEventArgs const &args) {
+          if (auto k = weak.lock())
+            k->invoke(args);
+        });
+  }
+  bool menuBarSupported() const { return host && bool(host->bar); }
+  void attach(EidosHost::Node &node) {
+    if (node.kind == EIDOS_UI_CANVAS)
+      interactions->attach(node);
+    focus->owners.emplace(node.view, node.id);
+    if (node.kind == EIDOS_UI_INPUT || node.kind == EIDOS_UI_EXTENSION)
+      shortcuts->attach(node);
+  }
+  void remove(uint32_t id) {
+    menus->removeNode(id);
+    shortcuts->removeNode(id);
+    transfers->remove(id);
+    interactions->remove(id);
+    auto node = host->nodes.find(id);
+    if (node != host->nodes.end())
+      focus->owners.erase(node->second.view);
+    if (focus->request == id)
+      focus->request = 0;
+  }
+  void command(EidosCommand const &c) {
+    if (c.op == 13 || c.op == 14)
+      focus->capture(c);
+    else if (c.op == 15 || c.op == 16)
+      shortcuts->capture(c);
+    else if (c.op >= 17 && c.op <= 20)
+      menus->capture(c);
+    else if (c.op == 24 || c.op == 25)
+      interactions->capture(c);
+    else if (c.op >= 26 && c.op <= 29)
+      transfers->capture(c);
+    else
+      throw std::runtime_error("Unknown input command");
+  }
+  void resume() {
+    for (auto &[id, c] : interactions->canvases)
+      if ((!c->contacts.empty() ||
+           std::any_of(std::begin(c->active), std::end(c->active),
+                       [](bool b) { return b; })) &&
+          (!interactions->usable(*c) || c->view.Width() <= 0 ||
+           c->view.Height() <= 0))
+        interactions->cancel(*c);
+  }
+  void background() {
+    ++shortcuts->epoch;
+    for (auto &[id, c] : interactions->canvases)
+      interactions->cancel(*c);
+    if (menus->tracking)
+      menus->menus.at(menus->tracking)->popup.Hide();
+  }
+  void close() {
+    if (!host)
+      return;
+    host->root.GotFocus(got);
+    host->root.LostFocus(lost);
+    host->root.Loaded(loaded);
+    host->root.PreviewKeyDown(key);
+    host = nullptr;
+    focus->host = nullptr;
+    focus->owners.clear();
+    shortcuts->close();
+    menus->close();
+    transfers->close();
+    interactions->close();
+  }
+};

@@ -24,6 +24,10 @@ Viewport subscribers run before layout borrows the tree. If they create, remove 
 
 The host invalidates measurements when system font metrics or scale change. An unchanged layout returns an empty frame batch. Idle applications do not need to poll the bridge each frame.
 
+For a width-constrained section, call `eidos_ui_layout_intrinsic` with the proposed width and an `EidosUiSize` output. The function commits changed frames and returns the preferred root size, even when the frame batch is empty. A preferred height of `-1` means the host must apply pending commands and retry. A subsequent `eidos_ui_layout` call restores fixed sizing.
+
+`eidos_ui_snapshot` delivers an application-defined payload to the selected root. Copy each `EIDOS_HOST_INTENT` payload from the command's `text` bytes and deliver it after the batch on the owning UI loop. Both directions accept binary messages up to 1 MiB.
+
 ## Virtual lists
 
 `EIDOS_UI_VIRTUAL_LIST` owns the currently mounted row views. The host sends its logical scroll offset and viewport size through `eidos_ui_scroll`. `EIDOS_SET_VIRTUAL` supplies the estimated content extent and any offset correction after native row measurement. Offsets and extents use 64-bit floating-point values; row frames stay close to the viewport even for large collections.

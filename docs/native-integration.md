@@ -47,6 +47,92 @@ The Android output is an integration source package, not an AAR. Its consumer ow
 
 The external owner sends `Launch` once after construction. Create the host on the UI thread, attach its native root to the application's view hierarchy, resize it when its available area changes, forward lifecycle events, and close it before destroying its surrounding application. Apple exposes `EidosHost`; Android exposes `EidosViewHost`. Desktop C interfaces are declared in the generated `host.h`. Worker delivery uses the host's native event loop. Closing one embedded host does not close another host or the surrounding process. Apple and Android `close` return an optional error after cleanup; GTK destroy returns a success status. Inspect that result to surface failures in application closing callbacks.
 
+## Embed a section with a variable height
+
+[Embedded](../examples/rust-embedded) exports two Rust factories in one library. Keep one `eidos::app!(app)` for the default surface. Export other factories under distinct C names.
+
+```rust
+#[no_mangle]
+pub extern "C" fn details_create() -> *mut eidos::Ui {
+    eidos::create_app(|| details("Details"))
+}
+```
+
+Each call creates a separate root scope, update queue and lifecycle. Give each returned pointer to exactly one host. Register one `ui.on_snapshot` receiver per surface. Decode and validate the complete message before setting signals. Return `Err` to reject a snapshot. The runtime batches signal writes during the callback.
+
+```rust
+let incoming = message.clone();
+ui.on_snapshot(move |bytes| {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    if text.contains('\0') {
+        return Err("A label cannot contain NUL".into());
+    }
+    incoming.set(text.to_owned());
+    Ok(())
+});
+let intents = ui.host_intents();
+ui.button("Refresh", move || {
+    intents.send(b"refresh");
+});
+```
+
+Snapshots and intents carry up to 1 MiB each. The application defines their binary format. A host delivers intents on its UI loop after releasing the update batch. Closing the host drops queued callbacks. Use the existing channel API for results that originate on worker threads.
+
+Measure at the width available inside the surrounding container. This selects intrinsic height until you switch back to a fixed viewport. The measurement commits child frames, so repeat it at the final width if the parent probes several widths. During intrinsic layout, `ui.viewport()` reports the proposed width and a height of zero. Give scrollable content a bounded height. A preferred-size callback reports the latest changed size on the UI loop, including changes from updated text, conditional rows and font metrics. Each host coalesces changes independently.
+
+### Mount a Swift surface
+
+Build the example and its separate macOS consumer from the repository root.
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-embedded --target macos --out build/details
+python3 scripts/build.py macos build/details
+xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -I build/details/build \
+  scripts/EmbeddedCheck.swift build/details/build/libEidosHost.a -o build/details/check
+build/details/check
+```
+
+Keep `EidosHost.swiftmodule`, `module.modulemap` and `eidos_ui.h` together on the Swift import path. Link `libEidosHost.a` once. You can declare additional Rust factories in the consumer's C header as functions returning `EidosUi *`. Wrap the returned handle with `EidosHost(application:registry:)`.
+
+```swift
+import Foundation
+import EidosHost
+
+let host = EidosHost()
+host.onIntent = { data in
+    if data == Data("refresh".utf8) { reload() }
+}
+host.onPreferredSizeChanged = { size in heightConstraint.constant = size.height }
+container.addSubview(host.root)
+host.lifecycle(0)
+host.updateSnapshot(Data("Last updated today".utf8))
+heightConstraint.constant = host.sizeThatFits(width: container.bounds.width).height
+```
+
+The parent owns the root frame. In SwiftUI, keep the host in a coordinator, return `host.root` from the representable and pass the proposed width to `sizeThatFits(width:)`. The root invalidates its intrinsic height on change. Use weak captures for callbacks that refer back to the owner. Call `close()` during dismantling. Use `resize(_:)` for a fixed viewport.
+
+### Mount a WinUI surface
+
+Include the generated `host.h`, link `EidosHost.lib` and put `EidosHost.dll` beside the executable. Initialize WinUI and its control resources in the application. Create the host on the XAML dispatcher thread. The first argument to `eidos_windows_host_create` can be a top-level HWND for file pickers. The returned root is a XAML `FrameworkElement`.
+
+```cpp
+auto host = eidos_windows_host_create(nullptr, nullptr, nullptr);
+if (!host) throw std::runtime_error(eidos_windows_host_error());
+auto root = eidos_windows_root(host);
+panel.Children().Append(root);
+eidos_windows_host_lifecycle(host, EIDOS_LAUNCH);
+EidosUiSize preferred{};
+eidos_windows_host_measure(host, 480, &preferred);
+```
+
+Use `eidos_windows_host_callbacks` to register a context, a size callback and an intent callback. Send data through `eidos_windows_host_snapshot`. Check the status of these calls and read `eidos_windows_host_error()` on failure. Width and height use DIPs. Detached controls can report a provisional size. When the root loads, the host measures again with the applied control templates. The root sets its own preferred height. Use `eidos_windows_host_resize` for fixed dimensions. Remove the root from its parent and call `eidos_windows_host_dispose` on the UI thread.
+
+For multiple named factories in one executable, compile the generated host with `EIDOS_EXTERNAL_HOST` and define `EIDOS_HOST_STATIC` when including `host.h` in the consumer. Link the host object, any native extension objects and the Rust static library into the same binary. Pass each factory result as the second argument to `eidos_windows_host_create`. Keep the Rust runtime and its app handles in the same binary. The [WinUI consumer](../scripts/check-windows-embedded.cpp) demonstrates two independent mounts using the default factory.
+
+### GTK and Android
+
+GTK exposes `eidos_host_size_that_fits`, `eidos_host_set_callbacks`, `eidos_host_update_snapshot` and `eidos_host_use_fixed_viewport`. On Android, `EidosViewHost.sizeThatFits(width)` returns the height in dp. Use `setPreferredSizeHandler`, `setIntentHandler`, `updateSnapshot` and `useFixedViewport` on the main thread.
+
 ## Deliver background results
 
 Signals and UI handles remain on the UI thread. `ui.channel(capacity, handler)` returns a thread-safe sender for owned `Send` messages. The native host wakes its UI loop and dispatches messages to the handler. `try_send` reports `Full` or `Closed`; choose an explicit policy for each. Closing the owning scope discards pending messages and closes its senders.
@@ -114,7 +200,7 @@ signing_identity = "Apple Development: Example Developer (TEAMID)"
 info_plist = { NSCameraUsageDescription = "Capture images for this document." }
 ```
 
-Replace the identity and profile with values issued for the application's identifier. Native Studio's Windows trackbar and Android SeekBar use integral steps; Apple and GTK slider events retain fractional values.
+Replace the identity and profile with values issued for the application's identifier. Native Studio uses WinUI Slider on Windows and SeekBar on Android.
 
 Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space; conditional containers otherwise keep their content-based size.
 
@@ -126,7 +212,7 @@ On macOS, call `EidosHost.handleKeyEvent(_ event: NSEvent) -> Bool` from the own
 
 On iOS and iPadOS, the owning view controller exposes `host.shortcutKeyCommands` from `keyCommands`, forwards command eligibility to `host.canPerformShortcut(_:)` from `canPerformAction`, and forwards its command selector to `host.performShortcut(_:)`. The generated view controller shows the complete forwarding pattern. UIKit chooses commands through its responder chain; changing eligibility after native acceptance can discard an action but cannot replay its original key.
 
-On Windows, call `eidos_windows_host_preprocess_message(EidosHost *host, const MSG *message)` before `TranslateMessage` or `IsDialogMessage` for that host's own UI-thread messages. A return value of 1 means consumed; 0 continues normal handling. No thread-wide or global keyboard hook is installed. Character shortcuts require Windows 10 version 1607 or later and a Windows 10 `supportedOS` entry in the embedding application's compatibility manifest. Without that manifest entry they remain unhandled, including on Windows 11. Generated applications include the entry.
+On Windows the root receives `PreviewKeyDown` from its focused descendants. WinUI routes the event through the XAML tree automatically.
 
 Custom native components report whether their focused editor is navigating, editing text, or composing through their keyboard-state hook:
 

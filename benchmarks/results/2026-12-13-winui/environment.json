@@ -1,0 +1,20 @@
+{
+  "base": "43d3d9cadf912ec8e3b42586509414299aeaf9f5",
+  "local_changes": true,
+  "host": "macOS-26.5-arm64-arm-64bit",
+  "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "warmup": 20,
+  "samples": 120,
+  "build": "release",
+  "platform": "Windows 11 ARM64, Parallels, WinUI 3, Windows App SDK 2.6.5",
+  "executables": {
+    "before": "18b4c71a00a25d14f0dc2e54faffefb51c2785c17acd15466569efc751204262",
+    "after": "72d31e12946f7ff6a541d4df903576cd1ce6af1c3f650f7d8d87a13e11d212ab"
+  },
+  "reports": {
+    "after-1.jsonl": "067b5623cff7d810cd775139eb823adcb4f38b247f07903a1ebf059f039e5efe",
+    "before-1.jsonl": "85ec5e9e77ccb875ce67d91b8c6c056a8b3eb1681922970b79798c6f2fda4133",
+    "before-2.jsonl": "06ba087955438def232291e3d972c8b25ee19577026cab45c073e0ae5b320f53",
+    "after-2.jsonl": "f843d69e7897882b2a804e82245dbe8be7d999e4064cef0273797ee568fef918"
+  }
+}

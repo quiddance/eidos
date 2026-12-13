@@ -26,4 +26,4 @@ Native control focus eligibility follows platform settings. A button may not acc
 
 These are host-scoped keyboard commands, not global hotkeys or a custom focus-traversal system. UIKit exposes eligible commands through its native keyboard-command mechanism. See [native integration](native-integration.md) when embedding Eidos in another application, and [Keyboard Lab](../examples/rust-keyboard-lab) for editable fields, reactive rebinding, and nested scopes.
 
-On Windows, character shortcuts require Windows 10 version 1607 or later and an accurate application compatibility manifest. Unsupported or unreported versions leave those keys to native handling. Standard editor composition is protected through the platform input APIs; custom editors must supply their keyboard-state hook. This does not promise coverage of every third-party input method.
+On Windows the XAML root listens for `PreviewKeyDown` and resolves shortcuts within the focused subtree. Standard editor composition is protected through the platform input APIs; custom editors must supply their keyboard-state hook. This does not promise coverage of every third-party input method.

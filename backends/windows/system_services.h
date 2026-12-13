@@ -1,8 +1,7 @@
 #pragma once
 #include <shellapi.h>
-#include <commctrl.h>
 #include <array>
-#pragma comment(lib, "comctl32.lib")
+#include <unordered_set>
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <urlmon.h>
@@ -13,6 +12,7 @@
 #pragma comment(lib, "urlmon.lib")
 #pragma comment(lib, "oleaut32.lib")
 
+struct EidosPresentationLease;
 struct EidosServices : std::enable_shared_from_this<EidosServices> {
   struct Request {
     uint32_t id, kind, status = 0;
@@ -43,17 +43,18 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   bool closing = false;
   bool started = false;
   HWND window;
-  UINT_PTR generation;
+  std::function<void()> notify;
   std::wstring registryPath;
-  HWND file_dispatcher = nullptr;
+
   IFileDialog *active_dialog = nullptr;
-  HWND active_prompt = nullptr;
+  controls::Canvas root{nullptr};
+  controls::ContentDialog active_prompt{nullptr};
+  std::shared_ptr<EidosPresentationLease> prompt_lease;
   static bool prompt_decode(Request &, EidosBytes);
   void show_prompt();
-  static HRESULT CALLBACK prompt_callback(HWND, UINT, WPARAM, LPARAM, LONG_PTR);
+  void dismiss_prompt() noexcept;
   std::shared_ptr<Request> file_request;
-  bool (*owner_ready)(HWND, UINT_PTR) = nullptr;
-  static LRESULT CALLBACK file_proc(HWND, UINT, WPARAM, LPARAM);
+  std::function<void(std::function<void()>)> schedule;
   static bool file_decode(Request &, EidosBytes);
   bool begin_file(std::shared_ptr<Request>);
   void show_file();
@@ -62,8 +63,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   void close_files();
   void file_io(Request &);
   bool queue_work(std::shared_ptr<Request>);
-  EidosServices(EidosUi *app, HWND owner, UINT_PTR token, bool (*ready)(HWND, UINT_PTR) = nullptr)
-      : window(owner), generation(token), owner_ready(ready) {
+  EidosServices(EidosUi *app, HWND owner) : window(owner) {
     registryPath = L"Software\\Eidos\\" + wide(eidos_ui_identifier(app)) + L"\\Preferences";
   }
   void start() {
@@ -91,7 +91,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
           std::lock_guard<std::mutex> lock(mutex);
           if (closing) return;
           completed.push_back(request);
-          PostMessageW(window, WM_APP + 2, generation, 0);
+          notify();
         }
       }
   }
@@ -99,12 +99,14 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   void close() {
     {
       std::lock_guard<std::mutex> lock(mutex);
+      if (closing) return;
       closing = true;
       for (auto &entry : requests) entry.second->cancel();
       preferences.clear();
       completed.clear();
     }
     close_files();
+    root = nullptr;
     changed.notify_one();
     pending.clear();
     requests.clear();
@@ -155,7 +157,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     auto request = std::make_shared<Request>();
     request->id = command.id;
     request->kind = command.kind;
-    if (command.kind == 9 || command.kind == 10) {
+    if (command.kind == EIDOS_SERVICE_ALERT || command.kind == EIDOS_SERVICE_CONFIRM) {
       request->valid = command.label.len == 0 && prompt_decode(*request, command.text);
     } else if (command.kind == EIDOS_SERVICE_OPEN_FILE || command.kind == EIDOS_SERVICE_EXPORT_FILE) {
       request->valid = command.label.len == 0 && file_decode(*request, command.text);
@@ -287,7 +289,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     pending.clear();
     for (auto &r : queue) {
       if (r->cancelled) { requests.erase(r->id); continue; }
-      if (r->valid && (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE || r->kind == 9 || r->kind == 10)) {
+      if (r->valid && (r->kind == EIDOS_SERVICE_OPEN_FILE || r->kind == EIDOS_SERVICE_EXPORT_FILE || r->kind == EIDOS_SERVICE_ALERT || r->kind == EIDOS_SERVICE_CONFIRM)) {
         if (begin_file(r)) continue;
         std::lock_guard<std::mutex> lock(mutex);
         completed.push_back(r);

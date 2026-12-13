@@ -11,5 +11,12 @@ GtkWidget *eidos_host_root(EidosHost *host);
 void eidos_host_drain(EidosHost *host);
 void eidos_host_lifecycle(EidosHost *host, uint32_t event);
 void eidos_host_resize(EidosHost *host);
+typedef void (*EidosHostIntent)(void *context, EidosBytes payload);
+typedef void (*EidosHostPreferredSize)(void *context, EidosUiSize size);
+void eidos_host_set_callbacks(EidosHost *host, EidosHostIntent intent,
+                              EidosHostPreferredSize preferred, void *context);
+int eidos_host_update_snapshot(EidosHost *host, EidosBytes payload);
+EidosUiSize eidos_host_size_that_fits(EidosHost *host, float width);
+void eidos_host_use_fixed_viewport(EidosHost *host);
 /* Returns 0 on Closing failure after unconditional cleanup. */
 int eidos_host_destroy(EidosHost *host);

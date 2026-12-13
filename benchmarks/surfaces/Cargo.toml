@@ -1,0 +1,18 @@
+[package]
+name = "eidos-surface-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ui_perf"
+crate-type = ["staticlib"]
+
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+
+[package.metadata.eidos]
+title = "Eidos Surface Bench"
+identifier = "dev.eidos.surfacebench"
+width = 800
+height = 600

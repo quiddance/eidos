@@ -48,7 +48,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   void rebindActivity(Context context) {
     mainThread();setBaseContext(context);activityDetached=false;
     services=new SystemServices(this,this,decode(identifier(app)),(id,status,payload)->{if(!closed){serviceResult(app,id,status,payload);flush();}});
-    environment=new NativeEnvironment(this);root.environmentChanged=()->{if(environment!=null)environment.refresh();};environment.initial();
+    environment=new NativeEnvironment(this);root.environmentChanged=this::configurationChanged;environment.initial();
     int[] cancelled=detachedRequests;detachedRequests=new int[0];
     services.cancelledOwnerRequests(cancelled);
   }
@@ -227,7 +227,66 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   private native void pointer(long app, int id, int phase, long pointer,
                               float x, float y, int buttons, int modifiers);
-  private native void layout(long app, float width, float height);
+  private native float layout(long app, float width, float height);
+  private native void hostSnapshot(long app, byte[] payload);
+  private native void invalidateMeasurements(long app);
+
+  public interface IntentHandler { void accept(byte[] payload); }
+  public interface PreferredSizeHandler { void changed(float width, float height); }
+  private IntentHandler intentHandler;
+  private PreferredSizeHandler sizeHandler;
+  private float proposedWidth = -1, preferredWidth = -1, preferredHeight = -1;
+  private float deliveredWidth = -1, deliveredHeight = -1;
+  private boolean sizeQueued;
+  private final Runnable sizeChanged = () -> {
+    sizeQueued = false;
+    if (!closed && proposedWidth >= 0 && sizeHandler != null &&
+        (preferredWidth != deliveredWidth || preferredHeight != deliveredHeight)) {
+      deliveredWidth = preferredWidth;
+      deliveredHeight = preferredHeight;
+      sizeHandler.changed(preferredWidth, preferredHeight);
+    }
+  };
+  public void setIntentHandler(IntentHandler handler) {
+    mainThread();
+    if (!closed) intentHandler = handler;
+  }
+  public void setPreferredSizeHandler(PreferredSizeHandler handler) {
+    mainThread();
+    if (!closed) sizeHandler = handler;
+  }
+  private void requireReady() {
+    mainThread();
+    if (!servicesReady()) throw new IllegalStateException("Host is unavailable");
+  }
+  public void updateSnapshot(byte[] payload) {
+    requireReady();
+    hostSnapshot(app, java.util.Objects.requireNonNull(payload));
+    flush();
+  }
+  public float sizeThatFits(float width) {
+    requireReady();
+    if (!Float.isFinite(width) || width < 0)
+      throw new IllegalArgumentException("Invalid width");
+    proposedWidth = width;
+    flush();
+    return preferredHeight;
+  }
+  public void useFixedViewport() {
+    requireReady();
+    proposedWidth = preferredWidth = preferredHeight = -1;
+    deliveredWidth = deliveredHeight = -1;
+    flush();
+  }
+  private void configurationChanged() {
+    if (environment != null) environment.refresh();
+    if (!closed) handler.post(() -> {
+      if (!closed) {
+        invalidateMeasurements(app);
+        flush();
+      }
+    });
+  }
   private static String decode(byte[] text) {
     return text == null ? "" : new String(text, StandardCharsets.UTF_8);
   }
@@ -253,7 +312,7 @@ public final class EidosViewHost extends MutableContextWrapper {
     });
     wakeHandle = setWake(app);
     environment = new NativeEnvironment(this);
-    root.environmentChanged = () -> { if(environment!=null)environment.refresh(); };
+    root.environmentChanged = this::configurationChanged;
     environment.initial();
     flush();
     root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -272,6 +331,8 @@ public final class EidosViewHost extends MutableContextWrapper {
       failure = error.toString();
     }
     closed = true;
+    intentHandler = null;
+    sizeHandler = null;
     root.environmentChanged = null;
     if(menus!=null)menus.close();
     if(shortcuts!=null)shortcuts.close();
@@ -368,6 +429,13 @@ public final class EidosViewHost extends MutableContextWrapper {
   // thread.
   public void apply(int op, int id, int parent, int kind, byte[] bytes,
                     byte[] labelBytes, boolean checked, int index) {
+    if (op == 30) {
+      handler.post(() -> {
+        if (!closed && intentHandler != null)
+          intentHandler.accept(bytes == null ? new byte[0] : bytes);
+      });
+      return;
+    }
     String text = decode(bytes), label = decode(labelBytes);
     if (op == 0) {
       if (nodes.containsKey(id))
@@ -793,13 +861,26 @@ public final class EidosViewHost extends MutableContextWrapper {
 
   private void arrange() { flush(); }
   private void performLayout() {
-    if (app == 0 || root.getWidth() == 0)
+    if (app == 0 || (proposedWidth < 0 && root.getWidth() == 0))
       return;
     float density = getResources().getDisplayMetrics().density;
     boolean wasApplying = applying;
     applying = true;
     try {
-      layout(app, root.getWidth() / density, root.getHeight() / density);
+      if (proposedWidth < 0) {
+        layout(app, root.getWidth() / density, root.getHeight() / density);
+      } else {
+        float height = layout(app, proposedWidth, -1);
+        if (height >= 0 && (preferredHeight != height || preferredWidth != proposedWidth)) {
+          preferredHeight = height;
+          preferredWidth = proposedWidth;
+          root.requestLayout();
+          if (!sizeQueued && sizeHandler != null) {
+            sizeQueued = true;
+            handler.post(sizeChanged);
+          }
+        }
+      }
     } finally {
       applying = wasApplying;
     }

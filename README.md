@@ -2,7 +2,7 @@
 
 Build native applications in Rust for macOS, iPhone, iPad, Windows, Linux, and Android. Compose views with `ui!`, keep state in typed signals, and let the platform handle input, accessibility, and rendering.
 
-Eidos uses AppKit, UIKit, Win32 controls, GTK 4, and Android views. Taffy calculates geometry from native measurements. State changes update the properties that depend on them through a binary C ABI.
+Eidos uses AppKit, UIKit, WinUI 3, GTK 4, and Android views. Taffy calculates geometry from native measurements. State changes update the properties that depend on them through a binary C ABI.
 
 ## Run an example
 

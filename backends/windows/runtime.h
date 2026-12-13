@@ -1,0 +1,89 @@
+#pragma once
+#include "host.h"
+#include <cmath>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+#include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Windows.Foundation.h>
+namespace xaml = winrt::Microsoft::UI::Xaml;
+namespace controls = xaml::Controls;
+struct EidosInput;
+struct EidosServices;
+struct NativeDrawing;
+struct Environment;
+namespace eidos_images {
+struct Pool;
+}
+struct EidosHost : std::enable_shared_from_this<EidosHost> {
+  struct Token {
+    std::weak_ptr<EidosHost> host;
+    uint32_t id;
+  };
+  struct Node {
+    uint32_t id{}, kind{};
+    int32_t parent = -1;
+    xaml::FrameworkElement view{nullptr};
+    controls::Grid decoration{nullptr};
+    bool disabled = false;
+    xaml::FrameworkElement mounted() const {
+      if (decoration)
+        return decoration;
+      return view;
+    }
+    controls::Canvas content{nullptr};
+    EidosNativeView native{};
+    std::unique_ptr<Token> token;
+    EidosFrame frame{};
+    // XAML positions are relative to the parent, unlike Taffy's absolute frames.
+    EidosFrame placed{0, NAN, NAN, NAN, NAN};
+    uint64_t measuredEpoch{};
+    float measuredWidth{};
+    EidosUiSize natural{};
+    EidosAppearance appearance{};
+    EidosVirtual metrics{};
+    float drawingWidth = 0, drawingHeight = 0;
+    std::shared_ptr<NativeDrawing> drawing;
+    double physical = 0;
+    bool scrolling = false;
+  };
+  EidosUi *app = nullptr;
+  HWND owner = nullptr;
+  bool stopped = false, applying = false, pumping = false;
+  bool intrinsic = false, sizePending = false, servicePending = false;
+  controls::Canvas root;
+  controls::MenuBar bar{nullptr};
+  xaml::Window window{nullptr};
+  winrt::Microsoft::UI::Dispatching::DispatcherQueue queue =
+      root.DispatcherQueue();
+  std::unordered_map<uint32_t, Node> nodes;
+  EidosNativeRegistry registry;
+  std::shared_ptr<EidosInput> input;
+  std::shared_ptr<Environment> environment;
+  std::shared_ptr<EidosServices> services;
+  std::shared_ptr<eidos_images::Pool> images;
+  uint64_t textEpoch = 1;
+  EidosUiSize size{}, notified{};
+  EidosPreferredSizeChanged preferred = nullptr;
+  EidosIntent intent = nullptr;
+  void *context = nullptr;
+  void start(EidosUi *, const EidosNativeRegistry *);
+  void close();
+  void lifecycle(uint32_t);
+  void check(int32_t);
+  void fail(const char *);
+  void defer(std::function<void(EidosHost &)>);
+  void flush();
+  void create(const EidosCommand &);
+  void remove(uint32_t);
+  void apply(const EidosCommand &);
+  void place(Node &);
+  void resize(float, float, bool);
+  void layout();
+  void scroll(Node &);
+  void service();
+  void windowCommand(const EidosCommand &);
+};

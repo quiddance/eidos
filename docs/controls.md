@@ -23,7 +23,7 @@ adjustment.set(SliderState {
 });
 ```
 
-Native edits update `value` while preserving the current range and step. `None` means continuous interaction. Windows and Android use 1,048,576 normalized intervals for continuous sliders. UIKit also uses normalized Float positions. Intermediate native values are quantized. Continuous interaction does not promise arbitrary floating-point precision.
+Native edits update `value` while preserving the current range and step. `None` means continuous interaction. WinUI uses the semantic range and a step frequency of 1/1,048,576 of the span for continuous sliders. Android uses 1,048,576 normalized intervals. UIKit also uses normalized Float positions. Intermediate native values are quantized. Continuous interaction does not promise arbitrary floating-point precision.
 
 A step must be positive and representable, with at most 1,048,576 intervals. Values are `min + n * step`, plus the exact maximum endpoint when the last interval is shorter. Interaction chooses the nearest value; ties choose the higher value. `SliderState::snap` applies that rule to a candidate value. Use it with a valid range and step when an application explicitly wants snapping.
 

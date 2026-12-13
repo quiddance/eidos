@@ -3,10 +3,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef GetCurrentTime
 #include "eidos_ui.h"
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
+#include <winrt/Microsoft.UI.Xaml.h>
 
 // UI-thread callbacks. emit copies bytes and schedules a later delivery;
 // invalidate schedules remeasurement. Stop all callbacks before dispose
@@ -17,16 +20,17 @@ struct EidosNativeCallbacks {
   void (*invalidate)(void *);
 };
 struct EidosNativeView {
-  HWND view = nullptr;
+  winrt::Microsoft::UI::Xaml::FrameworkElement view{nullptr};
   void *state = nullptr;
   bool (*update)(void *, EidosBytes) = nullptr;
   EidosUiSize (*measure)(void *, float, float) = nullptr;
-  // Releases extension state, not HWND; the host destroys the native view.
+  // The host detaches the element and releases its reference.
   void (*dispose)(void *) = nullptr;
   bool (*request_focus)(void *) = nullptr;
   uint32_t (*keyboard_state)(void *) = nullptr;
+  void (*suspend)(void *, bool) = nullptr;
 };
-using EidosNativeFactory = bool (*)(void *, HWND, EidosBytes, EidosBytes,
+using EidosNativeFactory = bool (*)(void *, EidosBytes, EidosBytes,
                                     EidosNativeCallbacks, EidosNativeView *);
 struct EidosNativeRegistry {
   struct Factory {
@@ -43,28 +47,3 @@ struct EidosNativeRegistry {
                .second;
   }
 };
-struct EidosHost;
-// Existing applications initialize COM on their UI thread and own the parent
-// and event loop. create transfers app ownership, including failure. Host owns
-// Pass null app to construct the linked application factory. Host owns
-// only a child HWND; disposing it does not terminate the embedding
-// application's loop.
-#ifdef EIDOS_HOST_EXPORTS
-#define EIDOS_HOST_API __declspec(dllexport)
-#else
-#define EIDOS_HOST_API __declspec(dllimport)
-#endif
-extern "C" {
-EIDOS_HOST_API EidosHost *
-eidos_windows_host_create(HWND parent, EidosUi *app,
-                          const EidosNativeRegistry *registry);
-EIDOS_HOST_API HWND eidos_windows_host_root(EidosHost *host);
-EIDOS_HOST_API int eidos_windows_host_resize(EidosHost *host, int width_pixels,
-                                             int height_pixels);
-EIDOS_HOST_API int eidos_windows_host_drain(EidosHost *host);
-EIDOS_HOST_API int eidos_windows_host_preprocess_message(EidosHost *host, const MSG *message);
-EIDOS_HOST_API int eidos_windows_host_lifecycle(EidosHost *host,
-                                                uint32_t event);
-EIDOS_HOST_API void eidos_windows_host_dispose(EidosHost *host);
-EIDOS_HOST_API const char *eidos_windows_host_error();
-}

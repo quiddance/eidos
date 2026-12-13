@@ -20,6 +20,8 @@ pub use split::*;
 mod controls;
 pub use controls::*;
 mod dispatch;
+mod embedding;
+pub use embedding::*;
 mod system;
 pub use system::*;
 mod layout;
@@ -235,6 +237,7 @@ struct Inner {
     frames: Vec<Frame>,
     previous: BTreeMap<u32, Frame>,
     dispatcher: Rc<dispatch::Dispatcher>,
+    snapshot: Option<Rc<embedding::SnapshotHandler>>,
     services: system::Services,
     images: image::Pool,
     viewport: Signal<Viewport>,
@@ -286,6 +289,10 @@ impl Inner {
             self.shortcuts
                 .remove_container(id, &mut self.pending, shortcut_retirements);
             self.tree.remove(node.layout).expect("existing layout node");
+            // Taffy detaches the child without invalidating the parent's cached size.
+            if let Some(parent) = node.parent {
+                self.tree.mark_dirty(self.nodes[&parent].layout).unwrap();
+            }
             self.previous.remove(&id);
             self.pending.push(OwnedCommand {
                 op: 1,
@@ -458,6 +465,7 @@ impl Ui {
             frames: Vec::new(),
             previous: BTreeMap::new(),
             dispatcher: Rc::new(dispatch::Dispatcher::default()),
+            snapshot: None,
             services: system::Services::default(),
             images: image::Pool::default(),
             viewport: signal(Viewport { width, height }),
@@ -1167,7 +1175,54 @@ pub unsafe extern "C" fn eidos_ui_layout(
     context: *mut c_void,
     out: *mut Frames,
 ) -> i32 {
+    layout_root(app, width, RootHeight::Fixed(height), measure, context, out)
+}
+
+/// # Safety
+/// Same requirements as [eidos_ui_layout]. `preferred` must point to writable storage.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_layout_intrinsic(
+    app: *mut Ui,
+    width: f32,
+    measure: Option<Measure>,
+    context: *mut c_void,
+    out: *mut Frames,
+    preferred: *mut UiSize,
+) -> i32 {
+    layout_root(
+        app,
+        width,
+        RootHeight::Intrinsic(preferred),
+        measure,
+        context,
+        out,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum RootHeight {
+    Fixed(f32),
+    Intrinsic(*mut UiSize),
+}
+
+unsafe fn layout_root(
+    app: *mut Ui,
+    width: f32,
+    mode: RootHeight,
+    measure: Option<Measure>,
+    context: *mut c_void,
+    out: *mut Frames,
+) -> i32 {
     boundary(app, |ui| {
+        let (height, dimension, space) = match mode {
+            RootHeight::Fixed(h) => (h, Dimension::length(h), AvailableSpace::Definite(h)),
+            RootHeight::Intrinsic(preferred) => {
+                if preferred.is_null() {
+                    return Err("missing preferred size output".into());
+                }
+                (0., Dimension::auto(), AvailableSpace::MaxContent)
+            }
+        };
         if out.is_null() || !width.is_finite() || !height.is_finite() || width < 0. || height < 0. {
             return Err("invalid layout arguments".into());
         }
@@ -1180,6 +1235,9 @@ pub unsafe extern "C" fn eidos_ui_layout(
         inner.layout_awaiting_updates |=
             viewport_changed && inner.pending.iter().any(|c| c.op <= 8);
         if inner.layout_awaiting_updates {
+            if let RootHeight::Intrinsic(preferred) = mode {
+                *preferred = UiSize { width, height: -1. };
+            }
             inner.frames.clear();
             *out = Frames {
                 data: inner.frames.as_ptr(),
@@ -1191,13 +1249,19 @@ pub unsafe extern "C" fn eidos_ui_layout(
         let mut style = inner.tree.style(root).unwrap().clone();
         let size = Size {
             width: Dimension::length(width),
-            height: Dimension::length(height),
+            height: dimension,
         };
         if style.size != size {
             style.size = size;
             inner.tree.set_style(root, style).unwrap();
         }
         if !inner.tree.dirty(root).map_err(|error| error.to_string())? {
+            if let RootHeight::Intrinsic(preferred) = mode {
+                *preferred = UiSize {
+                    width,
+                    height: inner.previous[&0].height,
+                };
+            }
             inner.frames.clear();
             *out = Frames {
                 data: inner.frames.as_ptr(),
@@ -1227,7 +1291,7 @@ pub unsafe extern "C" fn eidos_ui_layout(
                 root,
                 Size {
                     width: AvailableSpace::Definite(width),
-                    height: AvailableSpace::Definite(height),
+                    height: space,
                 },
                 |known, available, _, id, _| {
                     let constraint = |known: Option<f32>, space: AvailableSpace| {
@@ -1317,6 +1381,12 @@ pub unsafe extern "C" fn eidos_ui_layout(
         } else {
             Some(absolute.clone())
         };
+        if let RootHeight::Intrinsic(preferred) = mode {
+            *preferred = UiSize {
+                width,
+                height: absolute[&0].height,
+            };
+        }
         inner.previous = absolute;
         inner.frames = changed;
         *out = Frames {

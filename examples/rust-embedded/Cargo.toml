@@ -1,0 +1,23 @@
+[package]
+name = "eidos-embedded"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+
+[package.metadata.eidos]
+title = "Details"
+identifier = "dev.eidos.embedded"
+width = 360
+height = 160
+
+[package.metadata.eidos.native.apple]
+entry = "external"
+
+[package.metadata.eidos.native.windows]
+entry = "external"

@@ -106,7 +106,9 @@ public final class EidosHost: NSObject {
   var pumping = false
   private var imagePool: NativeImages?
   var images: NativeImages { if imagePool == nil { imagePool = NativeImages(host: self) }; return imagePool! }
-  #if !os(macOS)
+  #if os(macOS)
+    private var labelMeasurements: [UInt32: (width: Float, size: NSSize)] = [:]
+  #else
     let measurements = LabelMeasurements()
     var fontObserver: NSObjectProtocol?
   #endif
@@ -116,6 +118,12 @@ public final class EidosHost: NSObject {
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
   var closed = false
+  private var intrinsicWidth: CGFloat?
+  private var preferredSize = CGSize.zero
+  private var notifiedSize: CGSize?
+  private var sizePending = false
+  public var onPreferredSizeChanged: ((CGSize) -> Void)?
+  public var onIntent: ((Data) -> Void)?
   var controlsSuspended = false
   private var systemServices: SystemServices?
   var services: SystemServices {
@@ -156,6 +164,15 @@ public final class EidosHost: NSObject {
       }
     #endif
     environment = NativeEnvironment(host: self)
+    (root as? HostRootView)?.metricsChanged = { [weak self] in
+      DispatchQueue.main.async { [weak self] in
+        #if os(macOS)
+          self?.invalidate()
+        #else
+          self?.refreshFonts()
+        #endif
+      }
+    }
     (root as? HostRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
     (root as? HostRootView)?.focusWindowChanged = { [weak self] in self?.focusCoordinator?.attach(); if let self { DispatchQueue.main.async { [weak self] in if let self, !self.closed { NativeWindows.report(self) } } } }
     environment?.initial()
@@ -182,12 +199,15 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    onIntent = nil
+    onPreferredSizeChanged = nil
     menuCoordinator?.close()
     shortcutCoordinator?.close()
     focusCoordinator?.close()
     (root as? HostRootView)?.focusWindowChanged = nil
     environment?.close()
     (root as? HostRootView)?.environmentChanged = nil
+    (root as? HostRootView)?.metricsChanged = nil
     imagePool?.close()
     systemServices?.close()
     #if !os(macOS)
@@ -228,8 +248,46 @@ public final class EidosHost: NSObject {
   public func resize(_ size: CGSize) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
+    if intrinsicWidth != nil {
+      intrinsicWidth = nil
+      notifiedSize = nil
+      (root as? HostRootView)?.preferredHeight = nil
+      root.invalidateIntrinsicContentSize()
+    }
     root.frame.size = size
     layout()
+  }
+  /// Lay out at this width until the next explicit resize. The parent owns the root frame.
+  public func sizeThatFits(width: CGFloat) -> CGSize {
+    precondition(Thread.isMainThread)
+    guard !closed, width.isFinite, width > 0, Float(width).isFinite else { return .zero }
+    intrinsicWidth = width
+    layout()
+    return preferredSize
+  }
+  private func preferredSizeDidChange(_ size: CGSize) {
+    preferredSize = size
+    (root as? HostRootView)?.preferredHeight = size.height
+    guard !sizePending, size != notifiedSize else { return }
+    sizePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.sizePending = false
+      guard !self.closed, self.intrinsicWidth != nil, self.preferredSize != self.notifiedSize else { return }
+      self.notifiedSize = self.preferredSize
+      self.root.invalidateIntrinsicContentSize()
+      self.onPreferredSizeChanged?(self.preferredSize)
+    }
+  }
+  @discardableResult public func updateSnapshot(_ data: Data) -> Bool {
+    precondition(Thread.isMainThread)
+    guard !closed, !applying, !pumping else { return false }
+    let accepted = data.withUnsafeBytes { bytes in
+      eidos_ui_snapshot(app, EidosBytes(data: bytes.bindMemory(to: UInt8.self).baseAddress, len: bytes.count))
+    }
+    guard accepted == 1 else { return false }
+    flush()
+    return true
   }
   func check(_ status: Int32) { precondition(status == 1, string(eidos_ui_last_error(app))) }
   func create(_ command: EidosCommand) {
@@ -486,6 +544,12 @@ public final class EidosHost: NSObject {
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
+        case 30:
+          let payload = data(command.text)
+          DispatchQueue.main.async { [weak self] in
+            guard let self, !self.closed else { return }
+            self.onIntent?(payload)
+          }
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command.op, command.id)
@@ -564,44 +628,63 @@ public final class EidosHost: NSObject {
   func performLayout() {
     let wasApplying = applying
     applying = true
-    defer { applying = wasApplying }
-    guard root.bounds.width > 0 else { return }
+    defer {
+      #if os(macOS)
+        if !labelMeasurements.isEmpty { labelMeasurements.removeAll(keepingCapacity: true) }
+      #endif
+      applying = wasApplying
+    }
+    let width = intrinsicWidth ?? root.bounds.width
+    guard width > 0 else { return }
     var frames = EidosFrames()
-    check(
-      eidos_ui_layout(
-        app, Float(root.bounds.width), Float(root.bounds.height),
-        { context, id, width, height in
-          let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
-          guard let view = host.views[id] else { return EidosUiSize(width: 0, height: 0) }
-          if let component = host.components[id] {
-            let size = component.measure(
-              CGSize(
-                width: width < 0 ? .greatestFiniteMagnitude : CGFloat(width),
-                height: height < 0 ? .greatestFiniteMagnitude : CGFloat(height)))
-            return EidosUiSize(width: Float(size.width), height: Float(size.height))
+    let measure: EidosUiMeasure = { context, id, width, height in
+      let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
+      guard let view = host.views[id] else { return EidosUiSize(width: 0, height: 0) }
+      if let component = host.components[id] {
+        let size = component.measure(
+          CGSize(
+            width: width < 0 ? .greatestFiniteMagnitude : CGFloat(width),
+            height: height < 0 ? .greatestFiniteMagnitude : CGFloat(height)))
+        return EidosUiSize(width: Float(size.width), height: Float(size.height))
+      }
+      #if os(macOS)
+        let size: NSSize
+        if let field = view as? NSTextField, !field.isEditable, width >= 0 {
+          // AppKit measures with unbounded height, so only width affects this label within a pass.
+          let isLabel = host.kinds[id] == 2
+          if isLabel, let previous = host.labelMeasurements[id], previous.width == width {
+            size = previous.size
+          } else {
+            size = field.cell!.cellSize(
+              forBounds: NSRect(
+                x: 0, y: 0, width: CGFloat(width), height: .greatestFiniteMagnitude))
+            if isLabel { host.labelMeasurements[id] = (width, size) }
           }
-          #if os(macOS)
-            let size: NSSize
-            if let field = view as? NSTextField, !field.isEditable, width >= 0 {
-              size = field.cell!.cellSize(
-                forBounds: NSRect(
-                  x: 0, y: 0, width: CGFloat(width), height: .greatestFiniteMagnitude))
-            } else {
-              size = view.fittingSize
-            }
-          #else
-            let proposal = CGSize(
-              width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
-              height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height))
-            let size: CGSize
-            if host.kinds[id] == 2, let label = view as? UILabel {
-              size = host.measurements.size(ofPlainLabel: label, fitting: proposal)
-            } else {
-              size = view.sizeThatFits(proposal)
-            }
-          #endif
-          return EidosUiSize(width: Float(size.width), height: Float(size.height))
-        }, Unmanaged.passUnretained(self).toOpaque(), &frames))
+        } else {
+          size = view.fittingSize
+        }
+      #else
+        let proposal = CGSize(
+          width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
+          height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height))
+        let size: CGSize
+        if host.kinds[id] == 2, let label = view as? UILabel {
+          size = host.measurements.size(ofPlainLabel: label, fitting: proposal)
+        } else {
+          size = view.sizeThatFits(proposal)
+        }
+      #endif
+      return EidosUiSize(width: Float(size.width), height: Float(size.height))
+    }
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    if intrinsicWidth != nil {
+      var preferred = EidosUiSize()
+      check(eidos_ui_layout_intrinsic(app, Float(width), measure, context, &frames, &preferred))
+      guard preferred.height >= 0 else { return }
+      preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
+    } else {
+      check(eidos_ui_layout(app, Float(width), Float(root.bounds.height), measure, context, &frames))
+    }
     if let data = frames.data {
       let changes = UnsafeBufferPointer(start: data, count: frames.len)
       for frame in changes { self.frames[frame.id] = frame }

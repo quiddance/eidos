@@ -1,0 +1,26 @@
+{
+  "base": "43d3d9cadf912ec8e3b42586509414299aeaf9f5",
+  "local_changes": true,
+  "host": "macOS-26.5-arm64-arm-64bit",
+  "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "warmup": 20,
+  "samples": 120,
+  "build": "release",
+  "executables": {
+    "windows": "18b4c71a00a25d14f0dc2e54faffefb51c2785c17acd15466569efc751204262",
+    "ios": "664e760f06a673d1e749c5e95f3dd9f9fd47c6b1dbabf7d61b787d344c28de8c",
+    "ipados": "77741adbe754b93dd6cc8f68b3a4e028d41857eb9b48fc201919c4a0c54d03f4",
+    "android": "8d4e63cd437a313af571e9287f42f731a9235e8fd5441c6ba01c02937a23bff9",
+    "linux": "1ea659e7520a65391c4bc5fdbf9a373dcab715300116c56ca1d2b645f025e891",
+    "macos": "5535d668b4b8b26f62185af50b73c6a652836ca4535c4c79fce46eb0d56e9557"
+  },
+  "reports": {
+    "windows": "97ba35864861f814085cbd1395b265a8d0e557251e75d4a486260d766ec15a35",
+    "ios": "cc17a1a6bfaa9c36705e891ddd454d4d38e3ddc11118724bde67b1e46d297cf6",
+    "ipados": "eb6fad9011faf39f3749128628f5729640e218ed50c81e8e0279a36fdd941b10",
+    "android": "729463836adb766c8617b38ece6fca34db452299c1b65cfb4db50b419d12fb29",
+    "linux": "6260ade07b1f74df48f601e7873237bac29273f0179915474735f59d35a29f00",
+    "macos": "5bf404b08ac854772141dc2d5b393cef49c4d7d7ca988ca7b7a5ce658b088522"
+  },
+  "source_digest": "87873b7fa9bc055d9e6598b3053aeccd3ec3ff7e9fdf0eede2bed9487dd31abf"
+}
