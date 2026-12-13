@@ -1,3 +1,8 @@
+//! Prepare a native host project from an Eidos application's Cargo manifest.
+//!
+//! For a build tool, parse the platform with [`Target::parse`] and pass the
+//! result to [`build_rust`]. The CLI exposes the same operation as `eidos build`.
+//! Run `scripts/build.py` on the generated directory to compile and link the app.
 mod assets;
 use serde::Deserialize;
 use std::path::Path;
@@ -137,7 +142,16 @@ struct RustConfig {
     #[serde(default)]
     apple: assets::Apple,
 }
-/// Prepares native host source for an ordinary Rust application crate.
+/// Copies a native host, ABI header and package assets to a new or empty directory.
+///
+/// `manifest` can be a package directory or its `Cargo.toml`. The package must
+/// declare a `staticlib` target. Pass the Eidos checkout root as `repository`.
+/// The generated `eidos-build.json` points back to the Rust package.
+///
+/// # Errors
+///
+/// Returns an error if Cargo cannot read the package, validation fails,
+/// the output directory contains files or the generator cannot copy its inputs.
 pub fn build_rust(
     manifest: &Path,
     target: Target,

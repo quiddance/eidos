@@ -1,12 +1,14 @@
 # Native performance follow-up: 2026-12-04
 
-This capture compares Eidos with independent native implementations at clean source revision `a6f499f112dbacf80b304d58e8b547dde8a5e671`. The [full tables](comparison.md), [aggregate](comparison.json), and [eight raw reports](raw/) contain all 198 measurement streams, 90 matched comparisons, and 39,600 samples. Each workload has 20 warm-up operations and 200 recorded samples; percentiles use nearest rank.
+These runs compare Eidos with separate native implementations built from a clean checkout of `a6f499f112dbacf80b304d58e8b547dde8a5e671`. The [full tables](comparison.md), [aggregate](comparison.json), and [eight raw reports](raw/) contain all 198 measurement streams, 90 matched comparisons, and 39,600 samples. Each workload has 20 warm-up operations and 200 recorded samples. Percentiles use nearest rank.
 
-Durations measure elapsed UI-thread work, including scheduling delays. List updates, retained-list replacement, and offscreen bitmap replay are separate measurements. Their percentiles must not be added.
+Durations measure elapsed UI-thread work, including scheduling delays. List updates, retained-list replacement, and offscreen bitmap replay are separate measurements. Compare their percentiles separately.
+
+The Windows runs in this report used Win32. For WinUI 3, use the [Windows surface measurements](../2026-12-13-winui/).
 
 ## Variable-height lists
 
-Rows use native wrapped-text measurement, without a supplied item height. Forward moves 80 logical points; jump alternates between quarter and three-quarter indices; expand changes the first visible row; resize alternates widths of 240 and 360 points.
+Rows use native wrapped-text measurement, without a supplied item height. Each scroll advances 80 logical points. Jumps alternate between a quarter and three quarters of the way through the list. Expansion changes the text in the first visible row. Resizing switches the width between 240 and 360 points.
 
 Each cell shows **Eidos / native p95 milliseconds** for one million records.
 
@@ -23,9 +25,9 @@ Each cell shows **Eidos / native p95 milliseconds** for one million records.
 
 [PNG chart](charts/list-p95.png)
 
-View counts stay bounded from 1,000 to one million records. They include row holders, padded columns, labels, and the viewport; Linux and Windows also include the managed root. Toolkit-owned scroll documents and chrome, outer windows, and application roots outside that scope are excluded. These counts do not measure process memory.
+View counts stay bounded from 1,000 to one million records. They include row holders, padded columns, labels, and the viewport. Linux and Windows also include the managed root. Toolkit-owned scroll documents and chrome, outer windows, and application roots outside that scope are excluded. These counts do not measure process memory.
 
-Windows jumps remain above an 8.33 ms work budget: 8.814 ms p95 at 1,000 records and 9.610 ms at one million, before painting. Linux million-record jumps take 1.614 ms versus 0.328 ms native. The remaining gaps are visible in the complete tables, including p99 and maximum durations.
+Windows jumps exceeded 8.33 ms. They took 8.814 ms p95 at 1,000 records and 9.610 ms at one million, before painting. Linux million-record jumps take 1.614 ms versus 0.328 ms native. The remaining gaps are visible in the complete tables, including p99 and maximum durations.
 
 ## Retained drawing
 
@@ -44,15 +46,15 @@ Each group contains a rectangle, ellipse, cubic path, and text. The largest scen
 
 [PNG chart](charts/drawing-p95.png)
 
-Windows has a 4.6% replay gap at 10,000 groups in this capture, down from 23% in the preceding capture. Linux and iPhone retain replay gaps of about 8% and 10%. Smaller scenes also retain gaps: Linux at 1,000 groups takes 15.231 ms versus 9.628 ms native, and Windows at 100 groups takes 1.882 ms versus 1.437 ms. Every environment, including the native implementations, exceeds 16.67 ms for the largest scene. Retaining commands avoids Rust callbacks during painting; it does not remove rasterization cost.
+Windows has a 4.6% replay gap at 10,000 groups in this capture, down from 23% in the preceding capture. Linux and iPhone retain replay gaps of about 8% and 10%. The gap persists for smaller scenes. Linux at 1,000 groups takes 15.231 ms versus 9.628 ms native, and Windows at 100 groups takes 1.882 ms versus 1.437 ms. Every environment, including the native implementations, exceeds 16.67 ms for the largest scene. Retaining commands avoids Rust callbacks during painting. It does not remove rasterization cost.
 
-All three drawing sizes have exact bitmap parity. Apple and Android record pixel comparisons in their raw reports; [Linux](environment/linux-bitmap-parity.jsonl) and [Windows](environment/windows-bitmap-parity.jsonl) provide separate records. Windows uses an opaque white backing in both renderers.
+All three drawing sizes have exact bitmap parity. Apple and Android record pixel comparisons in their raw reports. [Linux](environment/linux-bitmap-parity.jsonl) and [Windows](environment/windows-bitmap-parity.jsonl) provide separate records. Windows uses an opaque white backing in both renderers.
 
 ## Reading changes between captures
 
 The [preceding capture](../2026-12-04-optimized/) uses the same operation timing scope. Windows drawing p95 changed from 142.315 to 126.593 ms while its native baseline changed from 116.040 to 121.048 ms. iPhone million-record jump p95 changed from 1.397 to 0.742 ms, with native values of 0.448 and 0.458 ms.
 
-Other tails increased. Windows million-record jumps changed from 7.877 to 9.610 ms, and Linux from 1.349 to 1.614 ms. iPad and Android were slower in both implementations: their native 10,000-group drawing p95 values changed from 152.092 to 273.506 ms and from 52.485 to 97.123 ms. These independent captures do not isolate code changes from run conditions. Thermal status was not recorded.
+Some p95 times rose. Windows million-record jumps changed from 7.877 to 9.610 ms, and Linux from 1.349 to 1.614 ms. Both implementations ran more slowly on iPad and Android. Their native 10,000-group drawing p95 values changed from 152.092 to 273.506 ms and from 52.485 to 97.123 ms. These independent captures do not isolate code changes from run conditions. Thermal status was not recorded.
 
 Both current and preceding Apple captures drain autorelease pools inside each timed operation and use separate workload lifetime pools. The [first capture](../2026-12-04/) lacks that cleanup scope and is not directly comparable with current Apple results.
 
@@ -62,17 +64,17 @@ A [separate paired run](diagnostics/windows-paired-jump/) alternates which imple
 
 ## Method and environment
 
-The native implementations call AppKit/CoreGraphics, UIKit/CoreGraphics, GTK/Cairo, Win32/GDI+, and Android Views/Canvas directly. They have independent list implementations and direct drawing calls; these are not SwiftUI, WinUI 3, or Jetpack Compose comparisons.
+The native implementations call AppKit/CoreGraphics, UIKit/CoreGraphics, GTK/Cairo, Win32/GDI+, and Android Views/Canvas directly. Each baseline implements its own list and calls the drawing API directly. SwiftUI, WinUI 3 and Jetpack Compose fall outside this comparison.
 
-List geometry uses font size 14, padding 4, zero gap, and two overscan rows. The viewport is 360 by 480 logical points; Windows has a 343-point client width after its scrollbar. Apple and Android list roots are detached during timing. Each native/Eidos pair has matching environment and geometry metadata.
+List geometry uses font size 14, padding 4, zero gap, and two overscan rows. The viewport is 360 by 480 logical points. Windows has a 343-point client width after its scrollbar. Apple and Android list roots are detached during timing. Each native/Eidos pair has matching environment and geometry metadata.
 
-The physical host is an Apple M5 Max with 18 CPU cores and 128 GiB RAM on AC power. Linux has 10 virtual CPUs and about 30.3 GiB RAM. Windows has 8 virtual CPUs and about 32 GiB RAM, with x64 binaries running under ARM64 emulation. Apple mobile results use iOS 26.5 simulators; Android uses an ARM64 Android 16 emulator. Device, display, compiler, and power details are in the [environment records](environment/). Generated-source audits cover [Apple and Android](environment/apple-android-generated-sources.json), [Linux](environment/linux-generated-sources.json), and [Windows](environment/windows-source-provenance.json).
+The physical host is an Apple M5 Max with 18 CPU cores and 128 GiB RAM on AC power. Linux has 10 virtual CPUs and about 30.3 GiB RAM. Windows has 8 virtual CPUs and about 32 GiB RAM, with x64 binaries running under ARM64 emulation. Apple mobile results use iOS 26.5 simulators. Android uses an ARM64 Android 16 emulator. Device, display, compiler, and power details are in the [environment records](environment/). Generated-source audits cover [Apple and Android](environment/apple-android-generated-sources.json), [Linux](environment/linux-generated-sources.json), and [Windows](environment/windows-source-provenance.json).
 
 Frame presentation, input-to-display latency, dropped frames, CPU utilization, RSS, power consumption, endurance, and physical mobile-device behavior are outside these measurements. A short update duration alone does not establish 120 Hz presentation.
 
 ## Reproduce
 
-Use the [native comparison commands](../../README.md#native-comparisons) for a new capture. To regenerate the tables from the repository root:
+Use the [native comparison commands](../../README.md#native-comparisons) for a new capture. Run the following command from the repository root to regenerate the tables.
 
 ```sh
 python3 benchmarks/aggregate.py \
@@ -88,7 +90,7 @@ python3 benchmarks/aggregate.py \
   --markdown benchmarks/results/2026-12-04-followup/comparison.md
 ```
 
-The optional chart exporter requires Matplotlib:
+Install Matplotlib to export the charts.
 
 ```sh
 python3 benchmarks/plot.py benchmarks/results/2026-12-04-followup/comparison.json \

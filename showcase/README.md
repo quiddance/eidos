@@ -1,5 +1,5 @@
-# Example apps
+# Native component gallery
 
-The Rust examples cover native forms, a task manager, state composition, shared appearance, layout, and Unicode text. Start with `examples/rust-hello`, then use `examples/rust-task-manager` for keyed collections and `examples/rust-form` for conditional sections.
+Open the [Showcase example](../examples/rust-showcase/README.md) for build instructions. In its [Rust source](../examples/rust-showcase/src/lib.rs), `previews` defines the searchable entries and `preview` builds the controls for a card.
 
-All apps use the same Rust construction API and native bridge. Platform build commands are in the root README.
+For complete apps, browse the [examples by topic](../examples/README.md). [Tasks](../examples/rust-task-manager/README.md) keeps rows alive when you reorder them. The [profile form](../examples/rust-form/README.md) creates fresh local state each time you open the notes section.

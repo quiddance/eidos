@@ -1,6 +1,8 @@
 # Native surfaces, 13 December 2026
 
-Each driver ran the [same Rust workloads](../../surfaces/README.md) in a main content region, then in a section beside native controls. Each series contains 120 measured updates after 20 warmups. The native resize reference ran last. See the [summary](summary.json) for nearest-rank p50, p95, p99 and budget counts.
+Each driver ran the [same Rust workloads](../../surfaces/README.md) twice. First the Rust view occupied the main content area. Then it shared the window or screen with native controls. Each series contains 120 measured updates after 20 warmups. The native resize reference ran last. See the [summary](summary.json) for nearest-rank p50, p95, p99 and budget counts.
+
+For Windows, see the [later WinUI runs](../2026-12-13-winui/) for measurements after text caching and other optimizations. The tables below keep the original Windows samples.
 
 ## Embedded update p95 in milliseconds
 

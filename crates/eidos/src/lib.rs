@@ -1,4 +1,39 @@
-//! Typed reactive UI construction and a borrowed binary native bridge.
+//! Build a native view in Rust.
+//!
+//! Start with [`Ui::new`]. Use [`ui!`] to nest controls or call builder methods
+//! directly. Both approaches create the same native view tree.
+//!
+//! ```
+//! use eidos::{signal, ui, Ui};
+//!
+//! fn app() -> Ui {
+//!     let mut ui = Ui::new("Greeting", "com.example.greeting", 360., 180.);
+//!     let name = signal(String::from("Ada"));
+//!     ui! { ui,
+//!         column(padding: 16, gap: 8) {
+//!             input("Name", name.clone());
+//!             text(move || format!("Hello, {}", name.get()));
+//!         }
+//!     }
+//!     ui
+//! }
+//!
+//! eidos::app!(app);
+//! assert!(app().inspect().iter().any(|n| n.text == "Hello, Ada"));
+//! ```
+//!
+//! # Choose a builder
+//!
+//! - Use [`signal`] for an editable value, [`memo`] for a calculation and
+//!   [`batch`] to update several values together.
+//! - Bind [`Element::style`] to a closure that returns a complete [`Style`].
+//! - Use [`Ui::show_when`] to mount a section, [`Ui::for_each_keyed`] to keep
+//!   rows across a sort or [`Ui::virtual_list`] to limit how many rows exist.
+//! - Send results from workers through [`Ui::channel`]. For a view embedded
+//!   in a native app, use [`Ui::on_snapshot`] and [`Ui::host_intents`].
+//!
+//! The generated host calls the `eidos_ui_*` functions on the UI thread.
+//! Application code normally uses the Rust builders and [`app!`] instead.
 mod menus;
 pub use menus::*;
 mod windows;
@@ -381,7 +416,8 @@ fn remove_nodes(inner: &Rc<RefCell<Inner>>, id: u32) {
         }
     });
 }
-/// A native app under construction. Parent relationships stay inside construction closures.
+/// Builds a window or embedded view. Each container passes its own construction
+/// context to its children. Pass that `&mut Ui` to a function to reuse a section.
 pub struct Ui {
     inner: Rc<RefCell<Inner>>,
     parent: u32,
@@ -415,12 +451,15 @@ impl Drop for Ui {
         }
     }
 }
-/// A control handle for reactive style updates; numeric native IDs are private.
+/// A handle for binding a control's properties. Keeping a handle does not
+/// extend the lifetime of the underlying native view.
 #[derive(Clone)]
 pub struct Element {
     inner: Weak<RefCell<Inner>>,
     id: u32,
 }
+/// One node returned by [`Ui::inspect`]. Use the source location to find the
+/// builder call. Node IDs belong to this instance and can change after a remount.
 #[derive(Debug)]
 pub struct NodeSnapshot {
     pub id: u32,
@@ -432,6 +471,15 @@ pub struct NodeSnapshot {
     pub line: u32,
 }
 impl Ui {
+    /// Starts a view with the title, identifier and initial logical size from
+    /// the package's `[package.metadata.eidos]` table.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either dimension is nonpositive or nonfinite, or if the title
+    /// contains NUL. The identifier must have at least two dot-separated ASCII
+    /// alphanumeric segments starting with letters. Each segment can have up to
+    /// 63 characters and the whole identifier up to 128.
     #[track_caller]
     pub fn new(
         title: impl Into<String>,
@@ -618,20 +666,26 @@ impl Ui {
         build(&mut child);
         element
     }
+    /// Arranges children vertically. Use [`style!`] to set padding and gaps.
     #[track_caller]
     pub fn column(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
         self.container(0, style, build)
     }
+    /// Arranges children horizontally. Use [`Wrap::Wrap`] to allow line breaks.
     #[track_caller]
     pub fn row(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
         self.container(1, style, build)
     }
+    /// Adds a scroll view with a column for its contents. Give the viewport
+    /// a height or a share of the available space with `grow`.
     #[track_caller]
     pub fn scroll(&mut self, style: Style, build: impl FnOnce(&mut Ui)) -> Element {
         self.container(6, style, |ui| {
             ui.column(Style::default(), build);
         })
     }
+    /// Shows the string returned by `read` and tracks the signals it reads.
+    /// A change to the text also invalidates the label's measured size.
     #[track_caller]
     pub fn text(&mut self, read: impl Fn() -> String + 'static) -> Element {
         let element = self.create(
@@ -646,6 +700,7 @@ impl Ui {
         element.text(read);
         element
     }
+    /// Calls `clicked` on the UI thread when the user activates the button.
     #[track_caller]
     pub fn button(
         &mut self,
@@ -666,6 +721,8 @@ impl Ui {
             }))),
         )
     }
+    /// Binds an accessible text field to a string signal in both directions.
+    /// Use [`Ui::editor`] for rich text and selection state.
     #[track_caller]
     pub fn input(&mut self, label: impl Into<String>, value: Signal<String>) -> Element {
         let write = value.clone();
@@ -685,6 +742,7 @@ impl Ui {
         element.text(move || value.get());
         element
     }
+    /// Binds a labeled on/off control to a Boolean signal in both directions.
     #[track_caller]
     pub fn toggle(&mut self, label: impl Into<String>, value: Signal<bool>) -> Element {
         let write = value.clone();
@@ -757,7 +815,11 @@ impl Ui {
         holder.retain(effect);
         holder
     }
-    /// Stable keys retain native rows and scopes; their value signal receives updated items.
+    /// Builds one row per unique key. When an item moves, its native views
+    /// and local state move with it. Read the supplied item signal in a reactive
+    /// closure to receive edits to an existing key.
+    ///
+    /// This mounts all rows. Use [`Ui::virtual_list`] for a large collection.
     #[track_caller]
     pub fn for_each_keyed<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static>(
         &mut self,
@@ -845,7 +907,8 @@ impl Ui {
         holder.retain(effect);
         holder
     }
-    /// An explicit inspection snapshot, separate from the update/render path.
+    /// Copies the current Rust view tree for tests and inspection tools.
+    /// Native geometry and frame presentation are outside this snapshot.
     pub fn inspect(&self) -> Vec<NodeSnapshot> {
         self.inner
             .borrow()
@@ -871,6 +934,7 @@ impl Element {
             }
         }
     }
+    /// Binds the element's text to a calculation for its mounted lifetime.
     pub fn text(&self, read: impl Fn() -> String + 'static) {
         let weak = self.inner.clone();
         let id = self.id;
@@ -882,6 +946,9 @@ impl Element {
         });
         self.retain(effect);
     }
+    /// Replaces the style whenever a signal read by the closure changes.
+    /// Include any dimensions you want to keep. Omitted fields return to
+    /// their defaults.
     pub fn style(&self, read: impl Fn() -> Style + 'static) {
         let weak = self.inner.clone();
         let id = self.id;
@@ -932,7 +999,8 @@ impl Element {
     }
 }
 
-/// Compile nested primitive declarations into ordinary typed Rust builder calls.
+/// Expands nested controls into [`Ui`] method calls. Container blocks pass a
+/// child builder to their contents. Use `rust { ... }` for local Rust code.
 #[macro_export]
 macro_rules! ui {
     ($ui:ident, $($body:tt)*) => { $crate::ui!(@items $ui; $($body)*); };
@@ -952,6 +1020,9 @@ macro_rules! ui {
     (@set $style:ident,height,$value:expr) => {$style.height=Some($value as f32)};
     (@set $style:ident,$key:ident,$value:expr) => {$style.$key=$value as f32};
 }
+/// Exports the default `eidos_app_create` entry point. Pass a function that
+/// takes no arguments and returns a [`Ui`]. Use [`create_app`] directly for
+/// additional named factories in the same library.
 #[macro_export]
 macro_rules! app {
     ($factory:path) => {
@@ -961,6 +1032,11 @@ macro_rules! app {
         }
     };
 }
+/// Runs the factory in an independent scope and transfers ownership to the
+/// caller. Returns a null pointer if construction unwinds.
+///
+/// Pass each successful result to one owning host, or release it exactly
+/// once with [`eidos_ui_destroy`] on the thread that created it.
 pub fn create_app(factory: impl FnOnce() -> Ui) -> *mut Ui {
     match catch_unwind(AssertUnwindSafe(|| {
         let scope = Scope::detached();
@@ -1403,7 +1479,8 @@ unsafe fn layout_root(
     })
 }
 
-/// Shared fields use the same spelling everywhere; prefixes name native-only capabilities.
+/// Builds a [`Style`] from named fields. Only platform-specific capabilities
+/// take a prefix. Shared fields use the same name on every platform.
 ///
 /// ```compile_fail
 /// let invalid = eidos::style! { macos::background: 0xffffffffu32 };

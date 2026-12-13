@@ -1,12 +1,14 @@
 # Desktop list measurements: 2026-12-04
 
-This capture covers Linux and Windows at clean source revision `b71fd18af34e37c19ae6973472bfb38bb63bafea`. The [tables](comparison.md), [aggregate](comparison.json), and [four raw reports](raw/) contain 66 measurement streams, 30 matched comparisons, and 13,200 samples. Each workload has 20 warm-up operations and 200 recorded samples. Percentiles use nearest rank.
+These Linux and Windows results come from a clean checkout of `b71fd18af34e37c19ae6973472bfb38bb63bafea`. The [tables](comparison.md), [aggregate](comparison.json), and [four raw reports](raw/) contain 66 measurement streams, 30 matched comparisons, and 13,200 samples. Each workload has 20 warm-up operations and 200 recorded samples. Percentiles use nearest rank.
 
-The [latest six-platform capture](../2026-12-04-followup/) remains the reference for Apple and Android. Their native backends did not change in this desktop follow-up.
+The [six-platform list and drawing report](../2026-12-04-followup/) remains the reference for Apple and Android. Their native backends did not change in this desktop follow-up.
+
+The Windows runs in this report used Win32. For WinUI 3, use the [Windows surface measurements](../2026-12-13-winui/).
 
 ## Variable-height lists
 
-Rows use native wrapped-text measurement with no supplied item height. Forward scrolling moves 80 logical points; jumps alternate between quarter and three-quarter indices; expansion changes the first visible row; resizing alternates widths of 240 and 360 points.
+Rows use native wrapped-text measurement with no supplied item height. Each scroll advances 80 logical points. Jumps alternate between a quarter and three quarters of the way through the list. Expansion changes the text in the first visible row. Resizing switches the width between 240 and 360 points.
 
 Each cell shows **Eidos / native p95 milliseconds** at one million records.
 
@@ -17,7 +19,7 @@ Each cell shows **Eidos / native p95 milliseconds** at one million records.
 
 ![Million-record list p95](charts/list-p95.svg)
 
-Small-list jumps still have measurable overhead:
+At smaller list sizes, jumps took longer in Eidos on both platforms.
 
 | Records | Linux Eidos / native p95 ms | Windows Eidos / native p95 ms |
 | ---: | ---: | ---: |
@@ -33,7 +35,7 @@ A [separate Windows ordering diagnostic](diagnostics/windows-paired-jump/) alter
 
 The Linux backend is unchanged. A [bounded diagnostic](diagnostics/linux-label-pool/) attributes 71 to 75% of native measurement time to horizontal intrinsic measurement. GTK uses that measurement when constraining wrapped labels, including native CSS minimum sizes.
 
-Reusing detached labels initially avoided this work, but retained stale CSS-dependent dimensions: a renamed reused label measured 71 points where a fresh equivalent measured 200. Explicit native resize invalidation restored correct sizing and removed the shaping benefit. Across 220 jump operations plus setup, native measurement totals stayed near 210 to 225 ms with or without the pool despite 3,488 reuse hits. Whole-update gains were inconsistent, and forward scrolling sometimes regressed. The pool was discarded; these reports contain no pooled widgets or claimed Linux optimization.
+Reused labels initially skipped this work, but GTK kept dimensions from the previous CSS rules. One renamed label measured 71 points. An equivalent fresh label measured 200. Explicit native resize invalidation restored correct sizing and removed the shaping benefit. Across 220 jump operations plus setup, native measurement totals stayed near 210 to 225 ms with or without the pool despite 3,488 reuse hits. Whole-update gains were inconsistent, and forward scrolling sometimes regressed. The measured build uses fresh widgets.
 
 ## Retained drawing
 
@@ -50,13 +52,13 @@ Drawing code did not change in this revision. Linux's native replay tail rose fr
 
 ## Scope and reproduction
 
-The independent native implementations use GTK/Cairo and Win32/GDI+ directly. This is not a WinUI 3 comparison. List geometry uses font size 14, padding 4, zero gap, and two overscan rows. The viewport is 360 by 480 logical points; Windows has a 343-point client width after its scrollbar. Managed view counts remain bounded across all three record counts; their exact scope is recorded in each raw report. They do not measure process memory.
+The independent native implementations use GTK/Cairo and Win32/GDI+ directly. List geometry uses font size 14, padding 4, zero gap, and two overscan rows. The viewport is 360 by 480 logical points. Windows has a 343-point client width after its scrollbar. Managed view counts remain bounded across all three record counts. Their exact scope is recorded in each raw report. They do not measure process memory.
 
-The physical host is an Apple M5 Max with 18 CPU cores and 128 GiB RAM. Linux has 10 virtual CPUs and about 30.3 GiB RAM; Windows has 8 virtual CPUs and about 32 GiB RAM, running x64 binaries under ARM64 emulation. [Environment records](environment/) include hardware, display, load, compiler, source hashes, and generated-source provenance.
+The physical host is an Apple M5 Max with 18 CPU cores and 128 GiB RAM. Linux has 10 virtual CPUs and about 30.3 GiB RAM. Windows has 8 virtual CPUs and about 32 GiB RAM, running x64 binaries under ARM64 emulation. [Environment records](environment/) include hardware, display, load, compiler, source hashes, and generated-source provenance.
 
-Durations measure elapsed UI-thread work, including scheduling delays. List updates, retained-list replacement, and offscreen bitmap replay are separate measurements; their percentiles must not be added. Frame presentation, input-to-display latency, CPU utilization, RSS, power use, endurance, and physical Windows/Linux hardware are not qualified by these VM runs.
+Durations measure elapsed UI-thread work, including scheduling delays. List updates, retained-list replacement, and offscreen bitmap replay are separate measurements. Compare their percentiles separately. Frame presentation, input-to-display latency, CPU utilization, RSS, power use, endurance, and physical Windows/Linux hardware are not qualified by these VM runs.
 
-Use the [native comparison commands](../../README.md#native-comparisons) for a new capture. From the repository root, regenerate this report with:
+Use the [native comparison commands](../../README.md#native-comparisons) for a new capture. Run these commands from the repository root to regenerate the report.
 
 ```sh
 python3 benchmarks/aggregate.py \
@@ -70,4 +72,4 @@ python3 benchmarks/plot.py benchmarks/results/2026-12-04-lists/comparison.json \
   --out benchmarks/results/2026-12-04-lists/charts
 ```
 
-Chart export requires Matplotlib; the framework runtime does not.
+Only the chart exporter needs Matplotlib.

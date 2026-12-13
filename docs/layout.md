@@ -20,9 +20,9 @@ fn actions(ui: &mut Ui) {
 }
 ```
 
-`align` positions children on the cross axis; `justify` distributes them on the main axis. `align_self` overrides cross-axis alignment for one child. `Wrap::Wrap` moves children to another line when space runs out; `Wrap::Reverse` reverses the order of those lines. The default is `Wrap::NoWrap`. `align_content` distributes multiple lines across the available cross-axis space.
+`align` positions children on the cross axis. `justify` distributes them on the main axis. `align_self` overrides cross-axis alignment for one child. `Wrap::Wrap` moves children to another line when space runs out. `Wrap::Reverse` reverses the order of those lines. The default is `Wrap::NoWrap`. `align_content` distributes multiple lines across the available cross-axis space.
 
-`width` and `height` request fixed logical dimensions. `min_width`, `max_width`, `min_height` and `max_height` constrain them. Unspecified dimensions use available space and native measurement. `grow` distributes spare flex space; `shrink` permits a flex item to shrink. Avoid fixed heights for text or native controls whose measurements change with content, font settings or available width.
+`width` and `height` request fixed logical dimensions. `min_width`, `max_width`, `min_height` and `max_height` constrain them. Unspecified dimensions use available space and native measurement. `grow` distributes spare flex space. `shrink` permits a flex item to shrink. Avoid fixed heights for text or native controls whose measurements change with content, font settings or available width.
 
 ## Grids
 
@@ -44,13 +44,15 @@ fn summary(ui: &mut Ui) {
 }
 ```
 
-`GridTrack::points(n)` fixes a track's size. `GridTrack::fraction(n)` shares remaining space according to its weight, with a zero minimum so intrinsic content cannot force the track wider. `GridTrack::default()` uses automatic sizing. `GridTrack::minmax(min, max)` accepts `TrackSize::Auto`, `MinContent`, `MaxContent` or `Points`; `Fraction` is also allowed as the maximum. A fractional minimum is invalid.
+`GridTrack::points(n)` fixes a track's size. `GridTrack::fraction(n)` shares remaining space according to its weight, with a zero minimum so intrinsic content cannot force the track wider. `GridTrack::default()` uses automatic sizing. `GridTrack::minmax(min, max)` accepts `TrackSize::Auto`, `MinContent`, `MaxContent` or `Points`. `Fraction` is also allowed as the maximum. A fractional minimum is invalid.
 
 `GridPlacement::span(n)` lets auto placement choose the starting line. `GridPlacement::at(start, span)` selects a one-based line. Apply placements through `grid_column` and `grid_row` on the child. Spans must be positive and fit within Taffy's signed 16-bit grid-line range, as must explicit track counts.
 
-`grid_flow` selects `GridFlow::Row`, `Column`, `RowDense` or `ColumnDense`. Dense placement fills earlier gaps and can change visual order; declaration and accessibility order remain unchanged. `grid_auto_column` and `grid_auto_row` size implicit tracks. Grid children use `align` and `align_self` vertically, and `justify_items` and `justify_self` horizontally.
+`grid_flow` selects `GridFlow::Row`, `Column`, `RowDense` or `ColumnDense`. Dense placement fills earlier gaps and can change visual order. Declaration and accessibility order remain unchanged. `grid_auto_column` and `grid_auto_row` size implicit tracks. Grid children use `align` and `align_self` vertically, and `justify_items` and `justify_self` horizontally.
 
-Use `for_each_keyed_layout(Layout::Grid, style, items, key, render)` for changing collections. Each keyed render scope is one grid item; apply its span or item constraints with `ui.style(...)` inside `render`. The returned holder accepts reactive track styles. Reordering retained keys preserves their controls, local signals and subscriptions; removing a key disposes its scope. `Layout::Column`, `Row` and `Stack` use the same keyed API. `for_each_keyed` remains the column shorthand.
+### Change the items in a grid
+
+Use `for_each_keyed_layout(Layout::Grid, style, items, key, render)` for changing collections. Each keyed render scope is one grid item. Apply its span or item constraints with `ui.style(...)` inside `render`. The returned holder accepts reactive track styles. Reordering retained keys preserves their controls, local signals and subscriptions. Removing a key disposes its scope. `Layout::Column`, `Row` and `Stack` use the same keyed API. `for_each_keyed` remains the column shorthand.
 
 ## Stacks and absolute positioning
 
@@ -71,13 +73,13 @@ fn preview(ui: &mut Ui) {
 }
 ```
 
-`Position::Absolute` removes a child from normal flow. `left`, `right`, `top` and `bottom` position it in the parent; opposing offsets can determine an otherwise automatic dimension. Absolute children do not expand the parent's intrinsic size. The default, `Position::Relative`, keeps the child in flow while allowing positional offsets. Offsets can be negative but must be finite.
+`Position::Absolute` removes a child from normal flow. `left`, `right`, `top` and `bottom` position it in the parent. Opposing offsets can determine an otherwise automatic dimension. Absolute children do not expand the parent's intrinsic size. The default, `Position::Relative`, keeps the child in flow while allowing positional offsets. Offsets can be negative but must be finite.
 
 A stack arranges ordinary views. Each native control retains its normal input and accessibility behavior. Ensure overlapping controls remain usable and that essential content is not obscured.
 
 ## Responsive styles
 
-`Ui::viewport()` returns a read-only `Memo<Viewport>` with the native root's available width and height in logical pixels. The initial value comes from `Ui::new`; the host replaces it with actual available geometry before layout. Repeating layout at the same size does not notify subscribers again.
+`Ui::viewport()` returns a read-only `Memo<Viewport>` with the native root's available width and height in logical pixels. The initial value comes from `Ui::new`. The host replaces it with actual available geometry before layout. Repeating layout at the same size does not notify subscribers again.
 
 ```rust
 use eidos::{style, GridTrack, Style, Ui};
@@ -95,10 +97,10 @@ fn responsive(ui: &mut Ui) {
 }
 ```
 
-Use the viewport for application breakpoints. It describes the host's root, not an individual component's bounds. Embedded hosts report the size supplied by their owner. Native safe-area handling remains part of the platform host.
+This grid uses one column below 520 logical pixels and two at larger widths. Use the viewport for application breakpoints. The viewport measures the entire root. A component inside a sidebar may have much less space. In a fixed viewport, the embedding app supplies both dimensions. During [intrinsic measurement](native-integration.md#embed-a-section-with-a-variable-height), the viewport reports the proposed width and a height of zero. Base wrapping decisions on the width and give scrollable content a bounded height. The native host handles safe areas.
 
-A reactive style is a complete snapshot. Include every property that should remain set; omitted properties return to their defaults. Calling `.style()` does not change a container's layout kind: a grid remains a grid and a stack remains a stack. Use conditional views when switching between different container kinds.
+A reactive style is a complete snapshot. Include every property that should remain set. Omitted properties return to their defaults. Calling `.style()` does not change a container's layout kind. Use conditional views when switching between different container kinds.
 
-`Style` is cloneable. Grid track vectors allocate when populated; ordinary row and column styles do not allocate track storage. Size, spacing and track lengths must be finite and nonnegative. Minimum dimensions cannot exceed their matching maximums. Fractional track weights must be positive. Invalid styles are rejected when applied.
+`Style` is cloneable. Grid track vectors allocate when populated. Ordinary row and column styles do not allocate track storage. Size, spacing and track lengths must be finite and nonnegative. Minimum dimensions cannot exceed their matching maximums. Fractional track weights must be positive. Invalid styles are rejected when applied.
 
 The [Layout Lab example](../examples/rust-layout-lab/README.md) combines responsive grids, spanning, wrapping and an absolute overlay with native controls.

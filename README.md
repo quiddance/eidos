@@ -1,37 +1,27 @@
 # Eidos
 
-Build native applications in Rust for macOS, iPhone, iPad, Windows, Linux, and Android. Compose views with `ui!`, keep state in typed signals, and let the platform handle input, accessibility, and rendering.
+Eidos is a Rust UI library for macOS, iOS, iPadOS, Windows, Linux and Android. Build a standalone application or embed a single view in an app you already have.
 
-Eidos uses AppKit, UIKit, WinUI 3, GTK 4, and Android views. Taffy calculates geometry from native measurements. State changes update the properties that depend on them through a binary C ABI.
+Write the layout and behavior once in Rust. Eidos creates native controls using AppKit, UIKit, WinUI 3, GTK 4 or Android Views. In the [Tasks app](examples/rust-task-manager/), for example, the platform's text field handles typing, selection and accessibility. Rust filters the tasks as you type. Rows that still match keep their native controls.
 
-## Run an example
+Your application state stays in Rust. Typed signals track which parts of the view depend on each value. The [native bridge](docs/bridge.md) sends the resulting changes in batches through a C ABI.
 
-Install Rust, Python 3.10 or later, and the platform's development tools. On macOS, select an installed Xcode, then run these commands from the Eidos checkout:
+[Build your first app](docs/getting-started.md) · [Embed a view](docs/native-integration.md) · [Developer guides](docs/README.md) · [Examples](examples/README.md)
 
-```sh
-cargo run -p eidos-cli -- build examples/rust-task-manager --target macos --out build/tasks-macos
-python3 scripts/build.py macos build/tasks-macos
-open build/tasks-macos/build/Eidos.app
-```
+## A counter
 
-The first command prepares a native project in an empty output directory. The second compiles the Rust application and native host in release mode. Repeat the second command after editing Rust application code. Generate into a new directory when updating the native host or package metadata.
-
-See [platform setup](docs/platforms.md) for the other targets.
-
-## Write an interface
-
-An application is an ordinary Rust library. This counter creates a native label and button:
+`ui!` expands to Rust method calls. The label reads a signal and the button changes it. Each click updates the label without rebuilding the button.
 
 ```rust
 use eidos::{signal, ui, Ui};
 
 fn app() -> Ui {
-    let mut ui = Ui::new("Counter", "com.example.counter", 640., 480.);
+    let mut ui = Ui::new("Counter", "com.example.counter", 360., 180.);
     let count = signal(0_u64);
     let label = count.clone();
 
     ui! { ui,
-        column(gap: 12, padding: 24) {
+        column(padding: 24, gap: 12) {
             text(move || format!("Count: {}", label.get()));
             button("Add one", move || count.update(|n| *n += 1));
         }
@@ -42,65 +32,62 @@ fn app() -> Ui {
 eidos::app!(app);
 ```
 
-`ui!` expands to Rust builder calls. Closures capture normal Rust values, so application logic can use structs, enums, collections, and functions. A cloned signal shares its state. Reading a signal inside a label or memo subscribes that calculation to changes.
+Put this in `src/lib.rs`. The [getting started guide](docs/getting-started.md) gives you the matching Cargo manifest and build commands.
 
-Use `memo` for derived values and `batch` when several writes belong to one action. Inputs bind to `Signal<String>` and toggles to `Signal<bool>`. `show_when` owns a conditional view's lifetime. `for_each_keyed` preserves each row's native controls and local state when its position changes; the row receives a signal containing the latest item.
+## A settings section
 
-Read the [UI guide](crates/eidos/README.md) for composition and styling, the [state guide](crates/eidos-state/README.md) for signal semantics, and the [application package guide](crates/eidos-compiler/README.md) to create your own package.
+To add a settings section, put this function in the same file. Call `notifications(&mut ui);` just before `app` returns `ui`.
 
-Use shared properties such as `font_size`, `background`, and `radius` to style controls. Eidos maps them to each toolkit's native API. Prefixes identify platform-specific capabilities, such as `android::elevation` and `macos::bezel_style`; differences in native naming do not require different Eidos properties.
+```rust
+fn notifications(ui: &mut Ui) {
+    let enabled = signal(false);
+    let address = signal(String::new());
 
-## Explore the apps
+    ui! { ui,
+        column(gap: 8) {
+            toggle("Email alerts", enabled.clone());
+            show_when(move || enabled.get(), move |ui: &mut Ui| {
+                ui.input("Email address", address.clone());
+            });
+        }
+    }
+}
+```
 
-Use the [interactive app guide](examples/README.md) to build the interactive review set, install it on simulators, and open the apps on each platform.
+Turn email alerts on, type an address, then turn alerts off and on again. The field comes back with the address intact because the address signal lives outside `show_when`.
 
-| App | What to try |
-| --- | --- |
-| [Hello](examples/rust-hello) | Build a small app with a native label and button |
-| [Layout](examples/rust-layout) | Arrange rows and columns with spacing and flexible widths |
-| [Layout Lab](examples/rust-layout-lab) | Resize responsive grids, change spans, wrap rows and position overlays |
-| [Strings](examples/rust-strings) | Edit Unicode text and display punctuation literally |
-| [Tasks](examples/rust-task-manager) | Add and edit tasks, filter them, change completion, and reorder retained rows |
-| [Profile form](examples/rust-form) | Validate input, reveal optional fields, submit a typed value, and reset a batch of fields |
-| [State lab](examples/rust-state-lab) | Compose state, switch dependencies, mount local state, and change geometry |
-| [Dashboard](examples/rust-dashboard) | Search and sort records, switch destinations, select details, and refresh records |
-| [Dialog Lab](examples/rust-dialog-lab) | Native alerts and confirmations with scoped cancellation |
-| [Menu Lab](examples/rust-menu-lab) | Reactive native menus, checked actions, and menu bar availability |
-| [Window Lab](examples/rust-window-lab) | Independent native windows sharing typed signals |
-| [Keyboard Lab](examples/rust-keyboard-lab) | Scoped native shortcuts, editing policies, and reactive rebinding |
-| [Focus Lab](examples/rust-focus-lab) | Request and observe native focus across controls and conditional views |
-| [Environment Lab](examples/rust-environment-lab) | Observe native color and motion preferences in a reactive custom preview |
-| [Image Gallery](examples/rust-image-gallery) | Share image sources, change content fit, and observe native decoding |
-| [Editor Lab](examples/rust-editor-lab) | Edit multiline text, apply formatting, observe native selection and composition |
-| [Picker Lab](examples/rust-picker-lab) | Choose civil dates, times and RGB colors with reactive bounds |
-| [Split Lab](examples/rust-split-lab) | Resize nested panes, collapse and restore their retained editors |
-| [Controls Lab](examples/rust-controls-lab) | Edit native sliders and choices, change their models, and switch progress modes |
-| [Native Studio](examples/rust-native-studio) | Register platform sliders with typed binary properties and events |
-| [Async Catalog](examples/rust-async-catalog) | Deliver worker progress, cancel requests, and discard stale results |
-| [System Services](examples/rust-system-services) | Copy and paste text, persist preferences, open URLs and cancel scoped requests |
-| [File Workbench](examples/rust-file-workbench) | Read a bounded file snapshot and export bytes through native pickers |
-| [Appearance](examples/rust-appearance) | Apply shared styles, use native-only properties, and restore defaults |
-| [Showcase](examples/rust-showcase) | Search capability previews and change their presentation |
-| [Performance lab](examples/rust-performance-lab) | Create controlled workloads and compare isolated and batched updates |
-| [Virtual records](examples/rust-virtual-records) | Browse a million records, edit row text, expand wrapped rows, filter, reverse, and navigate with First, Last, or Jump |
-| [Drawing studio](examples/rust-drawing-studio) | Select chart data with a pointer or native controls and change a retained drawing |
-| [Interaction Lab](examples/rust-interaction-lab) | Track multiple contacts and manipulate a canvas with native gestures |
-| [Transfer Lab](examples/rust-transfer-lab) | Drag text or file snapshots between labeled surfaces and cancel pending drops |
+In an [embedded section](docs/native-integration.md#embed-a-section-with-a-variable-height), the parent supplies a width and receives the new height when the field appears or disappears.
 
-Each app runs without an account or remote service. Most examples keep data in memory and reset when closed. System Services persists application preferences. File Workbench imports a snapshot of a selected file and exports bytes to a destination chosen in the native picker.
+## What you can build
 
-The optional [Chromium browser](examples/rust-browser) uses a separately built engine and a persistent browser profile. Its [macOS and Linux host setup](experiments/chromium/README.md) is separate from the review-app launcher.
+- [Forms and editors](docs/editing.md) with rich text, native pickers, [focus control](docs/focus.md) and [keyboard shortcuts](docs/shortcuts.md).
+- [Responsive layouts](docs/layout.md) with rows, columns, grids and overlays. Taffy calculates positions using the toolkit's text and control measurements.
+- [Keyed lists](crates/eidos/README.md#conditional-sections-and-keyed-collections) that keep each row's state when sorted. For large collections, a [virtual list](crates/eidos/README.md#variable-height-virtual-lists) mounts only the visible rows and a small margin.
+- [Interactive drawings](docs/interactions.md) with paths, text, gestures and drag and drop.
+- [Native windows](docs/windows.md) that share Rust state, or [custom platform controls](docs/native-integration.md#add-a-native-control) alongside built-in widgets.
 
-## Native integration
+## Run an example
 
-The generated project contains native host source, an ABI header, and packaging metadata. It links your compiled Rust library. Commands carry numeric IDs, fixed-size fields, and borrowed UTF-8 slices; application state stays in Rust. The native update path does not parse JSON.
+With Rust, Python 3.10 or later and Xcode installed, run these commands from the Eidos checkout on macOS. In Tasks, add two rows, edit one and click **Reverse order** to see how the edit follows the row.
 
-`Ui::inspect()` returns an explicit snapshot for inspection tools, including source locations. See the [bridge guide](docs/bridge.md) for ownership and update ordering.
+```sh
+cargo run -p eidos-cli -- build examples/rust-task-manager --target macos --out build/tasks
+python3 scripts/build.py macos build/tasks
+open build/tasks/build/Eidos.app
+```
 
-Use `virtual_list` for large collections. It mounts the visible rows plus an overscan margin and measures their content through the native toolkit. Rows can wrap or expand without a declared item height. `VirtualSource::signal` and `VirtualSource::memo` work with reactive collections; indexed providers can generate records on demand. Keep edits and selection in application state so they survive a row leaving the viewport.
+The first command prepares a native project in a new or empty directory. Repeat the second after editing Rust. See [platform setup](docs/platforms.md) for the other targets.
 
-Use `canvas` for custom drawing alongside native controls. A reactive closure builds a retained `Drawing` with shapes, paths, text, transforms, and clipping. Native paint callbacks replay it without calling Rust. Pointer events use the drawing's logical coordinates. Supply an accessible label and native controls or text for interactions and information within the drawing. The [interaction guide](docs/interactions.md) covers contact tracking, canvas gestures, and native text and file transfers.
+## Performance
 
-Eidos also provides rows, columns, text, buttons, text inputs, toggles, scrolling, conditional views, and keyed collections. `for_each_keyed` instantiates every row; choose it for bounded collections that need to stay mounted. Use scoped channels for background results and registered native extensions for platform views. Navigation, persistence, and rich text still need application code. See the [native integration guide](docs/native-integration.md) for source packaging, external hosts, lifecycle events, and Apple signing.
+The [surface benchmark](benchmarks/surfaces/README.md) times the work from a state change through synchronous native layout. These three cases place an Eidos view beside native controls.
 
-The [performance guide](benchmarks/README.md) explains how to measure framework work. Display presentation also depends on the native toolkit and compositor; a fast layout calculation alone cannot establish a frame-rate guarantee.
+| Embedded update, p95 | [Mac, AppKit](benchmarks/results/2026-12-13-surfaces/) | [Windows 11 ARM64 VM, WinUI 3](benchmarks/results/2026-12-13-winui/) |
+| --- | ---: | ---: |
+| Change 10 of 1,000 labels | 2.64 ms | 5.20 ms |
+| Rotate the first of 100 rows to the end | 1.64 ms | 2.64 ms |
+| Change 20 of 100 wrapping paragraphs | 2.85 ms | 4.24 ms |
+
+In a separate WinUI profile, editing those 20 paragraphs took 20 native text measurements. The other 80 paragraphs kept their cached sizes.
+
+Each value is the 95th percentile of 120 updates on a physical Mac or 240 updates across two Windows runs in Parallels. The timer stops before display presentation. See the [benchmark guide](benchmarks/README.md) for all six targets, raw samples and timing methods.

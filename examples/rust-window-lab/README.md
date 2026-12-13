@@ -1,7 +1,17 @@
 # Window Lab
 
-Open an independent child and edit the shared text or counter from either window. “Open child and close this window” queues creation and closes the opener in the same action, exercising independent ownership before the child attaches. Closed and failed handles are pruned on the next ordinary open. Unsupported managed-window capability is shown as an error.
+Open an independent child and edit the shared text or counter from either window. Choose "Open child and close this window" to close the opener before the new window appears. The child keeps the shared state. The next Open window action drops closed and failed handles. Check Capabilities if the host reports that it cannot open a window.
 
-Generate it with `cargo run -p eidos-cli -- build examples/rust-window-lab/Cargo.toml --target macos --out build/window-lab/macos`, then run `python3 scripts/build.py macos build/window-lab/macos`. See [platform setup](../../docs/platforms.md) for other target routes.
+The [content function](src/lib.rs) receives the shared text and count signals for each new window.
 
-Read [windows](../../docs/windows.md) for ownership, callbacks, and platform availability.
+See [managed windows](../../docs/windows.md) for ownership, callbacks, and platform availability.
+
+## Run on macOS
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-window-lab --target macos --out build/window-lab
+python3 scripts/build.py macos build/window-lab
+open build/window-lab/build/Eidos.app
+```
+
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)

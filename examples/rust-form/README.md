@@ -1,10 +1,17 @@
 # Profile form
 
-A native form with name and email inputs, consent and newsletter toggles, a conditional notes section, and a submission preview. Closing the notes section disposes its local state; opening it creates a fresh section. Reset batches the field updates.
+Enter a name and email, choose whether to subscribe to the newsletter and accept the terms. Try typing into the optional notes section before closing it. Closing the notes section disposes its local state. Opening it creates a fresh section. Reset batches the field updates.
+
+In [src/lib.rs](src/lib.rs), `memo` computes the validation message and `Submission` holds the submitted name, email and newsletter choice. Notes stay local to the optional section.
+
+Submit requires a nonempty name, an email containing `@`, and consent. Submission updates the local preview. It does not send data or store it on disk.
+
+## Run on macOS
 
 ```sh
-cargo run -p eidos-cli -- build examples/rust-form/Cargo.toml --target macos --out /tmp/eidos-profile
-python3 scripts/build.py macos /tmp/eidos-profile
+cargo run -p eidos-cli -- build examples/rust-form --target macos --out build/form
+python3 scripts/build.py macos build/form
+open build/form/build/Eidos.app
 ```
 
-Submit requires a nonempty name, an email containing `@`, and consent. Submission updates the local preview; it does not send data or store it on disk.
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)

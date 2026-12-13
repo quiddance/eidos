@@ -1,12 +1,12 @@
 # Eidos Browser
 
-This single-tab browser uses Eidos native controls for navigation and a Chromium native extension for page content. The address field accepts a complete URL. Choose Go to navigate; Back, Forward, Reload and Stop operate on the current page. The title and status come from Chromium events. Reload becomes available after the native page reports its URL. Closing the tab destroys its native page; opening it creates a page at the current address with fresh history.
+The [Rust toolbar](src/lib.rs) sends navigation commands to a Chromium page through a native extension. The address field accepts a complete URL. Choose Go to navigate. Back, Forward, Reload and Stop operate on the current page. The title and status come from Chromium events. Reload becomes available after the native page reports its URL. Closing the tab destroys its native page. Opening it creates a page at the current address with fresh history.
 
-The app requires a host that registers `dev.eidos.experimental.chromium.page`, version 2. It builds as an external host library on every target. The ordinary Eidos host does not include Chromium. Use the [Chromium host setup](../../experiments/chromium/README.md) to build and launch the supplied macOS or Linux X11 adapter. Linux can use Xwayland in a Wayland session. Windows, iOS, iPadOS and Android require their own engine adapters.
+The app requires a host that registers `dev.eidos.experimental.chromium.page`, version 2. The [manifest](Cargo.toml) selects an external host on every target. The ordinary Eidos host does not include Chromium. Use the [Chromium host setup](../../experiments/chromium/README.md) to build and launch the supplied macOS or Linux X11 adapter. Linux can use Xwayland in a Wayland session. Windows, iOS, iPadOS and Android require their own engine adapters.
 
-Set `EIDOS_EXPERIMENT_PAGES` to the absolute path of this example's `pages` directory to start with deterministic local content. `EIDOS_BROWSER_HOME` overrides the initial URL. Without either variable the browser opens `about:blank`.
+Set `EIDOS_EXPERIMENT_PAGES` to the absolute path of the [local pages](pages) directory to start with deterministic local content. `EIDOS_BROWSER_HOME` overrides the initial URL. Without either variable the browser opens `about:blank`.
 
-The local pages contain links, a form, a long scrolling region and a button that changes the title. Page input and scrolling belong to Chromium; the toolbar belongs to Eidos.
+The local pages contain links, a form, a long scrolling region and a button that changes the title. Page input and scrolling belong to Chromium. The toolbar belongs to Eidos.
 
 The macOS launcher stores browser data under `~/Library/Application Support/Eidos Browser/` with a separate Keychain identity. The Linux launcher uses `~/eidos-browser/profile`. Both locations are separate from the engine provider's browser profile.
 

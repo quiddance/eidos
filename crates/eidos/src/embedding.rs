@@ -12,7 +12,11 @@ pub(super) struct SnapshotHandler {
 #[derive(Clone)]
 pub struct HostIntents(Weak<RefCell<Inner>>);
 impl HostIntents {
-    /// Queue a binary intent for delivery after the current native batch.
+    /// Copies a message for the owning host to deliver after the current batch.
+    ///
+    /// Returns `false` if the surface is closing, has gone away, or the message
+    /// exceeds 1 MiB. A successful return means the message was queued. Closing
+    /// the host can still cancel delivery.
     pub fn send(&self, payload: impl AsRef<[u8]>) -> bool {
         let bytes = payload.as_ref();
         let Some(inner) = self.0.upgrade() else {
@@ -32,11 +36,37 @@ impl HostIntents {
 }
 
 impl Ui {
+    /// Returns a sender for this surface. Capture it in a button callback to
+    /// request an action from the parent app.
     pub fn host_intents(&self) -> HostIntents {
         HostIntents(Rc::downgrade(&self.inner))
     }
-    /// Register one receiver for this surface. Validate the full snapshot before
-    /// updating signals. The receiver is removed when its scope unmounts.
+    /// Receives snapshots of up to 1 MiB from the parent on the UI thread.
+    /// Decode and validate the borrowed bytes before writing any signals.
+    /// Returning an error reports failure to the host without undoing writes.
+    ///
+    /// ```
+    /// use eidos::{signal, Ui};
+    /// let mut ui = Ui::new("Details", "com.example.details", 360., 160.);
+    /// let title = signal(String::new());
+    /// let incoming = title.clone();
+    /// ui.on_snapshot(move |bytes| {
+    ///     let label = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    ///     if label.contains('\0') {
+    ///         return Err("Invalid title".into());
+    ///     }
+    ///     incoming.set(label.to_owned());
+    ///     Ok(())
+    /// });
+    /// ui.text(move || title.get());
+    /// let intents = ui.host_intents();
+    /// ui.button("Reload", move || { intents.send(b"reload"); });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the surface already has a receiver. Unmounting the owning
+    /// scope removes that receiver.
     pub fn on_snapshot(&self, receive: impl Fn(&[u8]) -> Result<(), String> + 'static) {
         let mut inner = self.inner.borrow_mut();
         assert!(

@@ -1,10 +1,17 @@
 # Tasks
 
-A Rust task manager with editable titles, completion toggles, filtering, deletion, and a scrollable list. Reverse order moves the existing native rows, preserving their controls and state. Clear completed removes matching rows and disposes their subscriptions.
+Add two tasks, edit their titles and mark one complete. Switch filters to see which rows remain visible. Reverse order moves the existing native rows, preserving their controls and state. Clear completed removes matching rows and disposes their subscriptions.
 
-```sh
-cargo run -p eidos-cli -- build examples/rust-task-manager/Cargo.toml --target macos --out /tmp/eidos-tasks
-python3 scripts/build.py macos /tmp/eidos-tasks
-```
+Follow the [visible list](src/lib.rs) while filtering and reversing tasks. For another keyed list with derived totals, see the [Accounts dashboard](../rust-dashboard/README.md).
 
 The model uses typed signals and a memo for the visible list. The keyed renderer receives a signal for each row's value. Task data lives for the current app session.
+
+## Run on macOS
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-task-manager --target macos --out build/task-manager
+python3 scripts/build.py macos build/task-manager
+open build/task-manager/build/Eidos.app
+```
+
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)

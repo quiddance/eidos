@@ -1,10 +1,15 @@
 # Eidos Layout
 
-Build the Rust application and native host:
+Resize the window and watch the right column take up the extra space. In [src/lib.rs](src/lib.rs), the left column asks for a width of 250 and the right uses `grow: 1`. The row leaves a gap of 16 between them. Change the gap or give both columns a grow factor and compare the result.
+
+See [Layout](../../docs/layout.md) for sizing rules and [Layout Lab](../rust-layout-lab/README.md) for grids and overlays.
+
+## Run on macOS
 
 ```sh
-cargo run -p eidos-cli -- build examples/rust-layout/Cargo.toml --target macos --out /tmp/eidos-layout
-python3 scripts/build.py macos /tmp/eidos-layout
+cargo run -p eidos-cli -- build examples/rust-layout --target macos --out build/layout
+python3 scripts/build.py macos build/layout
+open build/layout/build/Eidos.app
 ```
 
-Choose another target to prepare the corresponding native host.
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)

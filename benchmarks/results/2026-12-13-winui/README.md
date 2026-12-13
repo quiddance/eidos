@@ -1,6 +1,6 @@
 # WinUI surface performance, 13 December 2026
 
-The [surface benchmark](../../surfaces/README.md) ran in a Windows 11 ARM64 Parallels VM with WinUI 3 and Windows App SDK 2.6.5. Both release builds used the same Rust workloads. The original executable matches the [six-platform run](../2026-12-13-surfaces/environment.json). The new build reuses text measurements, writes only changed properties, retains ordered rows and limits repainting for moving canvas fills.
+The [surface benchmark](../../surfaces/README.md) ran in a Windows 11 ARM64 Parallels VM with WinUI 3 and Windows App SDK 2.6.5. Both release builds used the same Rust workloads. Compare the before and after columns within each mode. The original executable matches the [six-platform run](../2026-12-13-surfaces/environment.json). The new build reuses text measurements, writes only changed properties, retains ordered rows and limits repainting for moving canvas fills.
 
 ## Update time
 
@@ -31,6 +31,6 @@ The [summary](summary.json) pools both runs of each build before taking nearest-
 
 ## Profile
 
-The [stage counters](profiles.json) come from separate instrumented runs. Each pair holds elapsed nanoseconds and calls across 120 updates. Timers overlap. `Flush` includes command application and layout. `Layout` includes measurement and placement. `Xaml` covers the following call to `UpdateLayout`.
+The [stage counters](profiles.json) come from separate instrumented runs. Read each pair as `[total nanoseconds, call count]` across 120 updates. Some timers overlap, so adding the columns would count work twice. `Flush` includes command application and layout. `Layout` includes measurement and placement. `Xaml` covers the following call to `UpdateLayout`.
 
 In the original build every text measurement callback called WinUI. The optimized profile separates callbacks (`Measure`) from calls that reached WinUI (`Native`). Per embedded update, native measurements fell from 360 to 60 for resize, 280 to 20 for multiline edits and 50 to 10 for sparse labels. For opacity animation, mean time in `UpdateLayout` fell from 4.32 to 0.01 ms.

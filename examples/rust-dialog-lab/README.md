@@ -1,7 +1,17 @@
 # Dialog Lab
 
-Edit the title and message, then show a native alert or confirmation. “Cancel queued dialog” cancels before presentation and leaves its completion callback suppressed. “Chain dialogs” opens a confirmation from the alert completion, after the first presentation has finished.
+Edit the title and message, then show a native alert or confirmation. Choose "Cancel queued dialog" to withdraw the request before the alert appears. Its completion callback never runs. "Chain dialogs" opens a confirmation when you dismiss the alert.
 
-Generate it with `cargo run -p eidos-cli -- build examples/rust-dialog-lab/Cargo.toml --target macos --out build/dialog-lab/macos`, then run `python3 scripts/build.py macos build/dialog-lab/macos`. See [platform setup](../../docs/platforms.md) for other target routes.
+Compare the two cancellation buttons in [src/lib.rs](src/lib.rs). One acts on the pending handle. The other queues and cancels a request within the same button action.
 
 Read [dialogs](../../docs/dialogs.md) for ownership, callbacks, and platform availability.
+
+## Run on macOS
+
+```sh
+cargo run -p eidos-cli -- build examples/rust-dialog-lab --target macos --out build/dialog-lab
+python3 scripts/build.py macos build/dialog-lab
+open build/dialog-lab/build/Eidos.app
+```
+
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)

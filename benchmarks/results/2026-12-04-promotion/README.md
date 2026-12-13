@@ -1,8 +1,8 @@
 # Visible macOS pacing: 2026-12-04
 
-Eidos and the independent AppKit baseline both received approximately 120 display-link callbacks per second in this bounded test on the built-in ProMotion display. A separate own-window composition run also measured about 120 Hz, with one interval above 12.5 ms during expansion in each implementation. These observations do not prove that every application update reached the physical panel.
+On the Mac's built-in ProMotion display, Eidos and the AppKit baseline each received about 120 display-link callbacks per second. A separate capture of the test window measured about 120 Hz. During expansion, each implementation had one interval above 12.5 ms. The capture cannot tell us which updates reached the physical panel.
 
-Both runs use clean source revision `e084787cdd8d680aa7814a4b31bf90719b03e6a1`. Each of six workloads runs sequentially for native and Eidos, with 120 warm-up callbacks and 600 recorded callbacks per case: 7,200 records per run. The window stays visible on the built-in display and requests a fixed 120 Hz display-link range. Drawing follows normal deferred AppKit scheduling; the harness does not force synchronous display.
+Both runs use clean source revision `e084787cdd8d680aa7814a4b31bf90719b03e6a1`. Each of six workloads runs sequentially for native and Eidos, with 120 warm-up callbacks and 600 recorded callbacks per case. That gives 7,200 records per run. The window stays visible on the built-in display and requests a fixed 120 Hz display-link range. Drawing follows normal deferred AppKit scheduling. The harness does not force synchronous display.
 
 ## Update and draw durations
 
@@ -17,9 +17,9 @@ The primary run has no ScreenCaptureKit capture. Each cell below is elapsed UI-t
 | Resize viewport | 0.762 | 1.019 |
 | Replace drawing state, 100 groups | 0.029 | 0.307 |
 
-Native canvas draw callbacks are measured separately: **1.664 ms p95 native and 1.618 ms Eidos**, with 600 draw callbacks each. Do not add these percentiles to the update percentiles. This 100-group scene is smaller than the 10,000-group stress case in the [native comparison reports](../2026-12-04-followup/).
+Across 600 draw callbacks per implementation, canvas drawing took 1.664 ms p95 in AppKit and 1.618 ms in Eidos. Do not add these percentiles to the update percentiles. This 100-group scene is smaller than the 10,000-group stress case in the [native comparison reports](../2026-12-04-followup/).
 
-Updates sometimes finished after the display link's target timestamp despite taking less than 8.33 ms. Eidos had 31 such completions out of 600 small-list jumps, at most 0.306 ms late, and 15 out of 600 million-record jumps, at most 0.265 ms late. Native had one million-record jump completion 0.404 ms late. Other primary cases had none. These are target-completion observations, not counts of missed presentations; a callback may arrive with less than a full refresh period remaining.
+Updates sometimes finished after the display link's target timestamp despite taking less than 8.33 ms. Eidos had 31 such completions out of 600 small-list jumps, at most 0.306 ms late, and 15 out of 600 million-record jumps, at most 0.265 ms late. Native had one million-record jump completion 0.404 ms late. Other primary cases had none. A callback can arrive with less than a full refresh period left. Finishing late does not establish that the display skipped a frame.
 
 ## Callback cadence and window composition
 
@@ -42,7 +42,7 @@ Across all instrumented cases, adjacent-timestamp rates ranged from 119.795 to 1
 
 The built-in display advertises 120 Hz at 3456 by 2234 physical pixels, with a 1728 by 1117 logical mode and scale 2. The Apple M5 Max host runs macOS 26.5, on AC power with power mode 0. Builds use Rust 1.96.0, Swift 6.3.3, and the macOS 26.5 SDK. Source and binary hashes, power readings, and load averages are included in the environment records.
 
-Lists use native variable-height wrapped text, font size 14, padding 4, and two overscan rows. Scrolling advances four logical points per callback; jumps alternate quarter and three-quarter positions. Expansion toggles the first visible row; resizing alternates 240 and 360 points within a 360 by 480 viewport. The drawing scene uses an 800 by 600 view box. Native and Eidos use the same visible-window wrapper and workload phases.
+Lists use native variable-height wrapped text, font size 14, padding 4, and two overscan rows. Scrolling advances four logical points per callback. Jumps alternate quarter and three-quarter positions. Expansion toggles the first visible row. Resizing alternates 240 and 360 points within a 360 by 480 viewport. The drawing scene uses an 800 by 600 view box. Native and Eidos use the same visible-window wrapper and workload phases.
 
 This test covers short, scripted workloads on one Mac. It does not measure input-to-photon latency, physical scanout, long-running thermal behavior, or other platforms. The [instrument notes](instrument-notes.json) explain why preliminary Core Animation trace tables were rejected rather than treated as presentation evidence.
 
@@ -51,7 +51,7 @@ This test covers short, scripted workloads on one Mac. It does not measure input
 - Primary run: [raw comparison](uncaptured/comparison.json), [summary](uncaptured/summary.json), [environment](uncaptured/environment.json), [launch arguments](uncaptured/launch.json).
 - Own-window capture: [raw comparison](composition/comparison.json), [summary](composition/summary.json), [environment](composition/environment.json), [launch arguments](composition/launch.json).
 
-Run each command separately on a Mac with a built-in display advertising 120 Hz. Use new output directories and keep the benchmark window visible:
+Run each command separately on a Mac with a built-in display advertising 120 Hz. Use new output directories and keep the benchmark window visible.
 
 ```sh
 python3 benchmarks/native/apple/visible.py build/promotion-primary \
@@ -60,7 +60,7 @@ python3 benchmarks/native/apple/visible.py build/promotion-composition \
   --warmup 120 --samples 600 --capture-composition
 ```
 
-The capture command records only its own harness window. To recalculate a summary without running the app:
+The capture command records only its own harness window. You can recalculate the summary from the recorded samples without launching the app.
 
 ```sh
 python3 benchmarks/native/apple/summarize_visible.py \

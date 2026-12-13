@@ -1,14 +1,19 @@
 # Native workload lab
 
-On Windows, enter `100` or `1000`, then choose Apply row count. Other platforms also offer `10000` as a stress workload. Rows are actual native text controls inside a scroll area. Update one changes the first row's signal; Update all batches a write to every row. Reverse rows moves keyed controls without rebuilding them. The mount toggle removes and recreates their subscriptions and native controls.
+Choose a row count and select Apply row count. Each row mounts a native text control in a scroll area. Update one changes the first row. Update all writes to every row in a batch. Reverse rows moves the existing controls. Turn mounting off and on to recreate the controls and their subscriptions.
 
-This example does not virtualize rows. On Windows, each row creates a native container and text control, so 10000 rows would exceed the default per-process USER-handle budget. The Windows app rejects that count before creating any rows. It does not change operating-system quotas.
+The [count validator](src/lib.rs) accepts 100 or 1,000 rows on Windows. Other targets also accept 10,000. For lists that mount only the visible rows and a small margin, see [Virtual Records](../rust-virtual-records/README.md).
+
+The displayed duration covers synchronous Rust state propagation and command queuing. It excludes native command application, layout after the event, drawing, and compositor presentation. Row-effect counts show how many row observers ran.
+
+The [command-line microbenchmarks](../../benchmarks/README.md) provide repeated samples for typed state and layout. Use platform profilers to measure native rendering and presentation.
+
+## Run on macOS
 
 ```sh
-cargo run -p eidos-cli -- build examples/rust-performance-lab/Cargo.toml --target macos --out /tmp/eidos-workload
-python3 scripts/build.py macos /tmp/eidos-workload
+cargo run -p eidos-cli -- build examples/rust-performance-lab --target macos --out build/performance-lab
+python3 scripts/build.py macos build/performance-lab
+open build/performance-lab/build/Eidos.app
 ```
 
-The displayed duration covers synchronous Rust state propagation and command queuing. It excludes native command application, layout after the event, drawing, and compositor presentation. Row-effect counts show how many row observers ran. These numbers are not FPS, frame latency, or a refresh-rate guarantee.
-
-The command-line microbenchmarks provide repeated samples for typed state and layout. Use platform profilers to measure native rendering and presentation.
+[Platform setup](../../docs/platforms.md) · [All examples](../README.md)
