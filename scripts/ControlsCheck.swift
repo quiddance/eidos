@@ -14,7 +14,7 @@ import UIKit
   }
   func label(_ view: NativeView) -> String {
     #if os(macOS)
-    if let text = view as? NSTextField { return text.stringValue }
+    if let text = view as? NSTextField, !(text is NSSecureTextField) { return text.stringValue }
     if let button = view as? NSButton { return button.title }
     #else
     if let text = view as? UILabel { return text.text ?? "" }
@@ -34,6 +34,75 @@ import UIKit
     #endif
   }
   func settle() async { try? await Task.sleep(nanoseconds: 40_000_000) }
+  func checkGroupedCode() {
+    let otp = host.views.values.compactMap { $0 as? NativeOTP }.first!
+    let display = host.views.values.compactMap { $0 as? NativeOTPDisplay }.first!
+    require(display.frame.size == otp.frame.size && display.subviews.isEmpty)
+    require(display.groups.ends == otp.groups.ends)
+    #if os(macOS)
+    require(display.accessibilityRole() == .staticText && !display.acceptsFirstResponder)
+    require(display.accessibilityLabel() == "Sample to enter")
+    require(display.accessibilityValue() as? String == "0042 8761")
+    click("Change sample")
+    require(display.accessibilityValue() as? String == "6501 7382")
+    #else
+    require(display.accessibilityTraits.contains(.staticText) && !display.canBecomeFirstResponder)
+    require(display.accessibilityLabel == "Sample to enter")
+    require(display.accessibilityValue == "0042 8761")
+    click("Change sample")
+    require(display.accessibilityValue == "6501 7382")
+    #endif
+    require(otp.groups.count == 8 && !otp.masked)
+    for width: CGFloat in [272, 360] {
+      let cells = otp.groups.cells(in: CGRect(x: 0, y: 0, width: width, height: 52))
+      require(cells.count == 8 && cells.last!.maxX == width)
+      for i in 1..<8 {
+        let gap = cells[i].minX - cells[i - 1].maxX
+        require(i == 4 ? gap > 0 : gap == 0)
+      }
+    }
+    require(otp.groups.normalize(previous: "00123456", edited: "0098763456", caret: 6).0 == "00983456")
+    require(otp.groups.normalize(previous: "00123456", edited: "0013456", caret: 3).0 == "0013456")
+    require(otp.groups.normalize(previous: "0123", edited: "01x23", caret: 3).0 == "0123")
+    var command = EidosCommand()
+    command.checked = 1
+    command.index = 0b100100
+    let masked = NativeOTP(command)
+    require(masked.groups.count == 6 && masked.masked)
+    #if os(macOS)
+    require(masked.field is NSSecureTextField)
+    require(otp.field.accessibilityLabel() == "Eight-digit code")
+    let heading = host.views.values.first { label($0) == "Grouped code" } as! NSTextField
+    let original = heading.stringValue
+    heading.stringValue = "1:45"
+    host.invalidate()
+    let height = heading.cell!.cellSize(forBounds: NSRect(
+      x: 0, y: 0, width: heading.frame.width, height: .greatestFiniteMagnitude)).height
+    require(height > 0 && height <= heading.frame.height)
+    require(heading.frame.height == heading.fittingSize.height)
+    heading.stringValue = original
+    host.invalidate()
+    require(otp.frame.width == 360 && otp.frame.height == 52)
+    host.resize(CGSize(width: 312, height: 720))
+    require(otp.frame.width == 272 && otp.field.frame.size == otp.bounds.size)
+    require(display.frame.size == otp.frame.size)
+    host.resize(CGSize(width: 560, height: 720))
+    otp.field.stringValue = "00 12-3456x78"
+    host.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: otp.field))
+    #else
+    require(masked.field.isSecureTextEntry)
+    require(otp.field.accessibilityLabel == "Eight-digit code" && otp.field.inputAccessoryView != nil)
+    otp.field.text = "00 12-3456x78"
+    otp.field.sendActions(for: .editingChanged)
+    #endif
+    require(otp.value == "00123456" && !has("Code submitted"))
+    #if os(macOS)
+    require(host.control(otp.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+    #else
+    require(host.textFieldShouldReturn(otp.field))
+    #endif
+    require(otp.value.isEmpty && has("Code submitted"))
+  }
   func sliderBytes(_ min: Double, _ max: Double, _ value: Double, _ step: Double) -> Data {
     var result = Data()
     for bits in [UInt64(1), min.bitPattern, max.bitPattern, value.bitPattern, step.bitPattern] {
@@ -42,6 +111,50 @@ import UIKit
     return result
   }
   await settle()
+  checkGroupedCode()
+  #if os(macOS)
+  let clear = host.views.values.compactMap { $0 as? NSSwitch }.first!
+  let code = host.views.values.compactMap { $0 as? NSSecureTextField }.first!
+  require(clear.accessibilityLabel() == "Clear after submit" && clear.state == .on)
+  require(code.accessibilityLabel() == "Sample code")
+  func submitSample() {
+    code.stringValue = "12345678"
+    host.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: code))
+    require(code.accessibilityValue() != code.stringValue)
+    require(host.control(code, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+  }
+  #else
+  let clear = host.views.values.compactMap { $0 as? UISwitch }.first!
+  let code = host.views.values.compactMap { $0 as? UITextField }.first!
+  require(clear.accessibilityLabel == "Clear after submit" && clear.isOn)
+  require(code.accessibilityLabel == "Sample code" && code.isSecureTextEntry && code.returnKeyType == .done)
+  func submitSample() {
+    code.text = "12345678"
+    code.sendActions(for: .editingChanged)
+    require(code.accessibilityValue != code.text)
+    require(host.textFieldShouldReturn(code))
+  }
+  #endif
+  require(clear.frame.width > 0 && clear.frame.width < 100 && clear.frame.height > 0)
+  require(code.frame.height > 0 && has("Submissions: 0"))
+  submitSample()
+  require(has("Submissions: 1"))
+  #if os(macOS)
+  require(code.stringValue.isEmpty)
+  clear.state = .off
+  require(clear.sendAction(clear.action, to: clear.target))
+  #else
+  require(code.text == "")
+  clear.isOn = false
+  clear.sendActions(for: .valueChanged)
+  #endif
+  submitSample()
+  require(has("Submissions: 2"))
+  #if os(macOS)
+  require(!code.stringValue.isEmpty)
+  #else
+  require(code.text?.isEmpty == false)
+  #endif
   let slider = host.components.values.compactMap { $0.view as? BuiltinSlider }.first!
   let choice = host.components.values.compactMap { $0.view as? BuiltinChoice }.first!
   let progress = host.components.values.compactMap { $0.view as? BuiltinProgress }.first!
@@ -132,5 +245,5 @@ import UIKit
   #if !os(macOS)
   require(!progress.spinner.isAnimating)
   #endif
-  print("PASS: Controls Lab real Rust callbacks, native accessibility, keyboard/semantic bounds, revisions, unmount, progress lifecycle and registry override")
+  print("PASS: Controls Lab real Rust callbacks, compact switch, masked field, grouped code, submit, native accessibility, keyboard/semantic bounds, revisions, unmount, progress lifecycle and registry override")
 }

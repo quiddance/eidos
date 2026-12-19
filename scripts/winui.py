@@ -39,6 +39,9 @@ class Arm64:
                           '/MANIFESTINPUT:' + str(direct / 'APP.MANIFEST'),
                           direct / 'UNDOCKEDREGFREEWINRT-AUTOINITIALIZER.OBJ',
                           direct / 'WINDOWSAPPRUNTIMEAUTOINITIALIZER.OBJ'])
+            if not console:
+                manifest = Path(__file__).resolve().parents[1] / 'backends/windows/eidos.manifest'
+                flags.append('/MANIFESTINPUT:' + str(manifest))
         libs = ('windowsapp runtimeobject kernel32 user32 gdi32 gdiplus windowscodecs '
                 'comdlg32 advapi32 shell32 ole32 oleaut32 uuid shcore userenv ws2_32 ntdll '
                 'bcrypt synchronization urlmon').split()

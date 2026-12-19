@@ -25,6 +25,35 @@ int main(void) {
     g_hash_table_add(c->delivered, delivered);
     g_hash_table_insert(queue.canvases, GUINT_TO_POINTER(c->id), c);
   }
+  /* Momentum scroll can arrive without a position over a canvas. */
+  InteractionCanvas *canvas = &canvases[0];
+  GtkEventControllerMotion *motion =
+      GTK_EVENT_CONTROLLER_MOTION(gtk_event_controller_motion_new());
+  GtkEventControllerScroll *wheel = GTK_EVENT_CONTROLLER_SCROLL(
+      gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES));
+  interaction_enter(motion, 21, 34, canvas);
+  interaction_motion(motion, NAN, INFINITY, canvas);
+  g_assert_false(interaction_wheel(wheel, 1.5, -2, canvas));
+  canvas->flags = 1;
+  g_assert_true(interaction_wheel(wheel, 1.5, -2, canvas));
+  canvas->flags = 0;
+  interaction_pointer(canvas, NULL, 6, 0, NAN, NAN, 1.5, -2);
+  interaction_pointer(canvas, NULL, 6, 0, 0, 0, INFINITY, 1);
+  assert(queue.events.length == 3);
+  uint8_t expected[16];
+  interaction_float(expected, 21);
+  interaction_float(expected + 4, 34);
+  interaction_float(expected + 8, 1.5);
+  interaction_float(expected + 12, -2);
+  while (!g_queue_is_empty(&queue.events)) {
+    InteractionEvent *event = g_queue_pop_head(&queue.events);
+    assert(interaction_get(event->bytes + 8, 4) == 6);
+    assert(!memcmp(event->bytes + 32, expected, 8));
+    assert(!memcmp(event->bytes + 56, expected + 8, 8));
+    g_free(event);
+  }
+  g_object_unref(wheel);
+  g_object_unref(motion);
   for (unsigned i = 0; i < 1000; i++)
     interaction_pointer(&canvases[i % 2], NULL, 6, 0, 0, 0, 0, 1);
   assert(queue.events.length <= 256 && queue.overflow &&

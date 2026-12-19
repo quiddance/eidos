@@ -75,7 +75,7 @@ final class NativeShortcuts {
       if view is BuiltinSlider || view is BuiltinChoice { return .navigation }
       return component.keyboardState?() ?? .unknown
     }
-    return view === host.root || [3, 5].contains(host.kinds[owner] ?? 0) ? .navigation : .unknown
+    return view === host.root || [3, 5, 11, 15].contains(host.kinds[owner] ?? 0) ? .navigation : .unknown
   }
   private func context() -> (NativeView, UInt32, EidosKeyboardState, [UInt32])? {
     guard let host, !host.closed, !host.applying, !host.pumping else { return nil }

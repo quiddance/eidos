@@ -31,6 +31,8 @@ inline bool active(EidosHost *host, Object view) {
 }
 inline bool enabled(EidosHost *host, EidosHost::Node const &node) {
   for (auto *n = &node; n;) {
+    if (host->modal && n->parent == 0 && n->id != host->modal && n->overlayKind != 4)
+      return false;
     if ((n->appearance.mask & 128) && !n->appearance.enabled)
       return false;
     if (n->parent < 0)
@@ -63,7 +65,7 @@ struct Observation : std::enable_shared_from_this<Observation> {
   static bool ownerKind(uint32_t kind) {
     return kind != EIDOS_UI_COLUMN && kind != EIDOS_UI_ROW &&
            kind != EIDOS_UI_STACK && kind != EIDOS_UI_SCROLL &&
-           kind != EIDOS_UI_VIRTUAL_LIST;
+           kind != EIDOS_UI_VIRTUAL_LIST && kind != EIDOS_UI_OTP_DISPLAY;
   }
   void capture(EidosCommand const &c) {
     if (c.op == EIDOS_REQUEST_FOCUS)

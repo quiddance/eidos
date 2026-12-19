@@ -1,0 +1,19 @@
+[package]
+name = "eidos-gallery"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+eidos-catalog = { path = "../../crates/eidos-catalog" }
+eidos = { path = "../../crates/eidos" }
+eidos-story = { path = "../../crates/eidos-story" }
+
+[package.metadata.eidos]
+title = "Eidos Gallery"
+identifier = "dev.eidos.gallery"
+width = 980
+height = 720

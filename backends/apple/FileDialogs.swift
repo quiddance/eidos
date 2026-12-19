@@ -8,6 +8,15 @@ import UniformTypeIdentifiers
 
 final class FileDialogs: NSObject {
   static let limit = 16 * 1024 * 1024
+  func updateAppearance() {
+    guard let host else { return }
+    #if os(macOS)
+      current?.panel?.appearance = host.root.appearance
+    #else
+      current?.picker?.overrideUserInterfaceStyle = host.root.overrideUserInterfaceStyle
+    #endif
+  }
+
   private weak var host: EidosHost?
   private let worker = DispatchQueue(label: "dev.eidos.files")
   private var current: Request?
@@ -174,6 +183,7 @@ final class FileDialogs: NSObject {
         open.allowsMultipleSelection = false; panel = open
       } else { panel = NSSavePanel(); panel.nameFieldStringValue = name }
       request.panel = panel
+      updateAppearance()
       panel.beginSheetModal(for: window) { [weak self] response in
         guard let self, request.active else { return }
         guard response == .OK, let url = panel.url else { self.finish(request, 2, Data()); return }
@@ -295,6 +305,7 @@ final class FileDialogs: NSObject {
     private func present(_ request: Request, _ picker: UIDocumentPickerViewController) {
       guard request.active, let owner else { finish(request, 5, Data("File picker owner unavailable".utf8)); return }
       request.picker = picker; picker.delegate = self; picker.allowsMultipleSelection = false
+      updateAppearance()
       owner.present(picker, animated: true)
       picker.presentationController?.delegate = self
     }

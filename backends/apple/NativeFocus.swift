@@ -120,6 +120,7 @@ final class NativeFocus {
   }
   private func request(_ id: UInt32) {
     guard let host, active(), enabled(id), let view = host.views[id], owner(view) == id else { return }
+    if let otp = view as? NativeOTP { _ = requestNativeFocus(otp.field); return }
     #if os(macOS)
     guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
     var ancestor: NSView? = view

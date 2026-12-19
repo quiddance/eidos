@@ -21,6 +21,9 @@ final class NativeWindows {
   private static var pending: [String:Pending] = [:]
   private static var scheduled = false
   private static var activeCreations = 0
+  #if EIDOS_STORY_WATCH
+  static var canReloadStory: Bool { owners.count == 1 && activeCreations == 0 && pending.isEmpty }
+  #endif
   #if os(macOS)
   static var standaloneTermination = false
   static var mayTerminateAfterLastWindowClosed: Bool { activeCreations == 0 && !pending.keys.contains(where:{$0.hasPrefix("open:")}) }

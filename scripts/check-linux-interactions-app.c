@@ -311,6 +311,11 @@ int main(int argc, char **argv) {
     assert(g_hash_table_iter_next(&iter, NULL, &value));
     InteractionCanvas *c = value;
     move_to(c->widget);
+    // GTK can omit the pointer position on native wheel events.
+    XTestFakeButtonEvent(connection, 5, TRUE, CurrentTime);
+    XTestFakeButtonEvent(connection, 5, FALSE, CurrentTime);
+    XSync(connection, FALSE);
+    wait_prefix(host, "Pointer: Mouse Wheel");
     button(TRUE);
     wait_prefix(host, "Active contacts: 1");
     button(FALSE);

@@ -15,6 +15,11 @@ final class SystemServices {
   private var held: [() -> Void] = []
   private let preferenceNamespace: String
 
+  func updateAppearance() {
+    dialogs?.updateAppearance()
+    fileDialogs?.updateAppearance()
+  }
+
   init(host: EidosHost) {
     self.host = host
     preferenceNamespace = string(eidos_ui_identifier(host.app))

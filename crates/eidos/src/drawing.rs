@@ -350,6 +350,9 @@ unsafe fn pointer(
             if inner.dispatcher.is_closing() {
                 return Ok(());
             }
+            if inner.covered(id) && phase != PointerPhase::Cancel {
+                return Ok(());
+            }
             let Some(frame) = inner.previous.get(&id).copied() else {
                 return Ok(());
             };
@@ -358,8 +361,7 @@ unsafe fn pointer(
                 let Some(n) = inner.nodes.get(&i) else {
                     return Ok(());
                 };
-                if n.appearance.mask & 128 != 0
-                    && n.appearance.enabled == 0
+                if (n.hidden || (n.appearance.mask & 128 != 0 && n.appearance.enabled == 0))
                     && phase != PointerPhase::Cancel
                 {
                     return Ok(());

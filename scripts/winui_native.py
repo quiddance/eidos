@@ -34,7 +34,8 @@ def build(source, library, extra, external, triple):
     paths = tree.find('ItemDefinitionGroup/ClCompile/AdditionalIncludeDirectories', ns)
     paths.text = ';'.join([*map(literal, includes), paths.text])
     libs = tree.find('ItemDefinitionGroup/Link/AdditionalDependencies', ns)
-    libs.text = literal(library.resolve()) + ';' + libs.text
+    if library is not None:
+        libs.text = literal(library.resolve()) + ';' + libs.text
     group = tree.find('ItemGroup[@Label="NativeSources"]', ns)
     for index, path in enumerate(extra):
         relative = path.resolve().relative_to(source)

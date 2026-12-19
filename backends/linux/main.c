@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "system_services.h"
+#include "otp.h"
 typedef struct WakeToken WakeToken;
 typedef struct {
   WakeToken *wake;
@@ -47,6 +48,13 @@ typedef struct {
   EidosHost *host;
   GtkCssProvider *css;
   GtkOverflow overflow;
+  GtkAlign button_alignment;
+  GtkWidget *caption, *disclosure;
+  guint navigation_keys;
+  gboolean observes_button, navigation_back, context_menu, blocked, disabled;
+  guint overlay_event, overlay_action;
+  struct OverlaySurface *surface;
+  uint8_t button_state;
   GtkWidget *document;
   EidosVirtual virtual_info;
   NativeDrawing drawing;
@@ -74,11 +82,17 @@ struct EidosHost {
   void *callback_context;
   GQueue intents;
   guint callback_source;
+#ifdef EIDOS_STORY_WATCH
+  double story_offsets[2];
+  gboolean restore_story;
+#endif
   gboolean managed;
+  guint color_scheme;
   EidosUi *app;
   GtkWidget *root;
   GHashTable *nodes;
-  Node *tree;
+  Node *tree, *modal;
+  GList *surfaces;
   int applying;
   guint pending;
   gboolean settling;
@@ -162,6 +176,9 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
                            float height) {
   EidosHost *h = context;
   Node *node = lookup(h, id);
+  if (node->kind == EIDOS_UI_OTP_INPUT || node->kind == EIDOS_UI_OTP_DISPLAY)
+    return (EidosUiSize){width < 0 ? 360 : MIN(width, 360),
+                         height < 0 ? 52 : MIN(height, 52)};
   if (node->extension.measure)
     return node->extension.measure(node->extension.context, width, height);
   GtkWidget *widget = node->widget;
@@ -189,6 +206,8 @@ static void schedule(EidosHost *h);
 #include "application_windows.h"
 #include "interactions.h"
 #include "transfers.h"
+static void flush(EidosHost *h);
+#include "overlays.h"
 static void virtual_sync(Node *n);
 static gboolean deliver_callbacks(gpointer pointer) {
   WakeToken *wake = pointer;
@@ -255,6 +274,11 @@ static void layout(EidosHost *h) {
   for (size_t i = 0; i < frames.len; i++) {
     const EidosFrame *r = &frames.data[i];
     Node *n = lookup(h, r->id);
+    if (n->extension.update == control_update)
+      toolbar_resize(n->extension.context, (int)r->width);
+    if (n->kind == EIDOS_UI_ICON)
+      gtk_image_set_pixel_size(GTK_IMAGE(n->widget),
+                               MAX(1, (int)MIN(r->width, r->height)));
     if (n->parent >= 0) {
       Node *p = lookup(h, n->parent);
       if (p->kind != EIDOS_UI_SCROLL) {
@@ -279,30 +303,48 @@ static void layout(EidosHost *h) {
     if (n->kind == EIDOS_UI_VIRTUAL_LIST)
       virtual_sync(n);
   }
+  overlay_layout(h);
   if (h->tree)
     gtk_widget_allocate(h->tree->widget, (int)h->tree->frame.width,
                         (int)h->tree->frame.height, -1, NULL);
   if (!h->settling)
     schedule(h);
 }
-static void flush(EidosHost *h);
 static void changed(GtkWidget *widget, gpointer context) {
   Node *n = context;
   EidosHost *h = n->host;
   if (h->applying)
     return;
-  const char *value = n->kind == EIDOS_UI_INPUT
-                          ? gtk_editable_get_text(GTK_EDITABLE(widget))
-                          : "";
-  uint8_t checked = n->kind == EIDOS_UI_TOGGLE
-                        ? gtk_check_button_get_active(GTK_CHECK_BUTTON(widget))
-                        : 0;
-  check(h, eidos_ui_event(h->app, n->id,
-                          n->kind == EIDOS_UI_INPUT    ? EIDOS_TEXT_EDIT
-                          : n->kind == EIDOS_UI_TOGGLE ? EIDOS_TOGGLE_EDIT
-                                                       : EIDOS_CLICK,
+  gboolean input = n->kind == EIDOS_UI_SEARCH_FIELD || n->kind == EIDOS_UI_NUMBER_FIELD ||
+                   n->kind == EIDOS_UI_INPUT || n->kind == EIDOS_UI_SECURE_INPUT ||
+                   n->kind == EIDOS_UI_OTP_INPUT;
+  const char *value = input ? gtk_editable_get_text(GTK_EDITABLE(widget)) : "";
+  uint8_t checked = 0;
+  uint32_t event = input ? EIDOS_TEXT_EDIT : EIDOS_CLICK;
+  if (n->kind == EIDOS_UI_RADIO && !gtk_check_button_get_active(GTK_CHECK_BUTTON(widget)))
+    return;
+  if (n->kind == EIDOS_UI_TOGGLE) {
+    checked = gtk_check_button_get_active(GTK_CHECK_BUTTON(widget));
+    event = EIDOS_TOGGLE_EDIT;
+  } else if (n->kind == EIDOS_UI_SWITCH) {
+    checked = gtk_switch_get_active(GTK_SWITCH(widget));
+    event = EIDOS_TOGGLE_EDIT;
+  }
+  check(h, eidos_ui_event(h->app, n->id, event,
                           (EidosBytes){(const uint8_t *)value, strlen(value)},
                           checked));
+  flush(h);
+}
+static void switch_changed(GObject *object, GParamSpec *property, gpointer data) {
+  (void)property;
+  changed(GTK_WIDGET(object), data);
+}
+static void submitted(GtkWidget *widget, gpointer data) {
+  Node *n = data;
+  EidosHost *h = n->host;
+  if (h->applying || !gtk_widget_is_sensitive(widget))
+    return;
+  check(h, eidos_ui_event(h->app, n->id, EIDOS_SUBMIT, (EidosBytes){0}, 0));
   flush(h);
 }
 static void canvas_draw(GtkDrawingArea *area, cairo_t *cr, int width,
@@ -340,6 +382,122 @@ static gboolean wheel(GtkEventControllerScroll *c, double dx, double dy,
   n->viewport_pending = TRUE;
   schedule(n->host);
   return TRUE;
+}
+// GTK updates HIDDEN after emitting map. Apply the decorative override
+// once mapping has finished, including after a window is shown again.
+static gboolean hide_decoration_idle(gpointer widget) {
+  if (gtk_widget_get_mapped(widget))
+    gtk_accessible_update_state(GTK_ACCESSIBLE(widget),
+                                GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+  return G_SOURCE_REMOVE;
+}
+static void hide_decoration(GtkWidget *widget, gpointer data) {
+  (void)data;
+  GSource *source = g_idle_source_new();
+  g_source_set_callback(source, hide_decoration_idle, g_object_ref(widget),
+                        g_object_unref);
+  g_source_attach(source, g_main_context_get_thread_default());
+  g_source_unref(source);
+}
+
+static const char *symbolic_icon(const char *value) {
+  static const struct { const char *key, *name; } names[] = {
+    {"add", "list-add-symbolic"}, {"remove", "list-remove-symbolic"},
+    {"close", "window-close-symbolic"}, {"search", "system-search-symbolic"},
+    {"settings", "preferences-system-symbolic"}, {"back", "go-previous-symbolic"},
+    {"forward", "go-next-symbolic"}, {"check", "object-select-symbolic"},
+    {"disclosure-end", "pan-end-symbolic"}, {"disclosure-down", "pan-down-symbolic"},
+    {"note", "document-edit-symbolic"}, {"checklist", "view-list-symbolic"},
+    {"link", "insert-link-symbolic"},
+    {"delete", "user-trash-symbolic"}, {"more", "view-more-symbolic"}
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS(names); i++)
+    if (!strcmp(value, names[i].key))
+      return names[i].name;
+  return "image-missing-symbolic";
+}
+
+static void button_flags_changed(GtkWidget *widget, GtkStateFlags previous,
+                                 gpointer context) {
+  GtkStateFlags changed = previous ^ gtk_widget_get_state_flags(widget);
+  if (changed & (GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE |
+                 GTK_STATE_FLAG_INSENSITIVE))
+    schedule(((Node *)context)->host);
+}
+
+static void appearance(Node *n, const EidosAppearance *a);
+// Navigation belongs to the application click handler.
+static gboolean application_link(GtkLinkButton *button, gpointer data) {
+  (void)button;
+  (void)data;
+  return TRUE;
+}
+static GtkWidget *action_button(Node *n, guint role, const char *value) {
+  if (role == 1)
+    return gtk_toggle_button_new_with_label(value);
+  if (role == 2) {
+    GtkWidget *link = gtk_link_button_new_with_label("", value);
+    g_signal_connect(link, "activate-link", G_CALLBACK(application_link), NULL);
+    return link;
+  }
+  if (role != 3 && role != 4 && role != 6 && role != 7)
+    return gtk_button_new_with_label(value);
+  GtkWidget *button = gtk_button_new();
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  n->caption = gtk_label_new(value);
+  gtk_widget_set_visible(n->caption, *value != 0);
+  gtk_box_append(GTK_BOX(row), n->caption);
+  if (role == 6) {
+    n->disclosure = gtk_image_new_from_icon_name("pan-end-symbolic");
+    gtk_box_prepend(GTK_BOX(row), n->disclosure);
+  } else {
+    gtk_box_append(GTK_BOX(row), gtk_image_new_from_icon_name("pan-down-symbolic"));
+    gtk_accessible_update_property(GTK_ACCESSIBLE(button),
+                                   GTK_ACCESSIBLE_PROPERTY_HAS_POPUP, TRUE, -1);
+  }
+  gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
+  gtk_button_set_child(GTK_BUTTON(button), row);
+  return button;
+}
+static void update_overshoot(GtkSettings *settings, GParamSpec *property,
+                             GtkCssProvider *provider) {
+  (void)property;
+  const char *theme = g_getenv("GTK_THEME");
+  g_autofree char *name = NULL;
+  if (!theme || !*theme) {
+    g_object_get(settings, "gtk-theme-name", &name, NULL);
+    theme = name ? name : "";
+  }
+  g_autofree char *base = g_ascii_strdown(theme, -1);
+  gboolean contrast = strstr(base, "highcontrast") || strstr(base, "high-contrast") ||
+                      strstr(base, "-hc") || strstr(base, ":hc");
+  base[strcspn(base, "-:")] = '\0';
+  gboolean supported = !contrast && (g_str_equal(base, "yaru") ||
+                                      g_str_equal(base, "adwaita") ||
+                                      g_str_equal(base, "default"));
+  // GTK switches from 100px of overshoot to 50px on release. Cap both
+  // gradients at their release sizes while retaining the native fade.
+  const char *css = "scrolledwindow > overshoot.top, scrolledwindow > overshoot.bottom {"
+                    "background-size: 100% min(calc(3% + 0px), calc(0% + 1.5px)),"
+                    "100% min(calc(50% + 0px), calc(0% + 25px));}";
+  gtk_css_provider_load_from_data(provider, supported ? css : "", -1);
+}
+static void style_overshoot(GtkWidget *widget) {
+  if (gtk_check_version(4, 22, 0))
+    return;
+  GtkSettings *settings = gtk_widget_get_settings(widget);
+  const char *key = "eidos-overshoot";
+  GtkCssProvider *provider = g_object_get_data(G_OBJECT(settings), key);
+  if (!provider) {
+    provider = gtk_css_provider_new();
+    g_object_set_data_full(G_OBJECT(settings), key, provider, g_object_unref);
+    update_overshoot(settings, NULL, provider);
+    g_signal_connect_object(settings, "notify::gtk-theme-name",
+                            G_CALLBACK(update_overshoot), provider, 0);
+  }
+  gtk_style_context_add_provider(gtk_widget_get_style_context(widget),
+                                 GTK_STYLE_PROVIDER(provider),
+                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 }
 static void create(EidosHost *h, const EidosCommand *c) {
   g_assert(!g_hash_table_contains(h->nodes, GUINT_TO_POINTER(c->id)));
@@ -382,26 +540,85 @@ static void create(EidosHost *h, const EidosCommand *c) {
     n->widget = g_object_ref_sink(n->extension.widget);
     break;
   }
+  case EIDOS_UI_BADGE:
+    n->widget = gtk_label_new(value);
+    if (c->label.len)
+      gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                     GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    appearance(n, &(EidosAppearance){0});
+    break;
   case EIDOS_UI_TEXT:
     n->widget = gtk_label_new(value);
+    gtk_label_set_xalign(GTK_LABEL(n->widget), 0.f);
     gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
     break;
-  case EIDOS_UI_BUTTON:
-    n->widget = gtk_button_new_with_label(value);
+  case EIDOS_UI_ICON:
+    n->widget = gtk_image_new_from_icon_name(symbolic_icon(value));
+    if (c->label.len)
+      gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                     GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    else
+      g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
     break;
-  case EIDOS_UI_INPUT:
-    n->widget = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(n->widget), value);
+  case EIDOS_UI_CONTENT_BUTTON:
+    n->widget = gtk_button_new();
+    n->document = native_fixed_new();
+    gtk_widget_set_can_target(n->document, FALSE);
+    g_signal_connect_after(n->document, "map", G_CALLBACK(hide_decoration), NULL);
+    gtk_button_set_child(GTK_BUTTON(n->widget), n->document);
     gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
                                    GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
     break;
+  case EIDOS_UI_BUTTON:
+    n->widget = action_button(n, c->index, value);
+    if (c->index == 4 || c->index == 5) {
+      gtk_widget_add_css_class(lookup(h, c->parent)->widget, "linked");
+      gtk_widget_add_css_class(lookup(h, c->parent)->widget, "horizontal");
+    }
+    if (c->label.len)
+      gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                     GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    n->button_alignment =
+        gtk_widget_get_halign(gtk_button_get_child(GTK_BUTTON(n->widget)));
+    break;
+  case EIDOS_UI_OTP_DISPLAY:
+    n->widget = otp_display_new(c->index, label, value);
+    break;
+  case EIDOS_UI_SEARCH_FIELD:
+  case EIDOS_UI_NUMBER_FIELD:
+  case EIDOS_UI_INPUT:
+  case EIDOS_UI_SECURE_INPUT:
+  case EIDOS_UI_OTP_INPUT:
+    n->widget = c->kind == EIDOS_UI_OTP_INPUT ? otp_new(c->index, c->checked)
+              : c->kind == EIDOS_UI_SEARCH_FIELD ? gtk_search_entry_new()
+              : c->kind == EIDOS_UI_SECURE_INPUT && !c->checked ? gtk_password_entry_new()
+                                                 : gtk_entry_new();
+    if (c->kind == EIDOS_UI_NUMBER_FIELD)
+      gtk_entry_set_input_purpose(GTK_ENTRY(n->widget), c->index ? GTK_INPUT_PURPOSE_NUMBER : GTK_INPUT_PURPOSE_DIGITS);
+    if (c->kind == EIDOS_UI_SEARCH_FIELD)
+      g_object_set(n->widget, "placeholder-text", label, NULL);
+    gtk_editable_set_text(GTK_EDITABLE(n->widget), value);
+    if (c->kind == EIDOS_UI_OTP_INPUT)
+      gtk_editable_set_position(GTK_EDITABLE(n->widget), -1);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    break;
+  case EIDOS_UI_RADIO:
+  case EIDOS_UI_CHECKBOX:
   case EIDOS_UI_TOGGLE:
     n->widget = gtk_check_button_new_with_label(value);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(n->widget), c->checked);
     break;
+  case EIDOS_UI_SWITCH:
+    n->widget = gtk_switch_new();
+    gtk_switch_set_active(GTK_SWITCH(n->widget), c->checked);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    break;
   case EIDOS_UI_VIRTUAL_LIST:
   case EIDOS_UI_SCROLL:
     n->widget = gtk_scrolled_window_new();
+    style_overshoot(n->widget);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(n->widget),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     if (c->kind == EIDOS_UI_VIRTUAL_LIST) {
@@ -450,6 +667,15 @@ static void create(EidosHost *h, const EidosCommand *c) {
     gtk_widget_set_parent(n->widget, h->root);
   } else {
     Node *parent = lookup(h, c->parent);
+    if (c->kind == EIDOS_UI_RADIO) {
+      GtkWidget *sibling = gtk_widget_get_first_child(parent->widget);
+      for (; sibling; sibling = gtk_widget_get_next_sibling(sibling)) {
+        if (GTK_IS_CHECK_BUTTON(sibling)) {
+          gtk_check_button_set_group(GTK_CHECK_BUTTON(n->widget), GTK_CHECK_BUTTON(sibling));
+          break;
+        }
+      }
+    }
     if (parent->kind == EIDOS_UI_SCROLL)
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(parent->widget),
                                     n->widget);
@@ -457,22 +683,27 @@ static void create(EidosHost *h, const EidosCommand *c) {
       gtk_widget_set_parent(n->widget, parent->document ? parent->document
                                                         : parent->widget);
   }
-  if (c->kind >= EIDOS_UI_BUTTON && c->kind <= EIDOS_UI_TOGGLE)
-    g_signal_connect(n->widget,
-                     c->kind == EIDOS_UI_BUTTON  ? "clicked"
-                     : c->kind == EIDOS_UI_INPUT ? "changed"
-                                                 : "toggled",
-                     G_CALLBACK(changed), n);
+  if (c->kind == EIDOS_UI_BUTTON || c->kind == EIDOS_UI_CONTENT_BUTTON)
+    g_signal_connect(n->widget, "clicked", G_CALLBACK(changed), n);
+  else if (c->kind == EIDOS_UI_SEARCH_FIELD || c->kind == EIDOS_UI_NUMBER_FIELD ||
+           c->kind == EIDOS_UI_INPUT || c->kind == EIDOS_UI_SECURE_INPUT ||
+           c->kind == EIDOS_UI_OTP_INPUT)
+    g_signal_connect(n->widget, "changed", G_CALLBACK(changed), n);
+  else if (c->kind == EIDOS_UI_TOGGLE || c->kind == EIDOS_UI_RADIO || c->kind == EIDOS_UI_CHECKBOX)
+    g_signal_connect(n->widget, "toggled", G_CALLBACK(changed), n);
+  else if (c->kind == EIDOS_UI_SWITCH)
+    g_signal_connect(n->widget, "notify::active", G_CALLBACK(switch_changed), n);
 }
 static void remove_node(EidosHost *h, uint32_t id) {
   Node *n = lookup(h, id);
+  overlay_remove(n);
   transfers_remove(h->transfers,id);
   interactions_remove(h->interactions,id);
   menus_remove_node(h->menus,n);
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+  if (n->context_menu || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
       GObject *controller = g_list_model_get_item(controllers, i);
@@ -517,6 +748,8 @@ static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
     gtk_label_set_attributes(GTK_LABEL(widget), attributes);
   else if (GTK_IS_ENTRY(widget))
     gtk_entry_set_attributes(GTK_ENTRY(widget), attributes);
+  else if (GTK_IS_TEXT(widget))
+    gtk_text_set_attributes(GTK_TEXT(widget), attributes);
   else
     for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
          child = gtk_widget_get_next_sibling(child))
@@ -529,30 +762,87 @@ static void appearance(Node *n, const EidosAppearance *a) {
                                    GTK_STYLE_PROVIDER(n->css),
                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
-  GString *css = g_string_new("*{");
+  // Keep the scroll background off GTK's overshoot and undershoot nodes.
+  GString *css = g_string_new(GTK_IS_SCROLLED_WINDOW(n->widget) ? "scrolledwindow{" : "*{");
+  if (n->kind == EIDOS_UI_BADGE) {
+    g_string_append(css, "padding:2px 7px;font-size:smaller;font-weight:600;");
+    if (!(a->mask & 32)) g_string_append(css, "border-radius:999px;");
+    if (!(a->mask & 1)) g_string_append(css, "background-color:alpha(currentColor,0.12);");
+  }
   if (a->mask & 1) {
     g_string_append(css, "background-image:none;");
     append_color(css, "background-color", a->background_rgba);
   }
   if (a->mask & 2)
     append_color(css, "color", a->foreground_rgba);
+  if (n->kind == EIDOS_UI_TEXT) {
+    if ((a->mask & (1u << 20)) && !(a->mask & 2))
+      gtk_widget_add_css_class(n->widget, "error");
+    else
+      gtk_widget_remove_css_class(n->widget, "error");
+  }
   if (a->mask & 4)
     append_color(css, "border-color", a->border_rgba);
   if (a->mask & 8)
     append_number(css, "font-size", a->font_size, "px");
+  char *family = a->mask & 1024
+                     ? g_strndup((const char *)a->font_family.data, a->font_family.len)
+                     : NULL;
+  if (family) {
+    g_string_append(css, "font-family:'");
+    for (const char *p = family; *p; p = g_utf8_next_char(p))
+      g_string_append_printf(css, "\\%x ", g_utf8_get_char(p));
+    g_string_append(css, "';");
+  }
+  if (a->mask & 2048)
+    g_string_append_printf(css, "font-weight:%u;", CLAMP((a->font_weight + 50) / 100, 1u, 9u) * 100);
+  if (a->mask & 4096)
+    g_string_append(css, a->font_italic ? "font-style:italic;" : "font-style:normal;");
   if (a->mask & 16) {
     g_string_append(css, "border-style:solid;");
     append_number(css, "border-width", a->border_width, "px");
   }
   if (a->mask & 32)
     append_number(css, "border-radius", a->corner_radius, "px");
+  if (n->kind == EIDOS_UI_BUTTON || n->kind == EIDOS_UI_CONTENT_BUTTON) {
+    const char *roles[] = {"suggested-action", "flat", "destructive-action"};
+    for (unsigned i = 0; i < G_N_ELEMENTS(roles); i++) {
+      if (a->mask & (1u << (15 + i)))
+        gtk_widget_add_css_class(n->widget, roles[i]);
+      else
+        gtk_widget_remove_css_class(n->widget, roles[i]);
+    }
+    gboolean leading = n->kind == EIDOS_UI_BUTTON && (a->mask & 16384);
+    gboolean trailing = n->kind == EIDOS_UI_BUTTON && (a->mask & (1u << 19));
+    GtkWidget *label = gtk_button_get_child(GTK_BUTTON(n->widget));
+    gtk_widget_set_halign(label, trailing ? GTK_ALIGN_END :
+                                 leading ? GTK_ALIGN_START : n->button_alignment);
+    if (leading || trailing)
+      g_string_append(css, "padding-left:12px;padding-right:12px;");
+    if (!(a->mask & 1))
+      g_string_append(css, "}button.list-item:selected{background-color:alpha(@theme_selected_bg_color,0.22);");
+    if (a->mask & 8192) {
+      g_string_append(css, "}button:hover:not(:disabled):not(:active){background-image:none;");
+      append_color(css, "background-color", a->hover_background_rgba);
+    }
+  }
   g_string_append(css, "}");
   gtk_css_provider_load_from_data(n->css, css->str, css->len);
   g_string_free(css, TRUE);
-  if (n->kind >= EIDOS_UI_TEXT && n->kind <= EIDOS_UI_TOGGLE) {
+  if ((n->kind >= EIDOS_UI_TEXT && n->kind <= EIDOS_UI_TOGGLE) ||
+      n->kind == EIDOS_UI_SEARCH_FIELD || n->kind == EIDOS_UI_NUMBER_FIELD ||
+      n->kind == EIDOS_UI_BADGE || n->kind == EIDOS_UI_SECURE_INPUT) {
     PangoAttrList *attributes = NULL;
-    if (a->mask & 8) {
+    if (a->mask & (8 | 1024 | 2048 | 4096))
       attributes = pango_attr_list_new();
+    if (family)
+      pango_attr_list_insert(attributes, pango_attr_family_new(family));
+    if (a->mask & 2048)
+      pango_attr_list_insert(attributes, pango_attr_weight_new((PangoWeight)a->font_weight));
+    if (a->mask & 4096)
+      pango_attr_list_insert(attributes, pango_attr_style_new(
+          a->font_italic ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL));
+    if (a->mask & 8) {
       pango_attr_list_insert(
           attributes, pango_attr_size_new_absolute((int)MIN(
                           (double)a->font_size * PANGO_SCALE, G_MAXINT)));
@@ -561,8 +851,10 @@ static void appearance(Node *n, const EidosAppearance *a) {
     if (attributes)
       pango_attr_list_unref(attributes);
   }
+  g_free(family);
   gtk_widget_set_opacity(n->widget, a->mask & 64 ? a->opacity : 1);
-  gtk_widget_set_sensitive(n->widget, !(a->mask & 128) || a->enabled);
+  n->disabled = (a->mask & 128) && !a->enabled;
+  gtk_widget_set_sensitive(n->widget, !n->disabled && !n->blocked);
   gtk_widget_set_overflow(n->widget,
                           a->mask & 32 ? GTK_OVERFLOW_HIDDEN : n->overflow);
 }
@@ -579,6 +871,43 @@ static void node_free(gpointer pointer) {
   drawing_clear(&n->drawing);
   g_clear_object(&n->css);
   g_free(n);
+}
+// GtkSettings is shared by windows on a display. The last managed window
+// to request an override owns it until it closes or returns to system mode.
+static void set_color_scheme(EidosHost *h, guint scheme) {
+  if (!h->managed || h->color_scheme == scheme)
+    return;
+  GtkSettings *settings = gtk_widget_get_settings(h->root);
+  const char *key = "eidos-color-scheme-owners";
+  GList *owners = g_object_get_data(G_OBJECT(settings), key);
+  owners = g_list_remove(owners, h);
+  h->color_scheme = scheme;
+  if (scheme)
+    owners = g_list_prepend(owners, h);
+  g_object_set_data(G_OBJECT(settings), key, owners);
+  // gtk-interface-color-scheme reports the desktop preference. GTK chooses
+  // the controls' stylesheet from the theme name and its dark variant.
+  const char *property = "gtk-application-prefer-dark-theme";
+  if (!owners) {
+    gtk_settings_reset_property(settings, property);
+    if (g_object_get_data(G_OBJECT(settings), "eidos-base-theme")) {
+      g_object_set_data(G_OBJECT(settings), "eidos-base-theme", NULL);
+      gtk_settings_reset_property(settings, "gtk-theme-name");
+    }
+    return;
+  }
+  gboolean dark = ((EidosHost *)owners->data)->color_scheme == 2;
+  // Some desktops pin a variant such as Yaru-dark as the theme itself.
+  char *name = NULL;
+  g_object_get(settings, "gtk-theme-name", &name, NULL);
+  if (name && (g_str_has_suffix(name, "-dark") ||
+               g_str_has_suffix(name, "-light"))) {
+    *strrchr(name, '-') = '\0';
+    g_object_set_data(G_OBJECT(settings), "eidos-base-theme", GINT_TO_POINTER(1));
+    g_object_set(settings, "gtk-theme-name", name, NULL);
+  }
+  g_free(name);
+  g_object_set(settings, property, dark, NULL);
 }
 static void flush(EidosHost *h) {
   if (h->closed || h->settling)
@@ -598,8 +927,13 @@ static void flush(EidosHost *h) {
       h->applying = 0;
       break;
     }
+    guint scheme = h->color_scheme;
     for (size_t i = 0; i < batch.len; i++) {
       const EidosCommand *c = &batch.data[i];
+      if (c->op == EIDOS_SET_COLOR_SCHEME) {
+        scheme = c->kind;
+        continue;
+      }
       if (c->op == EIDOS_HOST_INTENT) {
         g_queue_push_tail(&h->intents, g_bytes_new(c->text.data, c->text.len));
         schedule_callbacks(h);
@@ -619,6 +953,8 @@ static void flush(EidosHost *h) {
         menus_command(h->menus,c); continue;
       }
       if (c->op == EIDOS_SHORTCUT_UPSERT || c->op == EIDOS_SHORTCUT_REMOVE) {
+        if (h->modal && GTK_IS_WINDOW(h->modal->surface->container))
+          overlay_inline(h->modal);
         if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
         shortcuts_command(h->shortcuts, c); continue;
       }
@@ -636,6 +972,7 @@ static void flush(EidosHost *h) {
       }
       if (c->op == EIDOS_CREATE) {
         create(h, c);
+        if (h->modal && c->parent == 0) overlay_block(lookup(h, c->id));
         continue;
       }
       if (c->op == EIDOS_REMOVE) {
@@ -643,6 +980,102 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_PRESENT_OVERLAY) { overlay_present(n, c); continue; }
+      if (c->op == EIDOS_BIND_CONTEXT_MENU) { overlay_bind(n); continue; }
+      if (c->op == EIDOS_SET_VISIBLE) {
+        gtk_widget_set_visible(n->widget, c->checked);
+        continue;
+      }
+      if (c->op == EIDOS_NAVIGATION_BACK) {
+        n->navigation_back = TRUE;
+        continue;
+      }
+      if (c->op == EIDOS_SET_ACTION_STATE) {
+        if (c->index == 2) {
+          if (n->disclosure)
+            gtk_image_set_from_icon_name(GTK_IMAGE(n->disclosure),
+                                         c->checked ? "pan-down-symbolic" : "pan-end-symbolic");
+          gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget),
+                                      GTK_ACCESSIBLE_STATE_EXPANDED, !!c->checked, -1);
+        } else if (GTK_IS_TOGGLE_BUTTON(n->widget))
+          gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(n->widget), c->checked);
+        else if (GTK_IS_LINK_BUTTON(n->widget))
+          gtk_link_button_set_visited(GTK_LINK_BUTTON(n->widget), c->checked);
+        else if (c->index == 0)
+          gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_PRESSED,
+                                      c->checked ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+        else
+          gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                         c->checked ? "Visited link" : "Link", -1);
+        continue;
+      }
+      if (c->op == EIDOS_SET_MARK) {
+        gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(n->widget), c->index == 2);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(n->widget), c->index == 1);
+        continue;
+      }
+      if (c->op == EIDOS_BIND_NAVIGATION_KEYS) {
+        if (h->modal && GTK_IS_WINDOW(h->modal->surface->container))
+          overlay_inline(h->modal);
+        if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
+        n->navigation_keys = c->index;
+        continue;
+      }
+      if (c->op == EIDOS_SET_ITEM_INFO) {
+        char *name = text(c->label);
+        GtkAccessible *item = GTK_ACCESSIBLE(n->widget);
+        gtk_accessible_update_property(item, GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+        g_free(name);
+        if (c->index == 2)
+          gtk_accessible_update_state(item, GTK_ACCESSIBLE_STATE_EXPANDED, !!c->checked, -1);
+        else
+          gtk_accessible_reset_state(item, GTK_ACCESSIBLE_STATE_EXPANDED);
+        continue;
+      }
+      if (c->op == EIDOS_SET_LIST_ITEM) {
+        gtk_widget_add_css_class(n->widget, "flat");
+        gtk_widget_add_css_class(n->widget, "list-item");
+        if (c->checked)
+          gtk_widget_set_state_flags(n->widget, GTK_STATE_FLAG_SELECTED, FALSE);
+        else
+          gtk_widget_unset_state_flags(n->widget, GTK_STATE_FLAG_SELECTED);
+        gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_SELECTED, !!c->checked, -1);
+        continue;
+      }
+      if (c->op == EIDOS_SET_TOOLTIP) {
+        char *tip = text(c->text);
+        gtk_widget_set_tooltip_text(n->widget, c->text.len ? tip : NULL);
+        g_free(tip);
+        continue;
+      }
+      if (c->op == EIDOS_SET_FIELD_INFO) {
+        char *label = text(c->label), *help = text(c->text);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+            GTK_ACCESSIBLE_PROPERTY_LABEL, label, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, help ? help : "",
+            GTK_ACCESSIBLE_PROPERTY_REQUIRED, c->index != 0, -1);
+        gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_INVALID,
+            c->checked ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
+        if (c->checked) gtk_widget_add_css_class(n->widget, "error");
+        else gtk_widget_remove_css_class(n->widget, "error");
+        g_free(label);
+        g_free(help);
+        continue;
+      }
+      if (c->op == EIDOS_OBSERVE_BUTTON) {
+        if (!n->observes_button) {
+          n->observes_button = TRUE;
+          n->button_state = UINT8_MAX;
+          g_signal_connect(n->widget, "state-flags-changed",
+                           G_CALLBACK(button_flags_changed), n);
+          schedule(h);
+        }
+        continue;
+      }
+      if (c->op == EIDOS_ENABLE_SUBMIT) {
+        g_signal_handlers_disconnect_by_func(n->widget, G_CALLBACK(submitted), n);
+        g_signal_connect(n->widget, "activate", G_CALLBACK(submitted), n);
+        continue;
+      }
       if (c->op == EIDOS_SET_EXTENSION) {
         if (!n->extension.update)
           g_error("Unknown native extension");
@@ -678,18 +1111,33 @@ static void flush(EidosHost *h) {
         gtk_widget_insert_after(n->widget, parent, previous);
         continue;
       }
-      if (c->op == EIDOS_SET_BOOL)
-        gtk_check_button_set_active(GTK_CHECK_BUTTON(n->widget), c->checked);
-      else if (c->op == EIDOS_SET_TEXT) {
+      if (c->op == EIDOS_SET_BOOL) {
+        if (n->kind == EIDOS_UI_SWITCH)
+          gtk_switch_set_active(GTK_SWITCH(n->widget), c->checked);
+        else
+          gtk_check_button_set_active(GTK_CHECK_BUTTON(n->widget), c->checked);
+      } else if (c->op == EIDOS_SET_TEXT) {
         char *value = text(c->text);
         switch (n->kind) {
+        case EIDOS_UI_BADGE:
         case EIDOS_UI_TEXT:
           gtk_label_set_text(GTK_LABEL(n->widget), value);
           break;
         case EIDOS_UI_BUTTON:
-          gtk_button_set_label(GTK_BUTTON(n->widget), value);
+          if (n->caption) {
+            gtk_label_set_text(GTK_LABEL(n->caption), value);
+            gtk_widget_set_visible(n->caption, *value != 0);
+          } else
+            gtk_button_set_label(GTK_BUTTON(n->widget), value);
           break;
+        case EIDOS_UI_OTP_DISPLAY:
+          otp_display_update(n->widget, value);
+          break;
+        case EIDOS_UI_SEARCH_FIELD:
+        case EIDOS_UI_NUMBER_FIELD:
         case EIDOS_UI_INPUT:
+        case EIDOS_UI_SECURE_INPUT:
+        case EIDOS_UI_OTP_INPUT:
           if (!g_str_equal(gtk_editable_get_text(GTK_EDITABLE(n->widget)),
                            value))
             gtk_editable_set_text(GTK_EDITABLE(n->widget), value);
@@ -701,6 +1149,9 @@ static void flush(EidosHost *h) {
         g_free(value);
       }
     }
+    // Changing GtkSettings can synchronously invalidate Rust measurements.
+    // Finish reading the borrowed command batch first.
+    set_color_scheme(h, scheme);
     layout(h);
     h->applying = 0;
     if (pass == 63)
@@ -755,6 +1206,17 @@ static gboolean pump(gpointer context) {
   g_hash_table_iter_init(&it, h->nodes);
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *n = item;
+    if (n->observes_button) {
+      GtkStateFlags flags = gtk_widget_get_state_flags(n->widget);
+      uint8_t state = flags & GTK_STATE_FLAG_INSENSITIVE ? 4 :
+                      ((flags & GTK_STATE_FLAG_PRELIGHT ? 1 : 0) |
+                       (flags & GTK_STATE_FLAG_ACTIVE ? 2 : 0));
+      if (state != n->button_state) {
+        n->button_state = state;
+        check(h, eidos_ui_event(h->app, n->id, EIDOS_BUTTON_STATE,
+                                (EidosBytes){0}, state));
+      }
+    }
     if (n->viewport_pending)
       g_array_append_val(ids, n->id);
   }
@@ -797,6 +1259,26 @@ typedef struct {
   GtkWidgetClass parent;
 } EidosRootClass;
 G_DEFINE_TYPE(EidosRoot, eidos_root, GTK_TYPE_WIDGET)
+#ifdef EIDOS_STORY_WATCH
+static gint descending_ids(gconstpointer a, gconstpointer b);
+static void story_scroll(EidosHost *host, double offsets[2], gboolean restore) {
+  GList *ids = g_list_sort(g_hash_table_get_keys(host->nodes), descending_ids);
+  unsigned index = 0;
+  for (GList *item = g_list_last(ids); item && index < 2; item = item->prev) {
+    Node *node = g_hash_table_lookup(host->nodes, item->data);
+    if (node->kind != EIDOS_UI_SCROLL)
+      continue;
+    GtkAdjustment *adjustment =
+        gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(node->widget));
+    if (restore)
+      gtk_adjustment_set_value(adjustment, offsets[index]); // GTK clamps to page bounds.
+    else
+      offsets[index] = gtk_adjustment_get_value(adjustment);
+    ++index;
+  }
+  g_list_free(ids);
+}
+#endif
 static void root_allocate(GtkWidget *widget, int width, int height,
                           int baseline) {
   (void)width;
@@ -805,6 +1287,12 @@ static void root_allocate(GtkWidget *widget, int width, int height,
   EidosRoot *r = (EidosRoot *)widget;
   if (r->host)
     layout(r->host);
+#ifdef EIDOS_STORY_WATCH
+  if (r->host && r->host->restore_story && width > 0 && height > 0) {
+    r->host->restore_story = FALSE;
+    story_scroll(r->host, r->host->story_offsets, TRUE);
+  }
+#endif
 }
 static void root_measure(GtkWidget *widget, GtkOrientation orientation,
                          int size, int *min, int *natural, int *minbase,
@@ -839,6 +1327,34 @@ static void eidos_root_class_init(EidosRootClass *cls) {
   GTK_WIDGET_CLASS(cls)->measure = root_measure;
   GTK_WIDGET_CLASS(cls)->snapshot = root_snapshot;
   G_OBJECT_CLASS(cls)->dispose = root_dispose;
+}
+static gboolean navigation_key(GtkEventControllerKey *controller, guint keyval, guint code,
+                               GdkModifierType state, gpointer data) {
+  (void)controller; (void)code;
+  EidosHost *h = ((EidosRoot *)data)->host;
+  if (h && h->modal && (keyval == GDK_KEY_Escape ||
+      (keyval == GDK_KEY_Left && (state & GDK_ALT_MASK)))) {
+    overlay_emit(h->modal, EIDOS_DISMISS_OVERLAY);
+    return TRUE;
+  }
+  if (!h || keyval != GDK_KEY_Left ||
+      (state & gtk_accelerator_get_default_mod_mask()) != GDK_ALT_MASK) return FALSE;
+  GHashTableIter it;
+  gpointer item;
+  GtkWidget *target = NULL;
+  int deepest = -1;
+  g_hash_table_iter_init(&it, h->nodes);
+  while (g_hash_table_iter_next(&it, NULL, &item)) {
+    Node *n = item;
+    if (!n->navigation_back || !gtk_widget_get_mapped(n->widget) ||
+        !gtk_widget_is_sensitive(n->widget)) continue;
+    int depth = 0;
+    for (GtkWidget *v = n->widget; v; v = gtk_widget_get_parent(v)) ++depth;
+    if (depth > deepest) { deepest = depth; target = n->widget; }
+  }
+  if (!target) return FALSE;
+  g_signal_emit_by_name(target, "clicked");
+  return TRUE;
 }
 static void eidos_root_init(EidosRoot *root) { (void)root; }
 static void metrics_changed(GObject *object, GParamSpec *property,
@@ -886,6 +1402,9 @@ int eidos_host_destroy(EidosHost *h) {
   menus_close(h->menus); h->menus=NULL;
   shortcuts_close(h->shortcuts); h->shortcuts = NULL;
   focus_close(h->focus); h->focus = NULL;
+  g_signal_handlers_disconnect_by_func(gtk_widget_get_settings(h->root),
+                                       metrics_changed, h->root);
+  set_color_scheme(h, 0);
   environment_close(h->environment); h->environment = NULL;
   images_close(h->images); h->images = NULL;
   services_close(h->services);
@@ -1019,6 +1538,9 @@ static EidosHost *host_create_internal(EidosUi *app, EidosNativeRegistry *regist
   h->wake->context = g_main_context_ref_thread_default();
   h->root = g_object_ref_sink(g_object_new(eidos_root_get_type(), NULL));
   ((EidosRoot *)h->root)->host = h;
+  GtkEventController *navigation = gtk_event_controller_key_new();
+  g_signal_connect(navigation, "key-pressed", G_CALLBACK(navigation_key), h->root);
+  gtk_widget_add_controller(h->root, navigation);
   g_signal_connect(h->root,"notify::root",G_CALLBACK(window_capabilities),h);
   h->services = services_create(app, gtk_widget_get_display(h->root),
                                  h->wake->context, wake_schedule, services_ready, services_window, h->wake);
@@ -1131,17 +1653,76 @@ static void activate(GtkApplication *application,gpointer context) {
   else { GtkWindow *window=gtk_application_get_active_window(application); if(window) gtk_window_present(window); }
 }
 #ifndef EIDOS_EXTERNAL_HOST
+#ifdef EIDOS_STORY_WATCH
+static gboolean story_poll(gpointer context) {
+  GList *windows = gtk_application_get_windows(GTK_APPLICATION(context));
+  if (!windows || windows->next || window_source || g_main_depth() > 1)
+    return G_SOURCE_CONTINUE;
+  GtkWindow *window = windows->data;
+  EidosHost *old = g_object_get_data(G_OBJECT(window), "eidos");
+  if (!old || old->closed || old->applying || old->settling || old->pumping ||
+      eidos_ui_window_token(old->app))
+    return G_SOURCE_CONTINUE;
+  EidosUi *app = eidos_story_poll();
+  if (!app)
+    return G_SOURCE_CONTINUE;
+
+  EidosNativeRegistry *registry = eidos_native_registry_create();
+  eidos_register_application_extensions(registry);
+  EidosHost *host = host_create_internal(app, registry, TRUE);
+  story_scroll(old, host->story_offsets, FALSE);
+  host->restore_story = TRUE;
+  // Release the managed host while its root is attached so it disconnects
+  // window handlers, but relinquish ownership of the window first.
+  g_object_steal_data(G_OBJECT(window), "eidos");
+  eidos_host_destroy(old);
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_vexpand(host->root, TRUE);
+  gtk_box_append(GTK_BOX(box), host->root);
+  gtk_window_set_child(window, box);
+  g_signal_connect(window, "notify::is-active", G_CALLBACK(active_changed), host);
+  g_object_set_data_full(G_OBJECT(window), "eidos", host, dispose);
+  eidos_host_lifecycle(host, EIDOS_LAUNCH);
+  if (gtk_window_is_active(window))
+    eidos_host_lifecycle(host, EIDOS_ACTIVATE);
+  return G_SOURCE_CONTINUE;
+}
+#endif
+static void prefer_parallels_renderer(void) {
+  const char *display = g_getenv("WAYLAND_DISPLAY");
+  const char *backend = g_getenv("GDK_BACKEND");
+  if (g_getenv("GSK_RENDERER") || !display || !*display ||
+      (backend && !g_str_equal(backend, "wayland") &&
+       !g_str_has_prefix(backend, "wayland,")))
+    return;
+
+  // On Parallels ARM, virgl can stall presentation of transient Wayland surfaces.
+  char *product;
+  if (g_file_get_contents("/sys/class/dmi/id/product_name", &product, NULL, NULL)) {
+    if (g_str_equal(g_strstrip(product), "Parallels ARM Virtual Machine"))
+      g_setenv("GSK_RENDERER", "cairo", FALSE);
+    g_free(product);
+  }
+}
+
 int main(int argc, char **argv) {
+  prefer_parallels_renderer();
   gtk_init();
   EidosUi *application = eidos_app_create();
   if (!application)
     return 1;
   char *identifier = text(eidos_ui_identifier(application));
-  GtkApplication *app = gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
+  GtkApplication *app = gtk_application_new(identifier, (GApplicationFlags)0);
   g_free(identifier);
   application_manager=app;
   g_signal_connect(app,"activate",G_CALLBACK(activate),&application);
+#ifdef EIDOS_STORY_WATCH
+  guint watch = g_timeout_add(200, story_poll, app);
+#endif
   int result=g_application_run(G_APPLICATION(app),argc,argv);
+#ifdef EIDOS_STORY_WATCH
+  g_source_remove(watch);
+#endif
   if(application) eidos_ui_destroy(application);
   eidos_windows_shutdown();
   application_manager=NULL;

@@ -46,6 +46,7 @@ int main(void) {
   char *identifier=text(eidos_ui_identifier(host->app));GtkApplication *app=gtk_application_new(identifier,G_APPLICATION_NON_UNIQUE);g_free(identifier);
   g_assert(g_application_register(G_APPLICATION(app),NULL,NULL));activate(app,host);GtkWindow *window=gtk_application_get_windows(app)->data;settle();
   Node *label=find(host,EIDOS_UI_TEXT,"Tasks"),*button=find(host,EIDOS_UI_BUTTON,"Add task"),*draft=find(host,EIDOS_UI_INPUT,"");
+  g_assert_cmpfloat(gtk_label_get_xalign(GTK_LABEL(label->widget)), ==, 0.f);
   EidosUiSize original=measure(host,label->id,-1,-1);GdkRGBA original_color;gtk_style_context_get_color(gtk_widget_get_style_context(label->widget),&original_color);
   GtkOverflow original_overflow=gtk_widget_get_overflow(label->widget);
   EidosAppearance style={.mask=255,.background_rgba=0x224466ff,.foreground_rgba=0xfefdfcff,.border_rgba=0xff4400ff,.font_size=28,.border_width=3,.corner_radius=9,.opacity=.6f,.enabled=1};

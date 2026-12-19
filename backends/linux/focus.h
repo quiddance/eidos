@@ -38,7 +38,8 @@ static void focus_changed(GObject *object, GParamSpec *property, gpointer contex
   focus_mark(context);
 }
 static void focus_bind(EidosFocus *focus) {
-  GtkRoot *root = gtk_widget_get_root(focus->host->root);
+  Node *modal = focus->host->modal;
+  GtkRoot *root = gtk_widget_get_root(modal ? modal->widget : focus->host->root);
   GtkWindow *window = root && GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
   if (window == focus->window) return;
   if (focus->window) {
@@ -92,7 +93,7 @@ static void focus_drain(EidosFocus *focus) {
     focus->request = 0;
     Node *node = g_hash_table_lookup(focus->host->nodes, GUINT_TO_POINTER(id));
     if (focus->window && gtk_window_is_active(focus->window) && node && focus_owner_kind(node->kind) && gtk_widget_is_sensitive(node->widget) &&
-        gtk_widget_get_mapped(node->widget) && gtk_widget_is_ancestor(node->widget, focus->host->root)) {
+        gtk_widget_get_mapped(node->widget) && gtk_widget_is_ancestor(node->widget, focus->host->modal ? focus->host->modal->widget : focus->host->root)) {
       if (node->extension.request_focus) node->extension.request_focus(node->extension.context);
       else gtk_widget_grab_focus(node->widget);
     }

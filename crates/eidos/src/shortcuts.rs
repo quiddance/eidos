@@ -299,6 +299,7 @@ pub unsafe extern "C" fn eidos_ui_shortcut(app: *mut Ui, invocation: Bytes) -> i
                 || !registration.active.get()
                 || registration.revision.get() != revision
                 || !inner.nodes.contains_key(&registration.parent)
+                || inner.blocked(registration.parent)
                 || !inner
                     .shortcuts
                     .entries

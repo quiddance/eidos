@@ -172,9 +172,15 @@ impl NativeExtension for SliderExtension {
         Ok((revision, value))
     }
 }
-struct ChoiceExtension;
-impl NativeExtension for ChoiceExtension {
-    const NAME: &'static str = "dev.eidos.choice";
+struct ChoiceExtension<const KIND: u8>;
+impl<const KIND: u8> NativeExtension for ChoiceExtension<KIND> {
+    const NAME: &'static str = match KIND {
+        0 => "dev.eidos.choice",
+        1 => "dev.eidos.segmented",
+        2 => "dev.eidos.tabs",
+        3 => "dev.eidos.toolbar",
+        _ => panic!("unknown choice control"),
+    };
     const VERSION: u32 = 1;
     type Properties = (u64, ChoiceState);
     type Event = (u64, u32);
@@ -225,6 +231,27 @@ impl NativeExtension for ProgressExtension {
         Err("progress has no user events".into())
     }
 }
+/// A command in a responsive native toolbar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolbarAction {
+    key: String,
+    label: String,
+    group: String,
+}
+impl ToolbarAction {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            group: String::new(),
+        }
+    }
+    pub fn group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
+    }
+}
+
 impl Ui {
     pub fn slider(&mut self, label: impl Into<String>, state: Signal<SliderState>) -> Element {
         let revision = Rc::new(RefCell::new(Revision::default()));
@@ -256,13 +283,99 @@ impl Ui {
         )
     }
     pub fn choice(&mut self, label: impl Into<String>, state: Signal<ChoiceState>) -> Element {
+        self.single_choice::<0>(label, state)
+    }
+
+    /// Shows a short row of mutually exclusive, named options. Selection
+    /// uses the same stable keys and revision checks as [Ui::choice].
+    pub fn segmented_control(
+        &mut self,
+        label: impl Into<String>,
+        state: Signal<ChoiceState>,
+    ) -> Element {
+        self.single_choice::<1>(label, state)
+    }
+
+    /// The platform selector for peer views. Use [Ui::tab_view] for retained pages.
+    pub fn tabs(&mut self, label: impl Into<String>, state: Signal<ChoiceState>) -> Element {
+        self.single_choice::<2>(label, state)
+    }
+
+    /// Groups adjacent actions and sends the stable key of the invoked command.
+    pub fn toolbar(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> Vec<ToolbarAction> + 'static,
+        mut invoke: impl FnMut(String) + 'static,
+    ) -> Element {
+        let model = memo(move || {
+            let mut items = Vec::new();
+            let mut previous = None;
+            let actions = read();
+            let keys: BTreeSet<_> = actions.iter().map(|a| a.key.clone()).collect();
+            let mut separators = (0..)
+                .map(|i| format!("separator-{i}"))
+                .filter(|key| !keys.contains(key));
+            for item in actions {
+                assert!(!item.label.trim().is_empty(), "invalid toolbar action");
+                if previous.as_ref().is_some_and(|group| group != &item.group) {
+                    items.push(Choice {
+                        key: separators.next().unwrap(),
+                        label: String::new(),
+                    });
+                }
+                previous = Some(item.group);
+                items.push(Choice {
+                    key: item.key,
+                    label: item.label,
+                });
+            }
+            ChoiceState {
+                items,
+                selected: None,
+            }
+        });
+        let revision = Rc::new(RefCell::new(Revision::default()));
+        let observed = revision.clone();
+        let source = model.clone();
+        self.native::<ChoiceExtension<3>>(
+            label,
+            move || {
+                let state = source.get();
+                let rev = observed.borrow_mut().observe(&state.items);
+                (rev, state)
+            },
+            move |(rev, index)| {
+                let state = model.get();
+                if rev != revision.borrow_mut().observe(&state.items) {
+                    return;
+                }
+                if let Some(item) = state
+                    .items
+                    .get(index as usize)
+                    .filter(|v| !v.label.is_empty())
+                {
+                    invoke(item.key.clone());
+                }
+            },
+        )
+    }
+
+    fn single_choice<const KIND: u8>(
+        &mut self,
+        label: impl Into<String>,
+        state: Signal<ChoiceState>,
+    ) -> Element {
         let revision = Rc::new(RefCell::new(Revision::default()));
         let read = state.clone();
         let observed = revision.clone();
-        self.native::<ChoiceExtension>(
+        self.native::<ChoiceExtension<KIND>>(
             label,
             move || {
-                let state = read.get();
+                let mut state = read.get();
+                if KIND == 2 && state.selected.is_none() {
+                    state.selected = state.items.first().map(|i| i.key.clone());
+                }
                 let revision = observed.borrow_mut().observe(&state.items);
                 (revision, state)
             },
@@ -295,6 +408,31 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn toolbar_preserves_repeated_actions_and_rejects_stale_or_separator_events() {
+        let mut ui = Ui::new("Toolbar", "dev.test.toolbar", 320., 180.);
+        let actions = signal(vec![
+            ToolbarAction::new("separator-0", "New"),
+            ToolbarAction::new("send", "Send").group("Share"),
+        ]);
+        let read = actions.clone();
+        let calls = signal(Vec::new());
+        let write = calls.clone();
+        let bar = ui.toolbar(
+            "Commands",
+            move || read.get(),
+            move |key| write.update(|v| v.push(key)),
+        );
+        for index in [0, 1, 2, 2, 3] {
+            assert_eq!(send(&mut ui, bar.id, &choice_event(1, index)), 1);
+        }
+        assert_eq!(calls.get(), ["separator-0", "send", "send"]);
+        actions.update(|v| v.reverse());
+        assert_eq!(send(&mut ui, bar.id, &choice_event(1, 0)), 1);
+        assert_eq!(calls.get().len(), 3);
+        assert_eq!(send(&mut ui, bar.id, &choice_event(2, 0)), 1);
+        assert_eq!(calls.get().last().unwrap(), "send");
+    }
     fn slider() -> SliderState {
         SliderState {
             min: -1.,
@@ -340,6 +478,36 @@ mod tests {
         ]
         .concat()
     }
+    #[test]
+    fn segments_keep_the_key_and_ignore_retired_or_disabled_actions() {
+        let mut ui = Ui::new("View", "org.test.segments", 400., 120.);
+        let model = signal(choices());
+        let element = ui.segmented_control("View", model.clone());
+        assert_eq!(
+            ui.inner
+                .borrow()
+                .pending
+                .iter()
+                .find(|c| c.id == element.id)
+                .unwrap()
+                .native_extension
+                .as_ref()
+                .unwrap()
+                .name,
+            "dev.eidos.segmented"
+        );
+        assert_eq!(send(&mut ui, element.id, &choice_event(1, 1)), 1);
+        assert_eq!(model.get().selected.as_deref(), Some("b"));
+        model.update(|m| m.items.reverse());
+        assert_eq!(send(&mut ui, element.id, &choice_event(1, 1)), 1);
+        assert_eq!(model.get().selected.as_deref(), Some("b"));
+        assert_eq!(send(&mut ui, element.id, &choice_event(2, 1)), 1);
+        assert_eq!(model.get().selected.as_deref(), Some("a"));
+        element.style(|| style! {enabled: false});
+        assert_eq!(send(&mut ui, element.id, &choice_event(2, 0)), 1);
+        assert_eq!(model.get().selected.as_deref(), Some("a"));
+    }
+
     #[test]
     fn slider_snap_endpoints_limits_and_binary() {
         let state = SliderState {
@@ -400,7 +568,7 @@ mod tests {
     }
     #[test]
     fn choice_contract_rejects_ambiguous_or_unbounded_models() {
-        let bytes = ChoiceExtension::encode(&(3, choices()));
+        let bytes = ChoiceExtension::<0>::encode(&(3, choices()));
         assert_eq!(
             &bytes[..16],
             &[
@@ -432,9 +600,9 @@ mod tests {
             selected: None,
         };
         assert!(state.validate().is_err());
-        assert!(ChoiceExtension::decode_event(&[0; 13]).is_err());
+        assert!(ChoiceExtension::<0>::decode_event(&[0; 13]).is_err());
         assert_eq!(
-            ChoiceExtension::encode(&(
+            ChoiceExtension::<0>::encode(&(
                 1,
                 ChoiceState {
                     items: vec![],

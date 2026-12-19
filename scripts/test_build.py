@@ -15,6 +15,18 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 class BuildTests(unittest.TestCase):
+    def test_device_entitlements_use_exact_app_id_without_copying_profile_grants(self):
+        profile = {'ApplicationIdentifierPrefix': ['PREFIX'], 'Entitlements': {
+            'application-identifier': 'PREFIX.org.example.*',
+            'com.apple.developer.team-identifier': 'TEAM',
+            'get-task-allow': True,
+        }}
+        signed = build.device_entitlements(profile, 'org.example.gallery', {'user-grant': True})
+        self.assertEqual(signed, {'application-identifier': 'PREFIX.org.example.gallery',
+                                  'com.apple.developer.team-identifier': 'TEAM', 'user-grant': True})
+        with self.assertRaisesRegex(ValueError, 'application-identifier'):
+            build.device_entitlements(profile, 'org.example.gallery', {'application-identifier': 'PREFIX.org.example.other'})
+
     def test_apple_application_bundle_layout(self):
         for target, executable, plist in [
             ('macos', 'Contents/MacOS/Eidos', 'Contents/Info.plist'),

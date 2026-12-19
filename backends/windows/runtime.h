@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -15,6 +16,9 @@ struct EidosInput;
 struct EidosServices;
 struct NativeDrawing;
 struct Environment;
+namespace eidos_otp {
+struct Code;
+}
 namespace eidos_images {
 struct Pool;
 }
@@ -28,7 +32,21 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     int32_t parent = -1;
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
-    bool disabled = false;
+    bool disabled = false, navigationBack = false, listSelected = false;
+    bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
+    uint32_t navigationKeys{};
+    uint32_t overlayKind{};
+    int32_t opener = -1;
+    controls::Border shield{nullptr};
+    controls::Flyout flyout{nullptr};
+    controls::ContentDialog dialog{nullptr};
+    xaml::UIElement previousFocus{nullptr};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer{nullptr};
+    controls::FontIcon disclosure{nullptr};
+    controls::TextBlock caption{nullptr};
+    bool buttonObserved = false, buttonPending = false, buttonContent = false;
+    uint8_t buttonState = UINT8_MAX;
+    std::shared_ptr<eidos_otp::Code> otp;
     xaml::FrameworkElement mounted() const {
       if (decoration)
         return decoration;
@@ -44,6 +62,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     float measuredWidth{};
     EidosUiSize natural{};
     EidosAppearance appearance{};
+    std::string fontFamily;
     EidosVirtual metrics{};
     float drawingWidth = 0, drawingHeight = 0;
     std::shared_ptr<NativeDrawing> drawing;
@@ -52,6 +71,9 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   };
   EidosUi *app = nullptr;
   HWND owner = nullptr;
+  std::vector<uint32_t> overlays;
+  uint32_t modal{};
+  void overlayEvent(uint32_t, uint32_t);
   bool stopped = false, applying = false, pumping = false;
   bool intrinsic = false, sizePending = false, servicePending = false;
   controls::Canvas root;

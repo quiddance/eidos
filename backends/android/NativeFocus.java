@@ -56,7 +56,7 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
     dirty = false;
     if (pending != null) { int id = pending; pending = null; owner.requestNativeFocus(id); }
     if (closed || host.get() != owner || !owner.servicesReady()) return;
-    int focused = owner.root().isAttachedToWindow() ? owner.focusOwner(owner.root().findFocus()) : 0;
+    int focused = owner.root().isAttachedToWindow() ? owner.focusOwner(owner.focusedView()) : 0;
     if (last == focused) return;
     last = focused;
     owner.focusChanged(ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)

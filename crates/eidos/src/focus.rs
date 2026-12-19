@@ -56,7 +56,10 @@ impl Element {
         if inner.focus.closed
             || inner.dispatcher.is_closing()
             || self.id == 0
-            || !inner.nodes.contains_key(&self.id)
+            || inner.blocked(self.id)
+            || inner.nodes.get(&self.id).is_none_or(|node| {
+                node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+            })
         {
             return;
         }
@@ -75,7 +78,9 @@ impl Element {
             if inner.focus.closed
                 || inner.dispatcher.is_closing()
                 || self.id == 0
-                || !inner.nodes.contains_key(&self.id)
+                || inner.nodes.get(&self.id).is_none_or(|node| {
+                    node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+                })
             {
                 return None;
             }
@@ -99,6 +104,15 @@ impl Element {
         });
         memo(move || observed.as_ref().is_some_and(Signal::get))
     }
+}
+
+pub(super) fn clear_hidden(inner: &mut Inner) -> Vec<(Signal<bool>, bool)> {
+    let owners = inner.focus.current;
+    if owners == [0, 0] {
+        return Vec::new();
+    }
+    let visible = owners.map(|id| if inner.blocked(id) { 0 } else { id });
+    inner.focus.update(visible)
 }
 
 pub(super) fn close(inner: &Rc<RefCell<Inner>>) {
@@ -140,7 +154,7 @@ pub unsafe extern "C" fn eidos_ui_focus(app: *mut Ui, snapshot: Bytes) -> i32 {
             }
             let mut next = [word(4), word(8)];
             for id in &mut next {
-                if !inner.nodes.contains_key(id) {
+                if !inner.nodes.contains_key(id) || inner.blocked(*id) {
                     *id = 0;
                 }
             }
@@ -313,7 +327,7 @@ mod tests {
         let _effect = effect(move || {
             let now = read.get();
             if was.replace(now) && !now {
-                let mut ui = Ui::context(weak.upgrade().unwrap(), 0);
+                let mut ui = Ui::context(weak.upgrade().unwrap(), 0, None);
                 ui.text(|| "Focus lost".into());
                 output.set(output.get() + 1);
             }

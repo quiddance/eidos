@@ -77,6 +77,26 @@ fn preview(ui: &mut Ui) {
 
 A stack arranges ordinary views. Each native control retains its normal input and accessibility behavior. Ensure overlapping controls remain usable and that essential content is not obscured.
 
+## Place content next to an element
+
+Call `ui.anchored` after creating the target in the same container. It places a column outside the normal flow and centers it along the requested edge. Use `AnchorSide::Above`, `Below`, `Left` or `Right`. The gap is in logical units.
+
+```rust
+use eidos::{AnchorSide, Ui};
+
+fn action(ui: &mut Ui) {
+    let button = ui.button("Save draft", || {});
+    let state = button.button_state();
+    ui.anchored(&button, AnchorSide::Below, 8., |ui| {
+        ui.show_when(move || state.get().focused, |ui| {
+            ui.text(|| "Only you can see this draft".to_owned());
+        });
+    });
+}
+```
+
+The column follows the measured target when it moves. If space runs out, Eidos tries the opposite edge and shifts the column inside its parent. Give the parent room for both views. A column larger than its parent can still overflow. Normal sibling paint order and clipping apply. This is a placement helper. It doesn't open a native window or manage dismissal and focus.
+
 ## Responsive styles
 
 `Ui::viewport()` returns a read-only `Memo<Viewport>` with the native root's available width and height in logical pixels. The initial value comes from `Ui::new`. The host replaces it with actual available geometry before layout. Repeating layout at the same size does not notify subscribers again.

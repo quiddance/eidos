@@ -93,8 +93,10 @@ extension EidosHost {
   func makeExtension(_ command: EidosCommand) -> NativeView {
     let id = command.id
     let spec = command.native_extension
-    let isImage = string(spec.name) == "dev.eidos.image" && spec.version == 1
-    let factory = registry.factory(string(spec.name), spec.version, fallback: isImage ? images.factory() : nil)
+    let name = string(spec.name)
+    let isImage = name == "dev.eidos.image" && spec.version == 1
+    let fallback = isImage ? images.factory() : pageFactory(name, spec.version, parent: command.parent)
+    let factory = registry.factory(name, spec.version, fallback: fallback)
     let ready: (@escaping () -> Void) -> Void = { [weak self] action in
       if isImage { self?.images.onReady(action) } else { DispatchQueue.main.async(execute: action) }
     }

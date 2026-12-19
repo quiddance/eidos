@@ -28,6 +28,47 @@ static void resize_host(EidosHost *host, int width) {
   eidos_host_resize(host);
   eidos_host_drain(host);
 }
+static void scroll_edges(void) {
+  // A styled scroll view must not paint its background over the document
+  // when GTK shows its top and bottom edge indicators.
+  GtkWidget *window = gtk_window_new();
+  Node scroll = {.kind = EIDOS_UI_SCROLL, .widget = gtk_scrolled_window_new()};
+  GtkScrolledWindow *view = GTK_SCROLLED_WINDOW(scroll.widget);
+  gtk_scrolled_window_set_policy(view, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  Node document = {.kind = EIDOS_UI_COLUMN, .widget = native_fixed_new()};
+  native_place(document.widget, 0, 0, 100, 600);
+  gtk_scrolled_window_set_child(view, document.widget);
+  gtk_window_set_child(GTK_WINDOW(window), scroll.widget);
+  appearance(&scroll, &(EidosAppearance){.mask = 1, .background_rgba = 0xff00ffff});
+  appearance(&document, &(EidosAppearance){.mask = 1, .background_rgba = 0x00ff00ff});
+  gtk_window_set_default_size(GTK_WINDOW(window), 160, 180);
+  gtk_window_present(GTK_WINDOW(window));
+  gtk_widget_allocate(scroll.widget, 160, 180, -1, NULL);
+  GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(view);
+  gtk_adjustment_set_value(adjustment, 100);
+  gtk_widget_allocate(scroll.widget, 160, 180, -1, NULL);
+  g_assert_cmpfloat(gtk_adjustment_get_value(adjustment), ==, 100);
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  GTK_WIDGET_GET_CLASS(scroll.widget)->snapshot(scroll.widget, snapshot);
+  GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+  g_assert_nonnull(node);
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 160, 180);
+  cairo_t *cr = cairo_create(surface);
+  gsk_render_node_draw(node, cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+  const int edges[] = {12, 167};
+  for (guint i = 0; i < G_N_ELEMENTS(edges); i++) {
+    guint32 *row = (guint32 *)(cairo_image_surface_get_data(surface) +
+                               edges[i] * cairo_image_surface_get_stride(surface));
+    g_assert_cmpuint((row[80] >> 8) & 255, >, (row[80] >> 16) & 255);
+  }
+  cairo_surface_destroy(surface);
+  gsk_render_node_unref(node);
+  g_clear_object(&document.css);
+  g_clear_object(&scroll.css);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
 static void same_frame_text_updates(void) {
   GtkWidget *window = gtk_window_new();
   GtkWidget *fixed = native_fixed_new();
@@ -58,6 +99,7 @@ static void same_frame_text_updates(void) {
 }
 int main(void) {
   gtk_init();
+  scroll_edges();
   same_frame_text_updates();
   EidosHost *host = eidos_host_create(eidos_app_create(), eidos_native_registry_create());
   GtkWidget *window = gtk_window_new();

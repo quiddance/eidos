@@ -42,7 +42,22 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   void attach(EidosHost::Node &node) {
     if (auto editor = node.view.try_as<controls::TextBox>())
       track(node.id, editor);
-    else if (auto rich = node.view.try_as<controls::RichEditBox>())
+    else if (auto search = node.view.try_as<controls::AutoSuggestBox>()) {
+      // AutoSuggestBox owns a TextBox inside its control template.
+      search.GotFocus([weak = weak_from_this(), id = node.id](auto const &sender,
+                                                            auto const &args) {
+        auto self = weak.lock();
+        if (!self || !self->host) return;
+        auto it = self->host->nodes.find(id);
+        if (it == self->host->nodes.end() || it->second.view != sender) return;
+        if (auto box = args.OriginalSource().template try_as<controls::TextBox>()) {
+          if (auto prior = self->subscriptions.find(id); prior != self->subscriptions.end())
+            prior->second();
+          self->composing.erase(id);
+          self->track(id, box);
+        }
+      });
+    } else if (auto rich = node.view.try_as<controls::RichEditBox>())
       track(node.id, rich);
   }
   struct Context {
@@ -59,7 +74,8 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         !eidos_focus::enabled(host, *node))
       return {};
     Context result{node->id, EIDOS_KEYBOARD_NAVIGATION, {}};
-    if (node->kind != EIDOS_UI_EXTENSION && subscriptions.count(node->id))
+    if (node->kind == EIDOS_UI_SECURE_INPUT ||
+        (node->kind != EIDOS_UI_EXTENSION && subscriptions.count(node->id)))
       result.state = EIDOS_KEYBOARD_TEXT_INPUT;
     else if (node->kind == EIDOS_UI_EXTENSION) {
       if (!node->native.keyboard_state)
@@ -162,13 +178,80 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     }
   }
 
+  EidosHost::Node *backTarget() {
+    EidosHost::Node *best = nullptr;
+    int deepest = -1;
+    for (auto &[id, node] : host->nodes) {
+      if (!node.navigationBack || !node.view.IsLoaded() ||
+          !node.view.as<controls::Primitives::ButtonBase>().IsEnabled()) continue;
+      auto *ancestor = &node;
+      int depth = 0;
+      while (!ancestor->disabled && ancestor->mounted().Visibility() == xaml::Visibility::Visible) {
+        if (ancestor->parent < 0) {
+          if (depth > deepest) { best = &node; deepest = depth; }
+          break;
+        }
+        ancestor = &host->nodes.at(ancestor->parent);
+        ++depth;
+      }
+    }
+    return best;
+  }
   void invoke(xaml::Input::KeyRoutedEventArgs const &args) {
-    if (!host || host->applying || bindings.empty() || pending >= 64 ||
+    if (!host || host->applying || pending >= 64 ||
         args.Handled())
       return;
     BYTE keys[256];
     if (!GetKeyboardState(keys))
       return;
+    if (host->modal && (uint32_t(args.Key()) == VK_ESCAPE ||
+        (uint32_t(args.Key()) == VK_LEFT && (keys[VK_MENU] & 128)))) {
+      args.Handled(true);
+      host->overlayEvent(host->modal, EIDOS_DISMISS_OVERLAY);
+      return;
+    }
+    if (uint32_t(args.Key()) == VK_LEFT && (keys[VK_MENU] & 128) &&
+        !((keys[VK_CONTROL] | keys[VK_SHIFT] | keys[VK_LWIN] | keys[VK_RWIN]) & 128)) {
+      if (auto target = backTarget()) {
+        args.Handled(true);
+        host->defer([weak = weak_from_this(), id = target->id](EidosHost &h) {
+          auto self = weak.lock();
+          if (!self || !self->host) return;
+          auto current = self->backTarget();
+          if (!current || current->id != id) return;
+          h.check(eidos_ui_event(h.app, id, EIDOS_CLICK, {}, false));
+          if (self->host) h.flush();
+        });
+      }
+      return;
+    }
+    if (!((keys[VK_MENU] | keys[VK_CONTROL] | keys[VK_SHIFT] |
+           keys[VK_LWIN] | keys[VK_RWIN]) & 128)) {
+      auto code = uint32_t(args.Key());
+      uint8_t direction = code == VK_UP ? 1 : code == VK_DOWN ? 2 :
+                          code == VK_LEFT ? 4 : code == VK_RIGHT ? 8 : 0;
+      if (direction) {
+        auto origin = eidos_focus::focused(host);
+        auto current = context(origin);
+        auto it = host->nodes.find(current.owner);
+        if (!current.owner || it == host->nodes.end() ||
+            !(it->second.navigationKeys & direction)) return;
+        args.Handled(true);
+        ++pending;
+        host->defer([weak = weak_from_this(), origin, id = current.owner,
+                     direction, when = epoch](EidosHost &h) {
+          auto self = weak.lock();
+          if (!self || !self->host) return;
+          --self->pending;
+          if (when != self->epoch || eidos_focus::focused(&h) != origin ||
+              self->context(origin).owner != id) return;
+          h.check(eidos_ui_event(h.app, id, EIDOS_NAVIGATION_KEY, {}, direction));
+          if (self->host) h.flush();
+        });
+        return;
+      }
+    }
+    if (bindings.empty()) return;
     if ((keys[VK_MENU] | keys[VK_LWIN] | keys[VK_RWIN] | keys[VK_RMENU]) & 128)
       return;
     bool ctrl = keys[VK_CONTROL] & 128, shift = keys[VK_SHIFT] & 128;

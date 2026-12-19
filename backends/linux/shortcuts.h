@@ -1,7 +1,7 @@
 #pragma once
 /* Host-local capture and deferred delivery; no global accelerator registration. */
 typedef struct { uint32_t id, scope, kind, key, modifiers, enabled, editing; uint64_t revision; } ShortcutBinding;
-typedef struct { uint32_t id, owner; uint64_t revision, epoch; GWeakRef origin; } ShortcutInvocation;
+typedef struct { uint32_t id, owner; guint8 direction; uint64_t revision, epoch; GWeakRef origin; } ShortcutInvocation;
 typedef struct EidosShortcuts {
   EidosHost *host;
   guint references;
@@ -163,7 +163,16 @@ static void shortcuts_drain(EidosShortcuts *s) {
     ShortcutInvocation *call = g_queue_pop_head(&s->pending);
     ShortcutBinding *current = g_hash_table_lookup(s->bindings,GUINT_TO_POINTER(call->id));
     GtkWidget *origin = g_weak_ref_get(&call->origin);
-    if (current && current->revision == call->revision && call->epoch == s->epoch) {
+    if (call->direction) {
+      Node *node = shortcuts_owner(s, origin);
+      if (node && node->id == call->owner && (node->navigation_keys & call->direction) &&
+          shortcuts_active(s, origin) && call->epoch == s->epoch &&
+          shortcuts_keyboard(s, origin, node) != EIDOS_KEYBOARD_COMPOSING) {
+        int result = eidos_ui_event(s->host->app, node->id, EIDOS_NAVIGATION_KEY,
+                                    (EidosBytes){0}, call->direction);
+        if (s->host) { check(s->host, result); schedule(s->host); }
+      }
+    } else if (current && current->revision == call->revision && call->epoch == s->epoch) {
       ShortcutBinding b = *current;
       ShortcutContext context = shortcuts_context(s,origin);
       ShortcutBinding selected = {0};
@@ -213,6 +222,26 @@ static gboolean shortcuts_key(GtkEventControllerKey *controller, guint keyval, g
   if (state & ~allowed) goto done;
   GtkRoot *root = gtk_widget_get_root(s->host->root);
   GtkWidget *origin = root ? gtk_root_get_focus(root) : NULL;
+  if (!(state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) &&
+      !s->host->applying && !s->host->settling && g_queue_get_length(&s->pending) < 64) {
+    guint8 direction = keyval == GDK_KEY_Up ? 1 : keyval == GDK_KEY_Down ? 2 :
+                       keyval == GDK_KEY_Left ? 4 : keyval == GDK_KEY_Right ? 8 : 0;
+    Node *node = direction ? shortcuts_owner(s, origin) : NULL;
+    if (node && (node->navigation_keys & direction) && shortcuts_active(s, origin)) {
+      uint32_t mode = shortcuts_keyboard(s, origin, node);
+      if (mode == EIDOS_KEYBOARD_NAVIGATION || mode == EIDOS_KEYBOARD_TEXT_INPUT) {
+        ShortcutInvocation *call = g_new0(ShortcutInvocation, 1);
+        call->direction = direction;
+        call->owner = node->id;
+        call->epoch = s->epoch;
+        g_weak_ref_init(&call->origin, origin);
+        g_queue_push_tail(&s->pending, call);
+        shortcuts_schedule(s);
+        handled = TRUE;
+      }
+      goto done;
+    }
+  }
   if (keyval == GDK_KEY_Escape) {
     if (!(state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK))) handled = shortcuts_match(s,1,0,0,origin);
     goto done;

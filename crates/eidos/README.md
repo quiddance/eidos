@@ -101,6 +101,12 @@ Use `style!` for [layout](../../docs/layout.md) and appearance. Shared propertie
 | `gap`, `padding`, `grow`, `shrink` | Nonnegative number |
 | `width`, `height` | Omit for intrinsic sizing or supply a nonnegative logical size |
 | `background`, `foreground`, `border_color` | Packed `0xRRGGBBAA` color or `Color` |
+| `hover_background` | Button background color while a pointer is over the button |
+| `button_leading` | Set to `true` to align the label with the leading edge of a button |
+| `button_trailing` | Align a title with the trailing edge, for example above a column of numbers. Choose only one alignment. |
+| `error_text` | Use the platform error color for a text label. An explicit `foreground` takes precedence. |
+| `font` | [Shared typography token](../../docs/design-systems.md) or a `Font` value |
+| `font_family`, `font_weight`, `font_italic` | Native family name, weight from 1 to 1000 and italic flag |
 | `font_size` | Positive logical size, adjusted for mobile accessibility text scaling |
 | `border_width`, `radius` | Nonnegative logical size |
 | `opacity` | Number from 0 to 1 |

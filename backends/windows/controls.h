@@ -95,7 +95,7 @@ template <class T> T &state(void *data) {
 template <class T> void dispose(void *data) {
   delete static_cast<Owner<T> *>(data);
 }
-enum class Kind { Slider, Progress, Choice };
+enum class Kind { Slider, Progress, Choice, Segmented, Tabs, Toolbar };
 struct Control {
   ui::Control view{nullptr};
   Kind kind;
@@ -229,6 +229,55 @@ inline bool update(void *data, EidosBytes bytes) {
     if (c.revision && revision == c.revision && changed)
       return false;
 
+    if (c.kind == Kind::Toolbar) {
+      if (selected != UINT32_MAX) return false;
+      if (!changed && c.revision == revision) return true;
+      auto bar = c.view.as<ui::CommandBar>();
+      bar.IsOpen(false);
+      auto items = bar.PrimaryCommands();
+      items.Clear();
+      std::weak_ptr<Control> weak = *static_cast<Owner<Control> *>(data);
+      for (uint32_t i = 0; i < labels.size(); ++i) {
+        if (labels[i].empty()) {
+          items.Append(ui::AppBarSeparator{});
+          continue;
+        }
+        ui::AppBarButton button;
+        button.Label(labels[i]);
+        button.Click([weak, revision, i](auto const &, auto const &) {
+          auto owner = weak.lock();
+          if (!owner || owner->updating || owner->suspended ||
+              !owner->view.IsEnabled() || owner->revision != revision) return;
+          uint8_t bytes[12];
+          put(bytes, revision, 8);
+          put(bytes + 8, i, 4);
+          owner->callbacks.emit(owner->callbacks.context, {bytes, sizeof bytes});
+        });
+        items.Append(button);
+      }
+      c.keys = std::move(keys);
+      c.labels = std::move(labels);
+      c.revision = revision;
+      return true;
+    }
+    if (c.kind == Kind::Segmented || c.kind == Kind::Tabs) {
+      auto bar = c.view.as<ui::SelectorBar>();
+      auto items = bar.Items();
+      if (changed) {
+        items.Clear();
+        for (auto const &name : labels) {
+          ui::SelectorBarItem item;
+          item.Text(name);
+          items.Append(item);
+        }
+        c.keys = std::move(keys);
+        c.labels = std::move(labels);
+      }
+      c.revision = revision;
+      c.selected = selected == UINT32_MAX ? -1 : int(selected);
+      bar.SelectedItem(c.selected < 0 ? ui::SelectorBarItem{nullptr} : items.GetAt(c.selected));
+      return true;
+    }
     auto choice = c.view.as<ui::ComboBox>();
     if (changed) {
       choice.IsDropDownOpen(false);
@@ -248,6 +297,11 @@ inline bool update(void *data, EidosBytes bytes) {
 }
 inline EidosUiSize measure(void *data, float width, float) {
   auto &c = state<Control>(data);
+  if (c.kind == Kind::Segmented || c.kind == Kind::Tabs || c.kind == Kind::Toolbar) {
+    c.view.Measure({width < 0 ? INFINITY : width, INFINITY});
+    auto size = c.view.DesiredSize();
+    return {size.Width, size.Height};
+  }
   float natural = 240;
   if (c.kind == Kind::Choice) {
     auto size = c.view.FontSize();
@@ -295,7 +349,28 @@ inline bool create(Kind kind, EidosBytes name, EidosBytes properties,
     });
   } else if (kind == Kind::Progress)
     c->view = ui::ProgressBar{};
-  else {
+  else if (kind == Kind::Toolbar) {
+    ui::CommandBar bar;
+    bar.IsDynamicOverflowEnabled(true);
+    bar.DefaultLabelPosition(ui::CommandBarDefaultLabelPosition::Right);
+    c->view = bar;
+  } else if (kind == Kind::Segmented || kind == Kind::Tabs) {
+    ui::SelectorBar bar;
+    c->view = bar;
+    bar.SelectionChanged([weak](ui::SelectorBar const &sender, auto const &) {
+      auto c = weak.lock();
+      if (!c || c->updating || c->suspended || !c->view.IsEnabled()) return;
+      uint32_t index;
+      auto item = sender.SelectedItem();
+      if (!item || !sender.Items().IndexOf(item, index) || index >= c->keys.size() ||
+          c->selected == int(index)) return;
+      c->selected = int(index);
+      uint8_t bytes[12];
+      put(bytes, c->revision, 8);
+      put(bytes + 8, index, 4);
+      c->callbacks.emit(c->callbacks.context, {bytes, sizeof bytes});
+    });
+  } else {
     ui::ComboBox choice;
     c->view = choice;
     choice.SelectionChanged([weak](auto const &, auto const &) {
@@ -329,6 +404,18 @@ inline bool progress(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
                      EidosNativeView *o) {
   return create(Kind::Progress, l, b, c, o);
 }
+inline bool segmented(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
+                      EidosNativeView *o) {
+  return create(Kind::Segmented, l, b, c, o);
+}
+inline bool tabs(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
+                  EidosNativeView *o) {
+  return create(Kind::Tabs, l, b, c, o);
+}
+inline bool toolbar(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
+                  EidosNativeView *o) {
+  return create(Kind::Toolbar, l, b, c, o);
+}
 inline bool choice(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
                    EidosNativeView *o) {
   return create(Kind::Choice, l, b, c, o);
@@ -343,6 +430,9 @@ inline void registerBuiltins(EidosNativeRegistry &registry,
                              eidos_images::Pool *images) {
   registry.add("dev.eidos.slider", 1, eidos_controls::slider);
   registry.add("dev.eidos.progress", 1, eidos_controls::progress);
+  registry.add("dev.eidos.segmented", 1, eidos_controls::segmented);
+  registry.add("dev.eidos.tabs", 1, eidos_controls::tabs);
+  registry.add("dev.eidos.toolbar", 1, eidos_controls::toolbar);
   registry.add("dev.eidos.choice", 1, eidos_controls::choice);
   registry.add("dev.eidos.editor", 1, eidos_editor::create);
   registry.add("dev.eidos.date-picker", 1, eidos_pickers::date);

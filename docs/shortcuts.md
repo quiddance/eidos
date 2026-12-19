@@ -21,6 +21,8 @@ ui.shortcut(|| Shortcut {
 
 A registration belongs to its current container and reactive scope. It is eligible only while keyboard focus belongs to that Eidos host. The closest ancestor of the focused control wins. Within one container, earlier registrations win. Removing the container or disposing its scope retires its shortcuts. Root registrations do not handle keys from unrelated controls in an embedding window.
 
+To put a searchable set of commands behind one shortcut, use a [command palette](advanced-controls.md#command-palette).
+
 ## Allow a command while typing
 
 `OutsideTextInput` leaves shortcuts inactive in editors. Choose `AllowInTextInput` explicitly for commands such as search that should work while typing. A matching command can then take priority over ordinary editing. Composition and AltGr input remain protected. Custom native editors must report their editing and composition state. An unknown state blocks shortcuts even with this opt-in. System-reserved keys and native responder behavior still apply.

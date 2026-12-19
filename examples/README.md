@@ -20,6 +20,7 @@ Run the commands in this directory's guides from the repository root. Each stand
 
 | Example | What to try | App identifier |
 | --- | --- | --- |
+| [Gallery](rust-gallery/README.md) | Edit live properties, compare variants and inspect design tokens. | `dev.eidos.gallery` |
 | [Showcase](rust-showcase/README.md) | Filter the gallery and see which previews keep their state. | `dev.eidos.showcase` |
 | [Appearance](rust-appearance/README.md) | Change the custom theme, disable the preview button and restore native defaults. | `dev.eidos.appearance` |
 | [Layout Lab](rust-layout-lab/README.md) | Resize the native viewport, switch grid columns, span a card, wrap rows and position an overlay. | `dev.eidos.layoutlab` |

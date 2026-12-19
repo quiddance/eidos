@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build an Eidos generated native application."""
 import argparse
+from contextvars import ContextVar
 import json
 import re
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+gallery_receiver = ContextVar('gallery_receiver', default=None)
 
 def run(*args, **kwargs):
     subprocess.run([str(a) for a in args], check=True, **kwargs)
@@ -27,8 +29,28 @@ def rust(source, target, env=None):
     manifest = Path(config['cargo_manifest'])
     if not manifest.is_absolute(): manifest = ROOT / manifest
     name = config['cargo_library']
-    run('cargo', 'build', '--manifest-path', manifest, '-p', config['cargo_package'], '--lib', '--release', '--target', target, '--target-dir', target_dir, env=env)
-    return target_dir / target / 'release' / (name + '.lib' if 'msvc' in target else 'lib' + name + '.a')
+    features = []
+    if receiver := gallery_receiver.get():
+        name = 'eidos_gallery_link'
+        config['cargo_package'] = 'eidos-gallery-link'
+        manifest = ROOT / 'crates/eidos-gallery-link/Cargo.toml'
+        features = ['--features', 'device']
+        env = {**(os.environ if env is None else env), **receiver}
+    args = ('cargo', 'build', '--manifest-path', manifest, '-p', config['cargo_package'], '--lib',
+            '--release', *features, '--target', target, '--target-dir', target_dir)
+    library = target_dir / target / 'release' / (name + '.lib' if 'msvc' in target else 'lib' + name + '.a')
+    if not receiver:
+        run(*args, env=env)
+        return library
+
+    # Two watches can target the same triple with different ports and keys.
+    # Snapshot under a lock so the native linker always gets this session's archive.
+    import fcntl
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with (target_dir / f'.gallery-{target}.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run(*args, env=env)
+        return shutil.copyfile(library, source / library.name)
 
 def native_config(source):
     return metadata(source).get('native', {}) if (source / 'eidos-build.json').exists() else {}
@@ -136,6 +158,9 @@ def apple_settings(source, mobile=False, simulator=False):
         if settings.get('signing_identity') == '-': raise ValueError('issued profile cannot use ad-hoc signing')
         profile = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(package_file(source, settings['provisioning_profile']))]))
         settings['_profile_teams'] = validate_profile(profile, metadata(source)['identifier'], entitlements, mobile)
+        if mobile and not simulator:
+            settings['_profile'] = profile
+            settings['_device_entitlements'] = device_entitlements(profile, metadata(source)['identifier'], entitlements)
     for extension in settings.get('extensions', []):
         path = package_file(source, extension)
         if path.suffix != '.appex' or not (path / 'Info.plist').is_file():
@@ -154,6 +179,19 @@ def apple_settings(source, mobile=False, simulator=False):
         run('codesign', '--verify', '--strict', path)
     return settings
 
+def device_entitlements(profile, identifier, requested):
+    # A wildcard in a profile authorizes a concrete app ID in the signature.
+    grants = profile['Entitlements']
+    prefix = grants.get('application-identifier', '').split('.', 1)[0]
+    if not prefix or prefix not in profile.get('ApplicationIdentifierPrefix', []):
+        raise ValueError('iOS profile is missing a valid application-identifier prefix')
+    required = {'application-identifier': f'{prefix}.{identifier}',
+                'com.apple.developer.team-identifier': grants['com.apple.developer.team-identifier']}
+    for key, value in required.items():
+        if requested.get(key, value) != value:
+            raise ValueError(f'{key} must match the profile and bundle ID ({value})')
+    return {**requested, **required}
+
 def sign_apple(source, bundle, settings, mobile, simulator):
     identity = settings.get('signing_identity')
     profile = settings.get('provisioning_profile')
@@ -163,6 +201,10 @@ def sign_apple(source, bundle, settings, mobile, simulator):
         return
     if profile:
         shutil.copy2(package_file(source, profile), bundle / ('embedded.mobileprovision' if mobile else 'Contents/embedded.provisionprofile'))
+    if mobile and not simulator and '_device_entitlements' in settings:
+        import plistlib
+        entitlements = bundle.parent / 'Eidos.device.entitlements'
+        entitlements.write_bytes(plistlib.dumps(settings['_device_entitlements']))
     command = ['codesign', '--force', '--sign', identity or '-']
     if entitlements: command += ['--entitlements', package_file(source, entitlements)]
     run(*command, bundle)
@@ -184,7 +226,7 @@ def sign_apple(source, bundle, settings, mobile, simulator):
         if any(signed.get(key) != value for key, value in requested.items()):
             raise ValueError('signed bundle does not preserve requested entitlements')
 
-def apple(source, target):
+def apple(source, target, *, watch=False):
     external = native_config(source).get('entry') == 'external'
     registration(source, 'apple')
     extra = native_sources(source, 'apple')
@@ -194,7 +236,9 @@ def apple(source, target):
     sdk = 'iphonesimulator' if simulator else 'iphoneos' if mobile else 'macosx'
     triple = 'aarch64-apple-ios-sim' if simulator else 'aarch64-apple-ios' if mobile else ('aarch64-apple-darwin' if platform.machine() == 'arm64' else 'x86_64-apple-darwin')
     swift_triple = 'arm64-apple-ios16.0-simulator' if simulator else 'arm64-apple-ios16.0' if mobile else ('arm64-apple-macosx13.0' if platform.machine() == 'arm64' else 'x86_64-apple-macosx13.0')
-    library = rust(source, triple)
+    if watch:
+        extra.append(source / 'StoryLoader.c')
+    libraries = [] if watch else [rust(source, triple)]
     sdk_path = capture('xcrun', '--sdk', sdk, '--show-sdk-path')
     build = source / 'build'; build.mkdir(exist_ok=True)
     swift_sources = sorted(source.glob('*.swift')) + [p for p in extra if p.suffix == '.swift']
@@ -215,12 +259,13 @@ def apple(source, target):
         (bundle if mobile else bundle / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
     executable = bundle / ('Eidos' if mobile else 'Contents/MacOS/Eidos')
     bridge = ['-import-objc-header', bridge_header]
+    if watch: bridge += ['-D', 'EIDOS_STORY_WATCH']
     if external:
         executable = build / 'libEidosHost.a'
         shutil.copy2(bridge_header, build / 'eidos_ui.h')
         (build / 'module.modulemap').write_text('module EidosBridge { header "eidos_ui.h" export * }\n')
         bridge = ['-I', build, '-Xfrontend', '-import-module', '-Xfrontend', 'EidosBridge']
-    run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', *bridge, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, library, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
+    run('xcrun', '--sdk', sdk, 'swiftc', '-Onone' if watch else '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', *bridge, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, *libraries, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
     if external:
         print(executable)
         return
@@ -239,12 +284,14 @@ def apple(source, target):
     sign_apple(source, bundle, settings, mobile, simulator)
     print(bundle)
 
-def linux(source):
+def linux(source, *, watch=False):
     triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
-    library = rust(source, triple); build = source / 'build'; build.mkdir(exist_ok=True)
+    libraries = [] if watch else [rust(source, triple)]
+    build = source / 'build'; build.mkdir(exist_ok=True)
     import shlex
     flags = shlex.split(capture('pkg-config', '--cflags', '--libs', 'gtk4'))
     extra = native_sources(source, 'linux')
+    if watch: extra.append(source / 'StoryLoader.c')
     registration(source, 'linux')
     external = native_config(source).get('entry') == 'external'
     objects = []
@@ -256,11 +303,12 @@ def linux(source):
         objects.append(obj)
     executable = build / ('libEidosHost.so' if external else 'eidos')
     run('c++' if any(p.suffix == '.cpp' for p in extra) else 'cc',
-        *(['-shared'] if external else []), *objects, library, *flags, '-ldl', '-lpthread', '-lm', '-o', executable)
+        *(['-shared'] if external else []), *objects, *libraries, *flags, '-ldl', '-lpthread', '-lm', '-o', executable)
     print(executable)
 
-def windows(source):
+def windows(source, *, watch=False):
     extra = native_sources(source, 'windows')
+    if watch: extra.append(source / 'StoryLoader.c')
     registration(source, 'windows')
     external = native_config(source).get('entry') == 'external'
     build = source / 'build'
@@ -268,11 +316,11 @@ def windows(source):
     if sys.platform == 'win32':
         import winui_native
         triple = capture('rustc', '-vV').split('host: ')[1].splitlines()[0]
-        print(winui_native.build(source, rust(source, triple), extra, external, triple))
+        print(winui_native.build(source, None if watch else rust(source, triple), extra, external, triple))
         return
     from winui import Arm64
     sdk = Arm64()
-    library = rust(source, 'aarch64-pc-windows-msvc', env=sdk.rust_env())
+    libraries = [] if watch else [rust(source, 'aarch64-pc-windows-msvc', env=sdk.rust_env())]
     executable = build / ('EidosHost.dll' if external else 'Eidos.exe')
     includes = [source, *(package_file(source, path) for path in native_config(source).get('sources', []))]
     objects = []
@@ -280,7 +328,7 @@ def windows(source):
         obj = build / ('EidosHost.obj' if i == 0 else f'native-{i}.obj')
         sdk.compile(path, obj, includes, ['EIDOS_EXTERNAL_HOST'] if external else [])
         objects.append(obj)
-    sdk.link(executable, [*objects, library])
+    sdk.link(executable, [*objects, *libraries])
     print(executable)
 
 def latest(directory):

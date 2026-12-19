@@ -3,9 +3,11 @@ package dev.eidos.test;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.TextView;
 
 public final class LayoutInstrumentation extends Instrumentation {
@@ -30,6 +32,33 @@ public final class LayoutInstrumentation extends Instrumentation {
     if (!value) throw new AssertionError(message);
   }
   private static View last(ViewGroup group) { return group.getChildAt(group.getChildCount() - 1); }
+  private static void checkSafeArea(View window, View root) {
+    WindowInsets current = window.getRootWindowInsets();
+    Insets safe = current.getInsets(WindowInsets.Type.systemBars()
+        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+    int[] origin = new int[2];
+    root.getLocationInWindow(origin);
+    require(origin[0] == safe.left && origin[1] == safe.top
+        && origin[0] + root.getWidth() == window.getWidth() - safe.right
+        && origin[1] + root.getHeight() == window.getHeight() - safe.bottom,
+        "The Eidos viewport must exclude window insets exactly once");
+
+    // Exercise a side cutout and an IME covering the navigation bar without
+    // changing the device's orientation or keyboard settings.
+    View frame = (View)root.getParent();
+    WindowInsets landscape = new WindowInsets.Builder()
+        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 12, 32))
+        .setInsets(WindowInsets.Type.displayCutout(), Insets.of(48, 0, 0, 0))
+        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 280))
+        .build();
+    frame.dispatchApplyWindowInsets(landscape);
+    require(frame.getPaddingLeft() == 48 && frame.getPaddingTop() == 24
+        && frame.getPaddingRight() == 12 && frame.getPaddingBottom() == 280,
+        "Overlapping keyboard and navigation insets must not add up");
+    frame.dispatchApplyWindowInsets(current);
+    require(frame.getPaddingBottom() == safe.bottom && frame.getPaddingLeft() == safe.left,
+        "Insets restore after the keyboard closes and the window rotates");
+  }
   private static void resize(Object host, View root, int logicalWidth) {
     try {
       float density = root.getResources().getDisplayMetrics().density;
@@ -54,6 +83,8 @@ public final class LayoutInstrumentation extends Instrumentation {
         try {
           Object host = activity.getClass().getMethod("getViewHost").invoke(activity);
           View root = (View)host.getClass().getMethod("root").invoke(host);
+          if (android.os.Build.VERSION.SDK_INT >= 30)
+            checkSafeArea(activity.getWindow().getDecorView(), root);
           resize(host, root, 760);
           if (find(root, "Reverse layers") != null) {
             View top = required(root, "Top layer");

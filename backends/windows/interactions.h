@@ -579,7 +579,8 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
     if (node.kind == EIDOS_UI_CANVAS)
       interactions->attach(node);
     focus->owners.emplace(node.view, node.id);
-    if (node.kind == EIDOS_UI_INPUT || node.kind == EIDOS_UI_EXTENSION)
+    if (node.kind == EIDOS_UI_OTP_INPUT || node.kind == EIDOS_UI_INPUT || node.kind == EIDOS_UI_SEARCH_FIELD || node.kind == EIDOS_UI_NUMBER_FIELD ||
+        node.kind == EIDOS_UI_EXTENSION)
       shortcuts->attach(node);
   }
   void remove(uint32_t id) {

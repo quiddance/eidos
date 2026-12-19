@@ -501,11 +501,19 @@ impl Drop for Scope {
 }
 /// Runs before the current effect reruns, or when the current scope is disposed.
 pub fn on_cleanup(cleanup: impl FnOnce() + 'static) {
-    let owner = context(|c| c.owner.clone())
-        .and_then(|o| o.upgrade())
-        .expect("on_cleanup requires a scope or effect");
+    assert!(
+        try_on_cleanup(cleanup),
+        "on_cleanup requires a scope or effect"
+    );
+}
+/// Registers cleanup when a scope or effect owns this call.
+pub fn try_on_cleanup(cleanup: impl FnOnce() + 'static) -> bool {
+    let Some(owner) = context(|c| c.owner.clone()).and_then(|o| o.upgrade()) else {
+        return false;
+    };
     assert!(!owner.disposed.get(), "scope is disposed");
     owner.cleanups.borrow_mut().push(Box::new(cleanup));
+    true
 }
 /// Coalesces writes until the outermost batch returns. Values are readable immediately.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {

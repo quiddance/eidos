@@ -62,6 +62,9 @@ int wmain(int argc, wchar_t **argv) {
     expect(CreateProcessW(argv[1], nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &app.process), "launch failed");
     WaitForInputIdle(app.process.hProcess, 5000);
     waitFor([&] { EnumThreadWindows(app.process.dwThreadId, findWindow, reinterpret_cast<LPARAM>(&app)); return app.window != nullptr; }, "window missing");
+    expect(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(app.window),
+                                        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),
+           "WinUI window is using virtualized display coordinates");
     ComPtr<IUIAutomation> automation;
     check(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation)));
     ComPtr<IUIAutomationElement> root; check(automation->ElementFromHandle(app.window, &root));
@@ -124,7 +127,27 @@ int wmain(int argc, wchar_t **argv) {
     setValue(required(L"Filter tasks").Get(), L"Windows dynamic");
     waitFor([&] { return count(L"Task title") == 1; }, "filter failed");
     expect(getValue(required(L"Task title").Get()) == L"Windows dynamic task", "filter selected wrong task");
+    auto viewerClass = condition(UIA_ClassNamePropertyId, L"ScrollViewer");
+    ComPtr<IUIAutomationTreeWalker> viewers;
+    check(automation->CreateTreeWalker(viewerClass.Get(), &viewers));
+    auto expectAtTop = [&](const wchar_t *name) {
+      waitFor([&] {
+        auto item = find(name);
+        if (!item) return false;
+        ComPtr<IUIAutomationElement> viewer;
+        check(viewers->GetParentElement(item.Get(), &viewer));
+        if (!viewer || automationId(viewer.Get()).rfind(L"eidos-", 0) != 0) return false;
+        RECT viewport{}, content{};
+        check(viewer->get_CurrentBoundingRectangle(&viewport));
+        check(item->get_CurrentBoundingRectangle(&content));
+        return viewport.right > viewport.left && viewport.bottom > viewport.top &&
+               content.right > content.left && content.bottom > content.top &&
+               content.top >= viewport.top && content.top - viewport.top <= (viewport.bottom - viewport.top) / 8;
+      }, "short task content is not at the top of the ScrollViewer");
+    };
+    expectAtTop(L"Task title");
     setValue(required(L"Filter tasks").Get(), L"no-match-here"); expectText(L"No tasks match your filter.");
+    expectAtTop(L"No tasks match your filter.");
     expect(count(L"Task title") == 0, "empty branch retained task rows");
     setValue(required(L"Filter tasks").Get(), L""); waitFor([&] { return count(L"Task title") == 3; }, "filter reset failed");
     invoke(L"Delete"); expectText(L"2 remaining");

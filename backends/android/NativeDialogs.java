@@ -70,7 +70,9 @@ final class NativeDialogs {
     Runnable result = completion; completion = null; request = 0;
     unobserveOwner(); result.run();
   }
+  private final Context themed;
   NativeDialogs(Context context, SystemServices.Reply reply) {
+    themed = context;
     this.reply = reply;
     while (context instanceof ContextWrapper && !(context instanceof Activity)) {
       Context next = ((ContextWrapper)context).getBaseContext(); if (next == context) break; context = next;
@@ -111,7 +113,7 @@ final class NativeDialogs {
     request = id; accepted = false;
     try {
       observeOwner();
-      AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(fields[0]).setMessage(fields[1])
+      AlertDialog.Builder builder = new AlertDialog.Builder(themed).setTitle(fields[0]).setMessage(fields[1])
           .setPositiveButton(fields[2], (value, which) -> accepted = true);
       if (kind == 10) builder.setNegativeButton(fields[3], (value, which) -> accepted = false);
       dialog = builder.create();

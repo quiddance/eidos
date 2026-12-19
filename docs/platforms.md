@@ -1,5 +1,7 @@
 # Platform setup
 
+For a component catalog, [run Eidos Gallery on a device](design-systems.md#run-gallery-on-a-device). The CLI checks your setup and handles the build, installation and launch.
+
 Run these commands from the Eidos checkout. To build your own app, replace `examples/rust-task-manager` with your package directory or `Cargo.toml` and use your [application identifier](#application-identity) in launch commands.
 
 1. Generate native sources with `eidos-cli`. Choose a fresh output directory each time.

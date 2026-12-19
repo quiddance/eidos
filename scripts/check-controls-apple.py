@@ -39,7 +39,7 @@ if not args.run_only:
             text = text.replace(marker, marker + '\n private var controlsCheckStarted = false\n override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); guard !controlsCheckStarted else { return }; controlsCheckStarted = true; Task { @MainActor in await controlsCheck(self.host); exit(0) } }')
         else:
             text, count = re.subn(r'  let application = NSApplication.shared.*?  application.run\(\)',
-                lambda _: '  let application = NSApplication.shared\n  let host = EidosHost()\n  Task { @MainActor in await controlsCheck(host); exit(0) }\n  application.run()', text, flags=re.DOTALL)
+                lambda _: '  let application = NSApplication.shared\n  application.setActivationPolicy(.prohibited)\n  let host = EidosHost()\n  host.resize(CGSize(width: 560, height: 720))\n  Task { @MainActor in await controlsCheck(host); exit(0) }\n  application.run()', text, flags=re.DOTALL)
             if count != 1: raise SystemExit('Missing AppKit entry point')
         main.write_text(text)
         build = subprocess.run([sys.executable, str(ROOT / 'scripts/build.py'), 'ios-simulator' if args.udid else 'macos', str(target)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

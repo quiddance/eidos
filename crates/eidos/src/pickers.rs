@@ -47,6 +47,44 @@ impl DatePickerState {
         }
     }
 }
+/// An inclusive range of Gregorian dates. A single day is a valid range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateRangeState {
+    pub start: CivilDate,
+    pub end: CivilDate,
+    pub min: CivilDate,
+    pub max: CivilDate,
+}
+
+impl DateRangeState {
+    pub fn validate(self) -> Result<(), String> {
+        self.start.validate()?;
+        self.end.validate()?;
+        self.min.validate()?;
+        self.max.validate()?;
+        if self.min > self.start || self.start > self.end || self.end > self.max {
+            return Err("dates must satisfy min <= start <= end <= max".into());
+        }
+        Ok(())
+    }
+
+    fn endpoint(self, start: bool) -> DatePickerState {
+        if start {
+            DatePickerState {
+                value: self.start,
+                min: self.min,
+                max: self.end,
+            }
+        } else {
+            DatePickerState {
+                value: self.end,
+                min: self.start,
+                max: self.max,
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TimeOfDay {
     pub hour: u32,
@@ -162,18 +200,101 @@ impl Ui {
         label: impl Into<String>,
         state: Signal<DatePickerState>,
     ) -> Element {
+        let read = state.clone();
+        self.date_binding(label, move || read.get(), move |s| state.set(s))
+    }
+
+    /// Two native date pickers, each bounded by the opposite endpoint.
+    /// The fields wrap onto separate lines when space is limited.
+    pub fn date_range_picker(
+        &mut self,
+        label: impl Into<String>,
+        state: Signal<DateRangeState>,
+    ) -> Element {
+        let label = label.into();
+        self.date_range_fields(&label, ["Start", "End"], state)
+    }
+
+    /// Choose localized visible and accessible names for the two endpoints.
+    pub fn date_range_picker_labeled(
+        &mut self,
+        start_label: &str,
+        end_label: &str,
+        state: Signal<DateRangeState>,
+    ) -> Element {
+        self.date_range_fields("", [start_label, end_label], state)
+    }
+
+    fn date_range_fields(
+        &mut self,
+        group: &str,
+        labels: [&str; 2],
+        state: Signal<DateRangeState>,
+    ) -> Element {
+        assert!(
+            labels.iter().all(|s| !s.trim().is_empty()),
+            "date range endpoints need names"
+        );
+        let tokens = self.tokens();
+        self.column(Style::default(), |ui| {
+            ui.row(Style::default(), |ui| {
+                ui.style(move || {
+                    let gap = tokens.number("date-range/gap").unwrap_or(12.).max(0.);
+                    style! { gap: gap, wrap: Wrap::Wrap }
+                });
+                for (index, label) in labels.into_iter().enumerate() {
+                    let start = index == 0;
+                    let read = state.clone();
+                    let write = state.clone();
+                    let name = format!("{group} {label}").trim().to_owned();
+                    let text = label.to_owned();
+                    ui.column(
+                        style! { gap: 4, grow: 1, shrink: 1, width: 200, min_width: 0 },
+                        |ui| {
+                            ui.text(move || text.clone());
+                            ui.date_binding(
+                                name,
+                                move || {
+                                    let range = read.get();
+                                    range.validate().expect("invalid date range");
+                                    range.endpoint(start)
+                                },
+                                move |date| {
+                                    write.update(|range| {
+                                        if start {
+                                            range.start = date.value;
+                                        } else {
+                                            range.end = date.value;
+                                        }
+                                    })
+                                },
+                            );
+                        },
+                    );
+                }
+            });
+        })
+    }
+
+    fn date_binding(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> DatePickerState + 'static,
+        write: impl Fn(DatePickerState) + 'static,
+    ) -> Element {
         let rev = Rc::new(RefCell::new(EditRevision::default()));
         let observed = rev.clone();
-        let read = state.clone();
+        let read = Rc::new(read);
+        let current = read.clone();
         self.native::<DateExtension>(
             label,
             move || {
-                let s = read.get();
+                let s = read();
                 let r = observed.borrow_mut().observe(&s);
                 (r, s)
             },
             move |(r, value)| {
-                let mut s = state.get();
+                let mut s = current();
                 let mut rev = rev.borrow_mut();
                 if rev.observe(&s) != r || value < s.min || value > s.max {
                     return;
@@ -182,7 +303,7 @@ impl Ui {
                     s.value = value;
                     rev.accept(&s);
                     drop(rev);
-                    state.set(s);
+                    write(s);
                 }
             },
         )
@@ -246,6 +367,158 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn day(day: u32) -> CivilDate {
+        CivilDate {
+            year: 2028,
+            month: 2,
+            day,
+        }
+    }
+    fn range() -> DateRangeState {
+        DateRangeState {
+            min: day(1),
+            start: day(8),
+            end: day(22),
+            max: day(29),
+        }
+    }
+
+    #[test]
+    fn range_is_inclusive_and_rejects_reversed_or_invalid_dates() {
+        let same_day = DateRangeState {
+            start: day(29),
+            end: day(29),
+            ..range()
+        };
+        assert!(same_day.validate().is_ok());
+        assert!(DateRangeState {
+            start: day(23),
+            ..range()
+        }
+        .validate()
+        .is_err());
+        assert!(DateRangeState {
+            max: day(30),
+            ..range()
+        }
+        .validate()
+        .is_err());
+        assert!(DateRangeState {
+            min: day(9),
+            ..range()
+        }
+        .validate()
+        .is_err());
+        assert!(DateRangeState {
+            max: day(21),
+            ..range()
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn range_edits_invalidate_only_the_opposite_endpoint_and_recheck_pending_bounds() {
+        let mut ui = Ui::new("Dates", "dev.test.dates", 460., 210.);
+        let state = signal(range());
+        ui.date_range_picker("Stay", state.clone());
+        let endpoint = |name: &str| {
+            ui.inspect()
+                .into_iter()
+                .find(|node| node.label == name)
+                .unwrap()
+                .id
+        };
+        let start = endpoint("Stay Start");
+        let end = endpoint("Stay End");
+        let edit = |ui: &mut Ui, id: u32, r: u64, d: u32| {
+            let mut bytes = r.to_le_bytes().to_vec();
+            for v in [2028u32, 2, d] {
+                bytes.extend(v.to_le_bytes());
+            }
+            assert_eq!(
+                unsafe {
+                    eidos_ui_extension_event(
+                        ui,
+                        id,
+                        Bytes {
+                            data: bytes.as_ptr(),
+                            len: bytes.len(),
+                        },
+                    )
+                },
+                1
+            );
+        };
+        edit(&mut ui, start, 1, 23);
+        assert_eq!(state.get(), range());
+        edit(&mut ui, start, 1, 12);
+        edit(&mut ui, start, 1, 15);
+        assert_eq!(state.get().start, day(15));
+        edit(&mut ui, end, 1, 24);
+        assert_eq!(state.get().end, day(22));
+        edit(&mut ui, end, 3, 14);
+        assert_eq!(state.get().end, day(22));
+        edit(&mut ui, end, 3, 15);
+        assert_eq!(state.get().end, day(15));
+        batch(|| {
+            state.set(range());
+            edit(&mut ui, end, 3, 27);
+        });
+        assert_eq!(state.get(), range());
+    }
+
+    #[test]
+    fn range_wraps_in_a_narrow_parent_without_remounting() {
+        unsafe extern "C" fn measure(_: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
+            UiSize {
+                width: 110.,
+                height: 30.,
+            }
+        }
+        let mut ui = Ui::new("Dates", "dev.test.dates", 600., 210.);
+        let width = signal(340.);
+        let read = width.clone();
+        ui.date_range_picker_labeled("Arrival", "Departure", signal(range()))
+            .style(move || style! {width:read.get()});
+        let endpoints: Vec<_> = ui
+            .inspect()
+            .into_iter()
+            .filter(|n| n.kind == 9)
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(endpoints.len(), 2);
+        for wide in [false, true, false] {
+            width.set(if wide { 500. } else { 340. });
+            let mut frames = Frames::default();
+            let mut commands = Commands::default();
+            unsafe {
+                assert_eq!(eidos_ui_updates(&mut ui, &mut commands), 1);
+                assert_eq!(
+                    eidos_ui_layout(
+                        &mut ui,
+                        600.,
+                        210.,
+                        Some(measure),
+                        std::ptr::null_mut(),
+                        &mut frames
+                    ),
+                    1
+                );
+            }
+            let inner = ui.inner.borrow();
+            let first = inner.previous[&endpoints[0]];
+            let second = inner.previous[&endpoints[1]];
+            if wide {
+                assert_eq!(first.y, second.y);
+                assert!(second.x >= first.x + first.width);
+            } else {
+                assert_eq!(first.x, second.x);
+                assert!(second.y >= first.y + first.height);
+            }
+        }
+    }
+
     #[test]
     fn civil_boundaries_and_strict_wire() {
         for year in [1600, 1900, 2100, 10000] {

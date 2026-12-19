@@ -1,0 +1,289 @@
+//! Field labels, validation feedback and standard native actions.
+use super::*;
+
+pub(super) const SEARCH_FIELD: u32 = 17;
+pub(super) const NUMBER_FIELD: u32 = 18;
+pub(super) const BADGE: u32 = 19;
+
+/// A persistent label with optional help and a reactive validation message.
+pub struct Field {
+    label: String,
+    description: String,
+    required: Box<dyn Fn() -> bool>,
+    error: Option<Box<dyn Fn() -> Option<String>>>,
+}
+
+impl Field {
+    pub fn new(label: impl Into<String>) -> Self {
+        let label = label.into();
+        assert!(
+            !label.trim().is_empty() && !label.contains('\0'),
+            "invalid field label"
+        );
+        Self {
+            label,
+            description: String::new(),
+            required: Box::new(|| false),
+            error: None,
+        }
+    }
+
+    pub fn description(mut self, text: impl Into<String>) -> Self {
+        self.description = text.into();
+        self
+    }
+
+    /// Marks the field visually and for accessibility. The app owns validation.
+    pub fn required(self, required: bool) -> Self {
+        self.required_when(move || required)
+    }
+
+    pub fn required_when(mut self, read: impl Fn() -> bool + 'static) -> Self {
+        self.required = Box::new(read);
+        self
+    }
+
+    /// When present, a nonempty error replaces the description.
+    pub fn error(mut self, read: impl Fn() -> Option<String> + 'static) -> Self {
+        self.error = Some(Box::new(read));
+        self
+    }
+}
+
+impl Ui {
+    /// Builds a labeled editor. Return its element from the closure to attach
+    /// accessibility feedback and keep access to focus and submission.
+    #[track_caller]
+    pub fn field(&mut self, field: Field, build: impl FnOnce(&mut Ui, &str) -> Element) -> Element {
+        let Field {
+            label,
+            description,
+            required,
+            error,
+        } = field;
+        let mut result = None;
+        self.column(Style::default(), |ui| {
+            let tokens = ui.tokens();
+            ui.style(move || style! {gap: tokens.number("field/gap").unwrap_or(5.)});
+            let required = memo(required);
+            let mark = required.clone();
+            let title = label.clone();
+            ui.text(move || {
+                if mark.get() {
+                    format!("{title} *")
+                } else {
+                    title.clone()
+                }
+            })
+            .style(|| style! {font_weight: 600});
+            let editor = build(ui, &label);
+            let inner = ui.inner.borrow();
+            let mut ancestor = inner.nodes.get(&editor.id).and_then(|node| node.parent);
+            while let Some(id) = ancestor {
+                if id == ui.parent {
+                    break;
+                }
+                ancestor = inner.nodes[&id].parent;
+            }
+            assert!(
+                editor.inner.ptr_eq(&Rc::downgrade(&ui.inner)) && ancestor.is_some(),
+                "field must return an editor built inside the field"
+            );
+            drop(inner);
+            let feedback = memo(move || {
+                match error
+                    .as_ref()
+                    .and_then(|read| read())
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    Some(message) => (message, true),
+                    None => (description.clone(), false),
+                }
+            });
+            let message = feedback.clone();
+            editor.describe(34, label, move || {
+                let (text, invalid) = message.get();
+                (text, invalid, required.get())
+            });
+            let visible = feedback.clone();
+            ui.show_when(
+                move || !visible.get().0.is_empty(),
+                move |ui| {
+                    let message = feedback.clone();
+                    let state = feedback.clone();
+                    let tokens = ui.tokens();
+                    ui.text(move || message.get().0).style(move || {
+                        let mut style = Style::caption(&tokens);
+
+                        if state.get().1 {
+                            style.error_text = true;
+                            style.font_weight = Some(600);
+                            style.foreground = tokens.color("field/error");
+                        }
+                        style
+                    });
+                },
+            );
+            result = Some(editor);
+        });
+        result.unwrap()
+    }
+
+    /// A single-line search editor with a platform clear action.
+    #[track_caller]
+    pub fn search_field(&mut self, label: impl Into<String>, query: Signal<String>) -> Element {
+        self.text_field(SEARCH_FIELD, label.into(), query, 0, false)
+    }
+
+    /// A native button with a single decorative icon and an accessible name.
+    #[track_caller]
+    pub fn icon_button(
+        &mut self,
+        label: impl Into<String>,
+        icon: Icon,
+        clicked: impl FnMut() + 'static,
+    ) -> Element {
+        self.button_content(label, clicked, |ui| {
+            ui.icon(icon);
+        })
+    }
+
+    /// A compact, read-only status or count.
+    #[track_caller]
+    pub fn badge(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        self.labeled_badge("", read)
+    }
+
+    /// A badge with a stable description for a short or abbreviated value.
+    #[track_caller]
+    pub fn labeled_badge(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> String + 'static,
+    ) -> Element {
+        let badge = self.create(
+            BADGE,
+            Some(self.parent),
+            style! {align_self: Align::Start},
+            String::new(),
+            label.into(),
+            false,
+            None,
+        );
+        badge.text(read);
+        badge
+    }
+}
+
+impl Element {
+    /// Binds the platform tooltip to this element. An empty string clears it.
+    pub fn tooltip(&self, read: impl Fn() -> String + 'static) {
+        self.describe(33, String::new(), move || (read(), false, false));
+    }
+
+    fn describe(&self, op: u32, label: String, read: impl Fn() -> (String, bool, bool) + 'static) {
+        let weak = self.inner.clone();
+        let id = self.id;
+        let mut last = None;
+        self.retain(effect(move || {
+            let next = read();
+            if last.as_ref() == Some(&next) {
+                return;
+            }
+            assert!(
+                !next.0.contains('\0'),
+                "native help text cannot contain NUL"
+            );
+            let Some(inner) = weak.upgrade() else { return };
+            let mut inner = inner.borrow_mut();
+            let Some(node) = inner.nodes.get(&id) else {
+                return;
+            };
+            let kind = node.kind;
+            inner.pending.push(OwnedCommand {
+                op,
+                id,
+                kind,
+                text: next.0.as_bytes().to_vec(),
+                label: label.clone(),
+                checked: next.1,
+                index: u32::from(next.2),
+                ..Default::default()
+            });
+            last = Some(next);
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_keeps_editor_and_replaces_help_while_invalid() {
+        let mut ui = Ui::new("Profile", "org.test.form", 360., 400.);
+        let message = signal(None::<String>);
+        let error = message.clone();
+        let marked = signal(true);
+        let required = marked.clone();
+        let value = signal("Ada".to_owned());
+        let editor = ui.field(
+            Field::new("Name")
+                .description("Full name")
+                .required_when(move || required.get())
+                .error(move || error.get()),
+            |ui, label| ui.input(label, value.clone()),
+        );
+        let check = |required: bool, invalid: bool, text: &str| {
+            let inner = ui.inner.borrow();
+            let cmd = inner.pending.iter().rev().find(|c| c.op == 34).unwrap();
+            assert_eq!(
+                (cmd.id, cmd.index, cmd.checked),
+                (editor.id, required as u32, invalid)
+            );
+            assert_eq!(cmd.label, "Name");
+            assert_eq!(cmd.text, text.as_bytes());
+            assert!(inner.nodes.values().any(|n| n.kind == 2 && n.text == text));
+            assert_eq!(inner.nodes[&editor.id].text, "Ada");
+        };
+        check(true, false, "Full name");
+        message.set(Some("Name already in use".into()));
+        check(true, true, "Name already in use");
+        marked.set(false);
+        message.set(None);
+        check(false, false, "Full name");
+        assert!(!ui.inspect().iter().any(|n| n.text == "Name *"));
+    }
+
+    #[test]
+    fn query_clearing_badge_and_tooltip_follow_the_same_signal() {
+        let mut ui = Ui::new("Search", "org.test.search", 360., 400.);
+        let query = signal(String::from("cat"));
+        let search = ui.search_field("Search", query.clone());
+        let count = query.clone();
+        let badge = ui.labeled_badge("Characters", move || count.with(String::len).to_string());
+        let clear = query.clone();
+        let action = ui.icon_button("Clear query", Icon::Close, move || clear.set(String::new()));
+        let read = query.clone();
+        action.tooltip(move || read.get());
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, search.id, 1, Bytes::of("hello"), 0) },
+            1
+        );
+        assert_eq!(ui.inner.borrow().nodes[&badge.id].text, "5");
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, action.id, 0, Bytes::default(), 0) },
+            1
+        );
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&badge.id].text, "0");
+        assert!(inner.nodes[&search.id].text.is_empty());
+        let tips: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 33)
+            .map(|c| c.text.as_slice())
+            .collect();
+        assert_eq!(tips, [b"cat".as_slice(), b"hello", b""]);
+    }
+}

@@ -3,6 +3,10 @@
 
 #ifndef EIDOS_EXTERNAL_HOST
 #include <filesystem>
+#ifdef EIDOS_STORY_WATCH
+#include <algorithm>
+#include <chrono>
+#endif
 #include <microsoft.ui.xaml.window.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
@@ -24,6 +28,113 @@ static void exitIfIdle() {
   }
 }
 
+using ApplicationPtr = std::unique_ptr<EidosUi, decltype(&eidos_ui_destroy)>;
+static void mount(std::shared_ptr<EidosHost> const &host, ApplicationPtr &app) {
+  auto grid = xaml::Markup::XamlReader::Load(
+      LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"/>)")
+                  .as<controls::Grid>();
+  controls::RowDefinition menu, content;
+  menu.Height(xaml::GridLengthHelper::Auto());
+  content.Height({1, xaml::GridUnitType::Star});
+  grid.RowDefinitions().Append(menu);
+  grid.RowDefinitions().Append(content);
+  host->bar = controls::MenuBar();
+  host->bar.Visibility(xaml::Visibility::Collapsed);
+  grid.Children().Append(host->bar);
+  controls::Grid::SetRow(host->root, 1);
+  grid.Children().Append(host->root);
+  host->window.Content(grid);
+
+  host->start(app.release(), nullptr);
+  std::weak_ptr<EidosHost> weak = host;
+  host->root.SizeChanged([weak](auto const &, auto const &args) {
+    if (auto h = weak.lock(); h && !h->stopped) {
+      auto size = args.NewSize();
+      try {
+        h->resize(size.Width, size.Height, false);
+      } catch (...) {
+        recordException();
+      }
+    }
+  });
+}
+
+#ifdef EIDOS_STORY_WATCH
+static auto storyScrolls(EidosHost const &host) {
+  std::map<uint32_t, controls::ScrollViewer> views;
+  for (auto const &[id, node] : host.nodes)
+    if (node.kind == EIDOS_UI_SCROLL)
+      views.emplace(id, node.view.as<controls::ScrollViewer>());
+  return views;
+}
+
+static void watchStories(std::shared_ptr<EidosHost> const &host,
+                         std::shared_ptr<std::weak_ptr<EidosHost>> slot) {
+  auto timer = host->queue.CreateTimer();
+  timer.Interval(std::chrono::milliseconds(200));
+  timer.Tick([slot](auto const &sender, auto const &) {
+    auto old = slot->lock();
+    if (!old || old->stopped) {
+      sender.Stop();
+      return;
+    }
+    if (windows.size() != 1 || pendingOpens || old->applying || old->pumping)
+      return;
+    std::shared_ptr<EidosHost> next;
+    try {
+      ApplicationPtr app(eidos_story_poll(), eidos_ui_destroy);
+      if (!app)
+        return;
+      double offsets[2]{};
+      unsigned index = 0;
+      for (auto const &[id, view] : storyScrolls(*old)) {
+        offsets[index++] = view.VerticalOffset();
+        if (index == 2)
+          break;
+      }
+      next = std::make_shared<EidosHost>();
+      next->owner = old->owner;
+      next->window = old->window;
+      auto previous = old->window.Content();
+      try {
+        mount(next, app);
+        next->lifecycle(EIDOS_LAUNCH);
+        next->resize(old->size.width, old->size.height, false);
+        next->root.UpdateLayout();
+        index = 0;
+        for (auto const &[id, view] : storyScrolls(*next)) {
+          auto y = std::clamp(offsets[index++], 0., view.ScrollableHeight());
+          view.ChangeView(nullptr, winrt::box_value(y).as<
+              winrt::Windows::Foundation::IReference<double>>(), nullptr, true);
+          if (index == 2)
+            break;
+        }
+      } catch (...) {
+        old->window.Content(previous);
+        throw;
+      }
+      windows.at(0) = next;
+      *slot = next;
+      old->close();
+      if (GetForegroundWindow() == next->owner)
+        next->lifecycle(EIDOS_ACTIVATE);
+    } catch (...) {
+      recordException();
+      if (next && slot->lock() != next) {
+        try {
+          next->close();
+        } catch (...) {
+          recordException();
+        }
+      }
+    }
+  });
+  host->window.Closed([timer](auto const &, auto const &) { timer.Stop(); });
+  timer.Start();
+}
+#endif
+
 static void open(EidosUi *application, uint64_t token) {
   std::unique_ptr<EidosUi, decltype(&eidos_ui_destroy)> app(application,
                                                             eidos_ui_destroy);
@@ -42,34 +153,18 @@ static void open(EidosUi *application, uint64_t token) {
     window.AppWindow().ResizeClient({int(std::lround(size.width * scale)),
                                      int(std::lround(size.height * scale))});
 
-    controls::Grid grid;
-    controls::RowDefinition menu, content;
-    menu.Height(xaml::GridLengthHelper::Auto());
-    content.Height({1, xaml::GridUnitType::Star});
-    grid.RowDefinitions().Append(menu);
-    grid.RowDefinitions().Append(content);
-    host->bar = controls::MenuBar();
-    host->bar.Visibility(xaml::Visibility::Collapsed);
-    grid.Children().Append(host->bar);
-    controls::Grid::SetRow(host->root, 1);
-    grid.Children().Append(host->root);
-    window.Content(grid);
-
-    host->start(app.release(), nullptr);
+    mount(host, app);
     windows.emplace(token, host);
-    std::weak_ptr<EidosHost> weak = host;
-    host->root.SizeChanged([weak](auto const &, auto const &args) {
-      if (auto h = weak.lock(); h && !h->stopped) {
-        auto size = args.NewSize();
-        try {
-          h->resize(size.Width, size.Height, false);
-        } catch (...) {
-          recordException();
-        }
-      }
-    });
-    window.Activated([weak](auto const &, auto const &args) {
-      if (auto h = weak.lock(); h && !h->stopped) {
+#ifdef EIDOS_STORY_WATCH
+    auto slot = std::make_shared<std::weak_ptr<EidosHost>>(host);
+    auto current = [slot] { return slot->lock(); };
+    if (!token)
+      watchStories(host, slot);
+#else
+    auto current = [weak = std::weak_ptr<EidosHost>(host)] { return weak.lock(); };
+#endif
+    window.Activated([current](auto const &, auto const &args) {
+      if (auto h = current(); h && !h->stopped) {
         try {
           h->lifecycle(args.WindowActivationState() ==
                                xaml::WindowActivationState::Deactivated
@@ -80,8 +175,8 @@ static void open(EidosUi *application, uint64_t token) {
         }
       }
     });
-    window.VisibilityChanged([weak](auto const &, auto const &args) {
-      if (auto h = weak.lock(); h && !h->stopped) {
+    window.VisibilityChanged([current](auto const &, auto const &args) {
+      if (auto h = current(); h && !h->stopped) {
         try {
           h->lifecycle(args.Visible() ? EIDOS_FOREGROUND : EIDOS_BACKGROUND);
         } catch (...) {
@@ -89,8 +184,8 @@ static void open(EidosUi *application, uint64_t token) {
         }
       }
     });
-    window.Closed([weak, token](auto const &, auto const &) {
-      if (auto h = weak.lock(); h && windows.erase(token)) {
+    window.Closed([current, token](auto const &, auto const &) {
+      if (auto h = current(); h && windows.erase(token)) {
         try {
           if (token)
             eidos_window_event(token, 2);

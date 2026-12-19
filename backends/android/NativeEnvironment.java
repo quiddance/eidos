@@ -42,7 +42,7 @@ final class NativeEnvironment implements ComponentCallbacks {
   };
   NativeEnvironment(EidosViewHost host) {
     this.host = new WeakReference<>(host);
-    context = host.getBaseContext();
+    context = host.systemContext();
     context.registerComponentCallbacks(this);
     if (Build.VERSION.SDK_INT >= 33) {
       scaleListener = new Api33(this);

@@ -334,7 +334,14 @@ impl Element {
         let revision = {
             let mut state = inner.borrow_mut();
             let node = state.nodes.get(&self.id).ok_or(TransferError::Closed)?;
-            if (op == 24 && node.kind != 8) || (op != 24 && node.kind == 4) {
+            if node.decorative
+                || (op == 24 && node.kind != 8)
+                || (op != 24
+                    && matches!(
+                        node.kind,
+                        4 | SECURE_INPUT | OTP_INPUT | OTP_DISPLAY | SEARCH_FIELD | NUMBER_FIELD
+                    ))
+            {
                 return Err(TransferError::Unsupported);
             }
             if state.interactions.closed || state.dispatcher.is_closing() {
@@ -614,12 +621,15 @@ fn error_code(value: u32) -> Result<TransferError, String> {
     })
 }
 fn enabled(inner: &Inner, id: u32) -> bool {
+    if inner.covered(id) {
+        return false;
+    }
     let mut current = Some(id);
     while let Some(id) = current {
         let Some(node) = inner.nodes.get(&id) else {
             return false;
         };
-        if node.appearance.mask & 128 != 0 && node.appearance.enabled == 0 {
+        if node.hidden || (node.appearance.mask & 128 != 0 && node.appearance.enabled == 0) {
             return false;
         }
         current = node.parent;

@@ -1,9 +1,16 @@
+mod figma;
 use eidos_compiler::Target;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-const USAGE: &str = "eidos check PATH\neidos build PATH --target macos|ios|ipados|windows|linux|android --out DIR\neidos bench --suite reactivity|layout --output json";
+const USAGE: &str = "eidos check PATH
+eidos build PATH --target macos|ios|ipados|windows|linux|android --out DIR
+eidos gallery [PATH] [--watch] [--tokens FILE] [--mode NAME]
+eidos gallery --list-devices [--target TARGET]
+eidos gallery [PATH] --target android|ios|ipados|ios-simulator|ipados-simulator [--device ID] [--doctor] [--watch [--tokens FILE] [--mode NAME]]
+eidos bench --suite reactivity|layout --output json
+eidos tokens figma FILE --out FILE.rs [--mode NAME]";
 fn rust_manifest(path: &Path) -> Option<PathBuf> {
     if path.is_dir() {
         Some(path.join("Cargo.toml"))
@@ -19,6 +26,20 @@ fn run() -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("tokens") if args.get(1).is_some_and(|s| s == "figma") => figma::run(&args[2..]),
+        Some("gallery") => {
+            let python = if cfg!(windows) { "python" } else { "python3" };
+            let status = Command::new(python)
+                .arg(root.join("scripts/gallery.py"))
+                .arg(std::env::current_exe().map_err(|e| e.to_string())?)
+                .args(&args[1..])
+                .status()
+                .map_err(|e| format!("cannot start Gallery with {python} ({e}). Install Python 3.9 or later from https://www.python.org/downloads/ and add {python} to PATH."))?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
             Ok(())
         }
         Some("check") if args.len() == 2 => {

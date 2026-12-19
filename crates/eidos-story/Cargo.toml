@@ -1,0 +1,17 @@
+[package]
+name = "eidos-story"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eidos-gallery-link = { path = "../eidos-gallery-link", optional = true, features = ["host"] }
+eidos-figma = { path = "../eidos-figma", optional = true }
+eidos = { path = "../eidos" }
+eidos-story-derive = { path = "../eidos-story-derive" }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+reload = ["dep:eidos-figma", "dep:serde", "dep:serde_json"]
+remote = ["reload", "dep:eidos-gallery-link"]

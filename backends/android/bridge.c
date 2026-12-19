@@ -54,7 +54,7 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_destroy(JNIEnv *env,
 }
 JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_event(
     JNIEnv *env, jobject self, jlong value, jint id, jint kind, jbyteArray text,
-    jboolean checked) {
+    jint checked) {
   (void)self;
   if (!text) {
     fail(env, "Missing event text");
@@ -80,7 +80,7 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   if (!apply)
     return 0;
   jmethodID appearance =
-      (*env)->GetMethodID(env, cls, "appearance", "(IIIIIFFFFZF)V");
+      (*env)->GetMethodID(env, cls, "appearance", "(IIIIIFFFFZF[BIZI)V");
   if (!appearance)
     return 0;
   jmethodID virtual_metrics =
@@ -286,11 +286,18 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
     }
     if (c->op == EIDOS_SET_APPEARANCE) {
       const EidosAppearance *a = &c->appearance;
+      jbyteArray family = bytes(env, a->font_family);
+      if ((*env)->ExceptionCheck(env))
+        return 0;
       (*env)->CallVoidMethod(env, self, appearance, (jint)c->id, (jint)a->mask,
                              (jint)a->background_rgba, (jint)a->foreground_rgba,
                              (jint)a->border_rgba, a->font_size,
                              a->border_width, a->corner_radius, a->opacity,
-                             (jboolean)a->enabled, a->android_elevation);
+                             (jboolean)a->enabled, a->android_elevation,
+                             family, (jint)a->font_weight, (jboolean)a->font_italic,
+                             (jint)a->hover_background_rgba);
+      if (family)
+        (*env)->DeleteLocalRef(env, family);
       if ((*env)->ExceptionCheck(env))
         return 0;
       continue;

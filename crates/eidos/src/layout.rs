@@ -223,7 +223,7 @@ impl Ui {
                 .set_style(layout, style.native(kind, layout_kind, stack_child))
                 .unwrap();
         }
-        let mut child = Self::context(self.inner.clone(), element.id);
+        let mut child = Self::context(self.inner.clone(), element.id, self.token_usage.clone());
         build(&mut child);
         element
     }
@@ -274,9 +274,18 @@ pub struct Style {
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub background: Option<Color>,
+    pub hover_background: Option<Color>,
+    pub button_leading: bool,
+    pub button_trailing: bool,
+    pub error_text: bool,
+    pub button_variant: ButtonVariant,
+    pub apple_glass: bool,
     pub foreground: Option<Color>,
     pub border_color: Option<Color>,
     pub font_size: Option<f32>,
+    pub font_family: Option<Rc<str>>,
+    pub font_weight: Option<u32>,
+    pub font_italic: Option<bool>,
     pub border_width: Option<f32>,
     pub radius: Option<f32>,
     pub opacity: Option<f32>,
@@ -284,8 +293,70 @@ pub struct Style {
     pub android_elevation: Option<f32>,
     pub macos_bezel_style: Option<MacosBezelStyle>,
 }
+pub(super) fn platform() -> &'static str {
+    option_env!("EIDOS_PREVIEW_PLATFORM").unwrap_or(std::env::consts::OS)
+}
+
+pub(super) fn button_target() -> f32 {
+    match platform() {
+        "android" => 48.,
+        "ios" => 44.,
+        _ => 32.,
+    }
+}
+
 impl Style {
+    pub(super) fn caption(tokens: &Tokens) -> Self {
+        let mut style = Self::default();
+        if let Some(font) = tokens.font("text/caption") {
+            style.set_font(font);
+        }
+        style
+    }
+
+    pub(super) fn for_node(
+        &self,
+        inner: &Inner,
+        kind: u32,
+        layout: Layout,
+        parent: Option<u32>,
+    ) -> taffy::Style {
+        let in_stack = parent.is_some_and(|id| inner.nodes[&id].layout_kind == Layout::Stack);
+        let mut native = self.native(kind, layout, in_stack);
+        // Floating UIKit sheets scale the hierarchy, including hit testing.
+        // Reserve space in layout so adjacent actions never share a hit area.
+        if platform() == "ios"
+            && !inner.overlays.is_empty()
+            && matches!(kind, 3 | CONTENT_BUTTON | RADIO_MARK | CHECK_MARK)
+        {
+            let mut ancestor = parent;
+            while let Some(id) = ancestor {
+                if inner.overlays.contains_key(&id) {
+                    self.apply_button_target(&mut native, kind, 48.);
+                    break;
+                }
+                ancestor = inner.nodes[&id].parent;
+            }
+        }
+        native
+    }
+
+    /// Applies all font fields together. Later individual fields can override them.
+    pub fn set_font(&mut self, font: Font) {
+        self.font_size = Some(font.size);
+        self.font_family = font.family;
+        self.font_weight = font.weight;
+        self.font_italic = font.italic;
+    }
     pub(super) fn appearance(&self) -> Appearance {
+        assert!(
+            self.font_weight.is_none_or(|w| (1..=1000).contains(&w)),
+            "font weight must be 1..=1000"
+        );
+        assert!(
+            self.font_family.as_deref().is_none_or(valid_family),
+            "invalid font family"
+        );
         assert!(
             self.font_size.is_none_or(|v| v.is_finite() && v > 0.),
             "font size must be finite and positive"
@@ -302,6 +373,10 @@ impl Style {
                 .is_none_or(|v| v.is_finite() && (0. ..=1.).contains(&v)),
             "opacity must be between zero and one"
         );
+        assert!(
+            !(self.button_leading && self.button_trailing),
+            "a button can align to only one edge"
+        );
         let values = [
             self.background.is_some(),
             self.foreground.is_some(),
@@ -313,6 +388,17 @@ impl Style {
             self.enabled.is_some(),
             self.android_elevation.is_some(),
             self.macos_bezel_style.is_some(),
+            self.font_family.is_some(),
+            self.font_weight.is_some(),
+            self.font_italic.is_some(),
+            self.hover_background.is_some(),
+            self.button_leading,
+            self.button_variant == ButtonVariant::Prominent,
+            self.button_variant == ButtonVariant::Plain,
+            self.button_variant == ButtonVariant::Destructive,
+            self.apple_glass,
+            self.button_trailing,
+            self.error_text && self.foreground.is_none(),
         ];
         let mask = values
             .into_iter()
@@ -321,6 +407,7 @@ impl Style {
         Appearance {
             mask,
             background_rgba: self.background.map(|c| c.0).unwrap_or(0),
+            hover_background_rgba: self.hover_background.map(|c| c.0).unwrap_or(0),
             foreground_rgba: self.foreground.map(|c| c.0).unwrap_or(0),
             border_rgba: self.border_color.map(|c| c.0).unwrap_or(0),
             font_size: self.font_size.unwrap_or(0.),
@@ -330,6 +417,10 @@ impl Style {
             enabled: self.enabled.unwrap_or(true) as u8,
             android_elevation: self.android_elevation.unwrap_or(0.),
             macos_bezel_style: self.macos_bezel_style.map(|v| v as u32).unwrap_or(0),
+            // OwnedCommand supplies the borrowed bytes when exporting the batch.
+            font_family: Bytes::default(),
+            font_weight: self.font_weight.unwrap_or(0),
+            font_italic: self.font_italic.unwrap_or(false) as u8,
         }
     }
     pub(super) fn native(&self, kind: u32, layout: Layout, stack_child: bool) -> taffy::Style {
@@ -376,6 +467,8 @@ impl Style {
             self.grid_columns.len() < i16::MAX as usize && self.grid_rows.len() < i16::MAX as usize,
             "grid track count exceeds supported line range"
         );
+        let button = kind == CONTENT_BUTTON;
+        let target = button_target();
         let stack = layout == Layout::Stack;
         let template = |tracks: &[GridTrack]| {
             tracks
@@ -383,7 +476,7 @@ impl Style {
                 .map(|track| taffy::GridTemplateComponent::Single(track.native()))
                 .collect()
         };
-        taffy::Style {
+        let mut native = taffy::Style {
             display: if matches!(layout, Layout::Grid | Layout::Stack) {
                 Display::Grid
             } else {
@@ -513,6 +606,48 @@ impl Style {
                 Default::default()
             },
             ..Default::default()
+        };
+        if button {
+            native.align_items.get_or_insert(taffy::AlignItems::Center);
+            native
+                .justify_content
+                .get_or_insert(taffy::JustifyContent::Center);
+            if self.gap == 0. && self.gap_x.is_none() {
+                native.gap.width = LengthPercentage::length(6.);
+            }
+            if self.padding == 0. && self.padding_x.is_none() {
+                native.padding.left = LengthPercentage::length(12.);
+                native.padding.right = native.padding.left;
+            }
+            if self.padding == 0. && self.padding_y.is_none() {
+                native.padding.top = LengthPercentage::length(6.);
+                native.padding.bottom = native.padding.top;
+            }
+        } else if kind == ICON {
+            if self.width.is_none() {
+                native.size.width = Dimension::length(18.);
+            }
+            if self.height.is_none() {
+                native.size.height = Dimension::length(18.);
+            }
+        }
+        self.apply_button_target(&mut native, kind, target);
+        native
+    }
+
+    fn apply_button_target(&self, native: &mut taffy::Style, kind: u32, target: f32) {
+        // Desktop push buttons get their intrinsic size from the host. On touch
+        // platforms a short title still needs a full-sized activation region.
+        if kind != CONTENT_BUTTON && !(target >= 44. && matches!(kind, 3 | RADIO_MARK | CHECK_MARK))
+        {
+            return;
+        }
+        if self.min_width.is_none() && (kind == CONTENT_BUTTON || self.width.is_none()) {
+            native.min_size.width = Dimension::length(target.min(self.max_width.unwrap_or(target)));
+        }
+        if self.min_height.is_none() && (kind == CONTENT_BUTTON || self.height.is_none()) {
+            native.min_size.height =
+                Dimension::length(target.min(self.max_height.unwrap_or(target)));
         }
     }
 }
@@ -520,6 +655,35 @@ impl Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_native_actions_respect_touch_minimums_and_explicit_constraints() {
+        for target in [44., 48.] {
+            let mut layout = taffy::Style::default();
+            Style::default().apply_button_target(&mut layout, 3, target);
+            assert_eq!(layout.min_size.width, Dimension::length(target));
+            assert_eq!(layout.min_size.height, Dimension::length(target));
+            let mut layout = taffy::Style::default();
+            style! { width:22, max_height:28 }.apply_button_target(&mut layout, 3, target);
+            assert_eq!(layout.min_size.width, Dimension::auto());
+            assert_eq!(layout.min_size.height, Dimension::length(28.));
+        }
+        let mut layout = taffy::Style::default();
+        Style::default().apply_button_target(&mut layout, 3, 32.);
+        assert_eq!(layout.min_size.height, Dimension::auto());
+    }
+
+    #[test]
+    fn semantic_text_treatment_respects_explicit_color() {
+        assert_eq!(style! { error_text:true }.appearance().mask, 1 << 20);
+        assert_eq!(
+            style! { error_text:true, foreground:0xff00ffffu32 }
+                .appearance()
+                .mask,
+            2
+        );
+        assert_eq!(style! { button_trailing:true }.appearance().mask, 1 << 19);
+    }
     unsafe extern "C" fn measure(_: *mut c_void, _: u32, _: f32, _: f32) -> UiSize {
         UiSize {
             width: 50.,

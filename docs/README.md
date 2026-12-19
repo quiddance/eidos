@@ -14,7 +14,16 @@ The host calls your app factory once per instance. It creates controls and binds
 
 | Task | Guide | Working example |
 | --- | --- | --- |
+| Choose native controls, materials and adaptive layouts | [Platform design](platform-design.md) and [buttons and icons](controls.md#buttons-and-icons) | [Gallery foundations](../crates/eidos-catalog/src/foundations.rs) |
+| Share a theme, import Figma variables and preview component states | [Design tokens and Eidos Gallery](design-systems.md) | [Gallery](../examples/rust-gallery/) |
+| Label and validate an editor, search or enter a number | [Fields](controls.md#fields-and-validation), [search](controls.md#search-fields) and [numbers](controls.md#number-fields) | [Everyday controls](../crates/eidos-catalog/src/everyday.rs) |
+| Validate forms, group actions and handle loading or errors | [Forms, actions and feedback](forms-actions-feedback.md) | [Built-in catalog](../crates/eidos-catalog/src/) |
+| Search options, choose multiple items, browse a tree, sort a table or run a command | [Advanced controls](advanced-controls.md) | [Gallery advanced controls](../crates/eidos-catalog/src/advanced.rs) |
+| Edit a grid, choose dates, browse a collection or show events | [Specialized controls](specialized-controls.md) | [Gallery specialized controls](../crates/eidos-catalog/src/specialized.rs) |
+| Build a sidebar, toolbar, tabs or a responsive navigation flow | [Navigation and application structure](navigation.md) | [Gallery navigation examples](../crates/eidos-catalog/src/navigation.rs) |
+| Present options and compact actions | [Segments](controls.md#segmented-controls), [icon buttons and tooltips](controls.md#icon-buttons-and-tooltips) and [badges](controls.md#badges) | [Everyday controls](../crates/eidos-catalog/src/everyday.rs) |
 | Bind an input to a label | [Basic controls and builders](../crates/eidos/README.md#native-primitives) | [Profile form](../examples/rust-form/) |
+| Add a switch or handle Return in a masked field | [Switches](controls.md#switches) and [secure fields](controls.md#secure-fields-and-keyboard-submission) | [Controls Lab](../examples/rust-controls-lab/) |
 | Derive totals or change several fields together | [Signals, memos and effects](../crates/eidos-state/README.md) | [State Lab](../examples/rust-state-lab/) |
 | Show or remove a section, sort a list | [Conditional sections and keys](../crates/eidos/README.md#conditional-sections-and-keyed-collections) | [Tasks](../examples/rust-task-manager/) |
 | Scroll through a large dataset | [Variable-height lists](../crates/eidos/README.md#variable-height-virtual-lists) | [Virtual Records](../examples/rust-virtual-records/) |
@@ -30,6 +39,7 @@ The host calls your app factory once per instance. It creates controls and binds
 | Task | Guide | Working example |
 | --- | --- | --- |
 | Focus an input or handle a key combination | [Focus](focus.md) and [shortcuts](shortcuts.md) | [Keyboard Lab](../examples/rust-keyboard-lab/) |
+| Show a popover, dropdown, context menu, custom dialog, sheet or toast | [Overlays and popup menus](overlays.md) | [Gallery overlays](../crates/eidos-catalog/src/overlays.rs) |
 | Ask for confirmation or offer actions | [Dialogs](dialogs.md) and [menus](menus.md) | [Dialog Lab](../examples/rust-dialog-lab/) |
 | Share state across windows | [Window ownership](windows.md) | [Window Lab](../examples/rust-window-lab/) |
 | Copy text, open a URL or save preferences | [System services](system-services.md) | [System Services](../examples/rust-system-services/) |

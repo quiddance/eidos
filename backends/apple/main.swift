@@ -15,6 +15,46 @@ import AppKit
   final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var host: EidosHost!
     var window: NSWindow!
+    #if EIDOS_STORY_WATCH
+    var storyTimer: Timer?
+    func reloadStory() {
+      guard !host.closed, !host.pumping, !host.applying, !window.inLiveResize,
+            window.attachedSheet == nil, NativeWindows.canReloadStory,
+            let app = eidos_story_poll() else { return }
+      func scrolls(_ host: EidosHost) -> [NSScrollView] {
+        host.views.keys.sorted().compactMap { id in
+          host.kinds[id] == 6 ? host.views[id] as? NSScrollView : nil
+        }
+      }
+      let offsets = scrolls(host).prefix(2).map { $0.contentView.bounds.origin }
+      let registry = EidosNativeRegistry()
+      registerApplicationExtensions(registry)
+      let next = EidosHost(application: app, registry: registry)
+      next.ownsMenuBar = true
+      next.managesWindows = true
+      next.resize(host.root.bounds.size)
+      NativeWindows.closed(host)
+      host = next
+      (window as? HostWindow)?.host = next
+      window.contentView = next.root
+      window.title = string(eidos_ui_title(app))
+      next.lifecycle(UInt32(EIDOS_LAUNCH))
+      attachHost()
+      if window.isKeyWindow {
+        next.menus.refreshBar(nil)
+        next.lifecycle(UInt32(EIDOS_ACTIVATE))
+      }
+      next.layout()
+      for (scroll, origin) in zip(scrolls(next), offsets) {
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+      }
+    }
+    #endif
+    func attachHost() {
+      NativeWindows.attach(host, activate: { [weak self] in self?.window.makeKeyAndOrderFront(nil) }, close: { [weak self] in self?.window.performClose(nil) })
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
       NativeWindows.standaloneTermination = true
       NativeWindows.create = { EidosWindowOwner.open($0) }
@@ -33,13 +73,23 @@ import AppKit
       window.center()
       window.makeKeyAndOrderFront(nil)
       host.layout()
-      NativeWindows.attach(host, activate: { [weak self] in self?.window.makeKeyAndOrderFront(nil) }, close: { [weak self] in self?.window.performClose(nil) })
+      attachHost()
+      #if EIDOS_STORY_WATCH
+      storyTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.reloadStory() }
+      }
+      #endif
       NSApp.activate(ignoringOtherApps: true)
     }
     func applicationDidBecomeActive(_ notification: Notification) { NativeWindows.lifecycle(UInt32(EIDOS_ACTIVATE)) }
     func applicationDidResignActive(_ notification: Notification) { NativeWindows.lifecycle(UInt32(EIDOS_DEACTIVATE)) }
     func applicationWillTerminate(_ notification: Notification) { NativeWindows.shutdown() }
-    func windowWillClose(_ notification: Notification) { NativeWindows.closed(host) }
+    func windowWillClose(_ notification: Notification) {
+      #if EIDOS_STORY_WATCH
+      storyTimer?.invalidate()
+      #endif
+      NativeWindows.closed(host)
+    }
     func windowDidBecomeKey(_ notification: Notification) { host?.menus.refreshBar(nil); host?.lifecycle(UInt32(EIDOS_ACTIVATE)) }
     func windowDidResignKey(_ notification: Notification) { host?.lifecycle(UInt32(EIDOS_DEACTIVATE)) }
     func windowDidResize(_ notification: Notification) { host.layout() }
@@ -57,7 +107,16 @@ import AppKit
     init(host: EidosHost = EidosHost()) { self.host = host; super.init(nibName: nil, bundle: nil); host.ownsMenuBar = true; host.managesWindows = true }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
     override func buildMenu(with builder: UIMenuBuilder) { super.buildMenu(with: builder); host.buildMenu(builder) }
-    override var keyCommands: [UIKeyCommand]? { host.shortcutKeyCommands + (super.keyCommands ?? []) }
+    override var keyCommands: [UIKeyCommand]? {
+      if host.overlays.hasModal {
+        return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeOverlay))]
+      }
+      return host.shortcutKeyCommands + (super.keyCommands ?? [])
+    }
+    @objc func closeOverlay() { _ = host.overlays.escape() }
+    override func accessibilityPerformEscape() -> Bool {
+      host.overlays.escape() || super.accessibilityPerformEscape()
+    }
     @objc func performShortcut(_ command: UIKeyCommand) { host.performShortcut(command) }
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
       if action == #selector(performShortcut(_:)), let command = sender as? UIKeyCommand { return host.canPerformShortcut(command) }
@@ -152,7 +211,15 @@ import AppKit
       let activity = NSUserActivity(activityType: "dev.eidos.window")
       activity.userInfo = ["eidos.window.token": String(eidos_ui_window_token(controller.host.app)), "eidos.window.process": NativeWindows.process]; return activity
     }
-    static func discard(_ sessions: Set<UISceneSession>) { for session in sessions { closing.remove(session.persistentIdentifier); if let controller = roots.removeValue(forKey: session.persistentIdentifier) { NativeWindows.closed(controller.host) } } }
+    static func discard(_ sessions: Set<UISceneSession>) {
+      for session in sessions {
+        let id = session.persistentIdentifier
+        // UIKit can discard an old session after its identifier has been reused by a live scene.
+        guard closing.contains(id) || roots[id]?.viewIfLoaded?.window?.windowScene == nil else { continue }
+        closing.remove(id)
+        if let controller = roots.removeValue(forKey: id) { NativeWindows.closed(controller.host) }
+      }
+    }
   }
   final class AppDelegate: UIResponder, UIApplicationDelegate {
     override func buildMenu(with builder: UIMenuBuilder) { super.buildMenu(with: builder); EidosSceneDelegate.activeHost?.buildMenu(builder) }

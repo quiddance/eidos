@@ -106,7 +106,9 @@ final class NativeControls {
     public float[] measure(float width, float height) {
       float density = view.getResources().getDisplayMetrics().density;
       int w = spec(width, density), h = spec(height, density);
-      view.measure(w, h); return new float[] {view.getMeasuredWidth() / density, view.getMeasuredHeight() / density};
+      view.measure(w, h);
+      return new float[] {(float)Math.ceil(view.getMeasuredWidth() / density),
+                          (float)Math.ceil(view.getMeasuredHeight() / density)};
     }
   }
   static final class Slider extends SeekBar {
@@ -274,6 +276,29 @@ final class NativeControls {
       Component component = new Component(control, label) {
         public void update(byte[] bytes) { control.update(bytes); }
         public void dispose() { control.emit = null; control.setOnSeekBarChangeListener(null); }
+      };
+      component.update(properties); return component;
+    };
+    case "dev.eidos.tabs":
+    case "dev.eidos.toolbar": return (context, label, properties, emit, invalidate) -> {
+      NativeNavigation control = new NativeNavigation(context, name.equals("dev.eidos.tabs"), emit);
+      Component component = new Component(control, label) {
+        public void update(byte[] bytes) { control.update(bytes); }
+        public void dispose() { control.dispose(); }
+        public EidosNativeRegistry.KeyboardState keyboardState() {
+          return EidosNativeRegistry.KeyboardState.NAVIGATION;
+        }
+      };
+      component.update(properties); return component;
+    };
+    case "dev.eidos.segmented": return (context, label, properties, emit, invalidate) -> {
+      NativeFields.Segments control = new NativeFields.Segments(context, emit);
+      Component component = new Component(control, label) {
+        public void update(byte[] bytes) { control.update(bytes); }
+        public void dispose() { control.dispose(); }
+        public EidosNativeRegistry.KeyboardState keyboardState() {
+          return EidosNativeRegistry.KeyboardState.NAVIGATION;
+        }
       };
       component.update(properties); return component;
     };

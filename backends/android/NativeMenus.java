@@ -78,7 +78,7 @@ final class NativeMenus {
     } else if(op==19) {
       if(bytes.length!=8)throw new IllegalArgumentException("Invalid menu dismissal");
       long sequence=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getLong();presentation(id,sequence,()->{if(showing!=null&&showing.id==id){if(replacement!=null&&Long.compareUnsigned(replacementSerial,sequence)<=0){replacement=null;replacementSerial=0;}if(Long.compareUnsigned(serial,sequence)<=0){if(Long.compareUnsigned(sequence,dismissalBarrier)>0)dismissalBarrier=sequence;selected=0;dismiss(id);}}else{Model model=models.get(id);if(model!=null)event(model,sequence,0,0);}});
-    } else if(op==20) {if(bytes.length!=0)throw new IllegalArgumentException("Invalid menu removal");models.remove(id);presentationSerials.remove(id);
+    } else if(op==20) {if(bytes!=null&&bytes.length!=0)throw new IllegalArgumentException("Invalid menu removal");models.remove(id);presentationSerials.remove(id);
       held.entrySet().removeIf(entry->entry.getKey().equals("model:"+id)||entry.getKey().equals("show:"+id)||entry.getKey().equals("completion:"+id)||entry.getKey().equals("event:"+id+":0"));
       if(showing!=null&&showing.id==id)defer("model:"+id,()->dismiss(id));}
     else throw new IllegalArgumentException("Unknown menu operation");

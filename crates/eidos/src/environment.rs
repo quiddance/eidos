@@ -17,6 +17,18 @@ pub struct Environment {
 }
 
 impl Ui {
+    /// The active theme's scheme, falling back to the native preference.
+    pub fn color_scheme(&self) -> Memo<Option<ColorScheme>> {
+        let inner = self.inner.borrow();
+        let scheme = inner.theme_scheme.clone();
+        let environment = inner.environment.clone();
+        memo(move || {
+            scheme
+                .get()
+                .or_else(|| environment.get()?.preferred_color_scheme)
+        })
+    }
+
     /// Observes the host's preferences with an ordinary scoped, read-only memo.
     pub fn environment(&self) -> Memo<Option<Environment>> {
         let environment = self.inner.borrow().environment.clone();
@@ -186,6 +198,37 @@ mod tests {
                 reduced_motion: None
             })
         );
+    }
+
+    #[test]
+    fn theme_scheme_overrides_host_changes_until_cleared() {
+        let mut ui = app();
+        let scheme = ui.color_scheme();
+        assert_eq!(scheme.get(), None);
+        let mut theme = DesignTokens::new();
+        theme.set_color_scheme(Some(ColorScheme::Light));
+        ui.set_tokens(theme.clone()).unwrap();
+        assert_eq!(scheme.get(), Some(ColorScheme::Light));
+        assert_eq!(send(&mut ui, &snapshot(1, 2, 2)), 1);
+        assert_eq!(scheme.get(), Some(ColorScheme::Light));
+        assert_eq!(ui.environment().get().unwrap().reduced_motion, Some(true));
+        ui.set_tokens(theme.clone()).unwrap();
+        theme.set_color_scheme(Some(ColorScheme::Dark));
+        theme.alias("missing", "broken");
+        assert!(ui.set_tokens(theme).is_err());
+        assert_eq!(scheme.get(), Some(ColorScheme::Light));
+        ui.set_tokens(DesignTokens::new()).unwrap();
+        assert_eq!(scheme.get(), Some(ColorScheme::Dark));
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 2)), 1);
+        assert_eq!(scheme.get(), Some(ColorScheme::Light));
+        let inner = ui.inner.borrow();
+        let changes: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 44)
+            .map(|c| (c.id, c.kind))
+            .collect();
+        assert_eq!(changes, [(0, 1), (0, 0)]);
     }
 
     #[test]

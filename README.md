@@ -6,7 +6,7 @@ Write the layout and behavior once in Rust. Eidos creates native controls using 
 
 Your application state stays in Rust. Typed signals track which parts of the view depend on each value. The [native bridge](docs/bridge.md) sends the resulting changes in batches through a C ABI.
 
-[Build your first app](docs/getting-started.md) · [Embed a view](docs/native-integration.md) · [Developer guides](docs/README.md) · [Examples](examples/README.md)
+[Build your first app](docs/getting-started.md) · [Embed a view](docs/native-integration.md) · [Design tokens and Eidos Gallery](docs/design-systems.md) · [Developer guides](docs/README.md) · [Examples](examples/README.md)
 
 ## A counter
 

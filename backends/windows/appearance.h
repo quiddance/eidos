@@ -2,6 +2,8 @@
 #include "focus.h"
 #include "runtime.h"
 #include <stdexcept>
+#include <string_view>
+#include <winrt/Windows.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.h>
@@ -14,14 +16,24 @@ enum Property : uint32_t {
   FontSize = 8,
   BorderWidth = 16,
   Radius = 32,
-  Opacity = 64
+  Opacity = 64,
+  Family = 1024,
+  Weight = 2048,
+  Italic = 4096,
+  HoverBackground = 8192,
+  ButtonLeading = 16384,
+  Prominent = 1u << 15,
+  Plain = 1u << 16,
+  Destructive = 1u << 17,
+  ButtonTrailing = 1u << 19,
+  ErrorText = 1u << 20
 };
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
   return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
                                        uint8_t(rgba >> 16),
                                        uint8_t(rgba >> 8)});
 }
-constexpr uint32_t Text = Foreground | FontSize;
+constexpr uint32_t Text = Foreground | FontSize | Family | Weight | Italic;
 constexpr uint32_t Stroke = Border | BorderWidth | Radius;
 
 inline uint32_t changes(EidosAppearance const &before,
@@ -31,10 +43,16 @@ inline uint32_t changes(EidosAppearance const &before,
     changed |= Foreground;
   if (before.background_rgba != value.background_rgba)
     changed |= Background;
+  if (before.hover_background_rgba != value.hover_background_rgba)
+    changed |= HoverBackground;
   if (before.border_rgba != value.border_rgba)
     changed |= Border;
   if (before.font_size != value.font_size)
     changed |= FontSize;
+  if (before.font_weight != value.font_weight)
+    changed |= Weight;
+  if (before.font_italic != value.font_italic)
+    changed |= Italic;
   if (before.border_width != value.border_width)
     changed |= BorderWidth;
   if (before.corner_radius != value.corner_radius)
@@ -50,6 +68,26 @@ void text(T const &view, uint32_t changed, EidosAppearance const &value) {
       view.Foreground(brush(value.foreground_rgba));
     else
       view.ClearValue(T::ForegroundProperty());
+  }
+  if (changed & Family) {
+    if (value.mask & Family)
+      view.FontFamily(xaml::Media::FontFamily(winrt::to_hstring(std::string_view(
+          reinterpret_cast<const char *>(value.font_family.data), value.font_family.len))));
+    else
+      view.ClearValue(T::FontFamilyProperty());
+  }
+  if (changed & Weight) {
+    if (value.mask & Weight)
+      view.FontWeight({static_cast<uint16_t>(value.font_weight)});
+    else
+      view.ClearValue(T::FontWeightProperty());
+  }
+  if (changed & Italic) {
+    using winrt::Windows::UI::Text::FontStyle;
+    if (value.mask & Italic)
+      view.FontStyle(value.font_italic ? FontStyle::Italic : FontStyle::Normal);
+    else
+      view.ClearValue(T::FontStyleProperty());
   }
   if (changed & FontSize) {
     if (value.mask & FontSize)
@@ -100,7 +138,7 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   controls::Grid grid;
   controls::Border outline;
   outline.IsHitTestVisible(false);
-  if (n.disabled) {
+  if (n.disabled || n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
@@ -132,18 +170,112 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
       restore.FocusState() == xaml::FocusState::Unfocused)
     restore.Focus(state);
 }
+inline void listBackground(controls::Control const &button, bool selected) {
+  auto resources = xaml::Application::Current().Resources();
+  auto key = winrt::box_value(L"SubtleFillColorSecondaryBrush");
+  if (selected && resources.HasKey(key))
+    button.Background(resources.Lookup(key).as<xaml::Media::Brush>());
+  else
+    button.ClearValue(controls::Control::BackgroundProperty());
+}
+// The rounded Grid owns the surface, including translucent overrides. A
+// second fill on its inner Canvas would double the alpha or hide the corners.
+inline void overlayAppearance(EidosHost::Node &node,
+                              EidosAppearance const &value, uint32_t changed) {
+  if (changed & Radius) {
+    double radius = value.mask & Radius ? value.corner_radius : 10.;
+    node.decoration.CornerRadius({radius, radius, radius, radius});
+  }
+  if (!(changed & Background))
+    return;
+  if (value.mask & Background) {
+    node.decoration.Background(brush(value.background_rgba));
+    return;
+  }
+  auto resources = xaml::Application::Current().Resources();
+  auto fill = winrt::box_value(L"SolidBackgroundFillColorBaseBrush");
+  if (resources.HasKey(fill))
+    node.decoration.Background(resources.Lookup(fill).as<xaml::Media::Brush>());
+  else
+    node.decoration.ClearValue(controls::Panel::BackgroundProperty());
+}
+inline void badgeDefaults(controls::ContentControl const &badge, uint32_t mask) {
+  if (!(mask & Radius)) badge.CornerRadius({64, 64, 64, 64});
+  if (!(mask & FontSize)) badge.FontSize(12);
+  if (!(mask & Weight)) badge.FontWeight({600});
+  if (!(mask & Background)) {
+    auto resources = xaml::Application::Current().Resources();
+    auto key = winrt::box_value(L"SubtleFillColorSecondaryBrush");
+    if (resources.HasKey(key))
+      badge.Background(resources.Lookup(key).as<xaml::Media::Brush>());
+  }
+}
 } // namespace eidos_appearance
 
 inline void appearance(EidosHost &host, EidosHost::Node &node,
                        EidosAppearance value) {
   using namespace eidos_appearance;
   auto changed = changes(node.appearance, value);
+  bool buttonNode = node.kind == EIDOS_UI_BUTTON ||
+                    node.kind == EIDOS_UI_CONTENT_BUTTON;
+  if (buttonNode && (changed & (Prominent | Plain)) && node.view.try_as<controls::Button>()) {
+    auto button = node.view.as<controls::Primitives::ButtonBase>();
+    auto resources = xaml::Application::Current().Resources();
+    auto key = winrt::box_value(value.mask & Prominent ? L"AccentButtonStyle"
+                                                      : L"SubtleButtonStyle");
+    if ((value.mask & (Prominent | Plain)) && resources.HasKey(key))
+      button.Style(resources.Lookup(key).as<xaml::Style>());
+    else
+      button.ClearValue(xaml::FrameworkElement::StyleProperty());
+  }
+  if (buttonNode && (changed & (HoverBackground | ButtonLeading | ButtonTrailing))) {
+    auto button = node.view.as<controls::Primitives::ButtonBase>();
+    if (changed & HoverBackground) {
+      // Keep WinUI's native pointer, pressed, disabled and focus states.
+      auto resources = button.Resources();
+      auto key = winrt::box_value(L"ButtonBackgroundPointerOver");
+      if (value.mask & HoverBackground) {
+        auto fill = brush(value.hover_background_rgba);
+        if (resources.HasKey(key))
+          resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color(fill.Color());
+        else
+          resources.Insert(key, fill);
+      } else if (resources.HasKey(key)) {
+        resources.Remove(key);
+      }
+    }
+    if (node.kind == EIDOS_UI_BUTTON && (changed & (ButtonLeading | ButtonTrailing))) {
+      if (value.mask & (ButtonLeading | ButtonTrailing)) {
+        button.HorizontalContentAlignment(value.mask & ButtonTrailing
+            ? xaml::HorizontalAlignment::Right : xaml::HorizontalAlignment::Left);
+        auto padding = button.Padding();
+        padding.Left = padding.Right = 12;
+        button.Padding(padding);
+      } else {
+        button.ClearValue(controls::Control::HorizontalContentAlignmentProperty());
+        button.ClearValue(controls::Control::PaddingProperty());
+      }
+    }
+  }
+  if (value.mask & Family) {
+    std::string_view family(reinterpret_cast<const char *>(value.font_family.data),
+                            value.font_family.len);
+    if (node.fontFamily != family) {
+      node.fontFamily.assign(family);
+      changed |= Family;
+    }
+  } else
+    node.fontFamily.clear();
   // Independent opacity animation needs only the mounted element.
   if (changed & (Text | Stroke | Background)) {
     if (auto control = node.view.try_as<controls::Control>()) {
       text(control, changed, value);
-      if (changed & Background)
-        background(control, value);
+      if (changed & Background) {
+        if (node.listSelected && !(value.mask & Background))
+          listBackground(control, true);
+        else
+          background(control, value);
+      }
       stroke(control, changed, value);
     } else {
       if (changed & Text)
@@ -157,7 +289,9 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
         // The old opacity was cleared when the wrapper took ownership.
         changed |= value.mask & Opacity;
       }
-      if (changed & Background) {
+      if (node.overlayKind)
+        overlayAppearance(node, value, changed);
+      else if (changed & Background) {
         if (!panel)
           background(node.decoration.as<controls::Panel>(), value);
         else if (node.kind == EIDOS_UI_CANVAS && !(value.mask & Background))
@@ -169,7 +303,7 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
         auto outline =
             node.decoration.Children().GetAt(1).as<controls::Border>();
         stroke(outline, changed, value);
-        if (changed & Radius) {
+        if (!node.overlayKind && (changed & Radius)) {
           if (value.mask & Radius) {
             double r = value.corner_radius;
             node.decoration.CornerRadius({r, r, r, r});
@@ -187,15 +321,55 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
     else
       node.view.Opacity(value.opacity);
   }
+  if (buttonNode && (changed & (Destructive | Foreground)) &&
+      !(value.mask & Foreground)) {
+    auto button = node.view.as<controls::Primitives::ButtonBase>();
+    auto resources = xaml::Application::Current().Resources();
+    auto key = winrt::box_value(L"SystemFillColorCriticalBrush");
+    if ((value.mask & Destructive) && resources.HasKey(key))
+      button.Foreground(resources.Lookup(key).as<xaml::Media::Brush>());
+    else
+      button.ClearValue(controls::Control::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_TEXT && (changed & (ErrorText | Foreground)) &&
+      !(value.mask & Foreground)) {
+    auto label = node.view.as<controls::TextBlock>();
+    auto resources = xaml::Application::Current().Resources();
+    auto key = winrt::box_value(L"SystemFillColorCriticalBrush");
+    if ((value.mask & ErrorText) && resources.HasKey(key))
+      label.Foreground(resources.Lookup(key).as<xaml::Media::Brush>());
+    else
+      label.ClearValue(controls::TextBlock::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_ICON && (changed & Foreground)) {
+    auto icon = node.view.as<controls::FontIcon>();
+    if (value.mask & Foreground)
+      icon.Foreground(brush(value.foreground_rgba));
+    else
+      icon.ClearValue(controls::IconElement::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_BADGE) badgeDefaults(node.view.as<controls::ContentControl>(), value.mask);
+  value.font_family = {}; // Borrowed batch storage.
   node.appearance = value;
 }
 
 inline void syncEnabled(EidosHost &host) {
   for (auto &[id, node] : host.nodes) {
     bool enabled = eidos_focus::enabled(&host, node);
+    bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
+    if (node.overlayBlocked != blocked) {
+      node.overlayBlocked = blocked;
+      if (blocked)
+        xaml::Automation::AutomationProperties::SetAccessibilityView(
+            node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
+      else
+        node.mounted().ClearValue(xaml::Automation::AutomationProperties::AccessibilityViewProperty());
+    }
     if (node.disabled == !enabled)
       continue;
     node.disabled = !enabled;
+    if (node.kind == EIDOS_UI_OTP_DISPLAY)
+      continue;
     if (auto control = node.view.try_as<controls::Control>()) {
       if (enabled)
         control.ClearValue(controls::Control::IsEnabledProperty());

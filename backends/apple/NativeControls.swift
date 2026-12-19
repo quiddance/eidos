@@ -336,10 +336,26 @@ final class BuiltinProgress: UIControl {
 func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegistry.Factory? {
   guard version == 1 else { return nil }
   switch name {
+  case "dev.eidos.tabs", "dev.eidos.toolbar":
+    return { label, properties, emit, _ in
+      let view = NativeBar(tabs: name == "dev.eidos.tabs", label: label)
+      view.emit = emit
+      view.update(properties)
+      return EidosNativeComponent(view: view, update: view.update, measure: view.measure,
+        requestFocus: view.focusButton, keyboardState: { .navigation }, dispose: { view.emit = { _ in } })
+    }
   case "dev.eidos.slider":
     return { label, properties, emit, _ in
       let view = BuiltinSlider(label: label); view.emit = emit; view.update(properties)
       return EidosNativeComponent(view: view, update: view.update, measure: { size in CGSize(width: min(240, size.width), height: 32) }, dispose: { view.emit = { _ in } })
+    }
+  case "dev.eidos.segmented":
+    return { label, properties, emit, _ in
+      let binding = SegmentBinding(label: label)
+      binding.emit = emit
+      binding.update(properties)
+      return EidosNativeComponent(view: binding.view, update: binding.update,
+        measure: binding.measure, dispose: binding.dispose)
     }
   case "dev.eidos.choice":
     return { label, properties, emit, _ in

@@ -27,11 +27,13 @@ Choose a fallback for unknown values. For example, use a neutral custom palette 
 
 ## Using the preferences
 
-Color preference does not guarantee that every native control uses that palette. Use it to choose colors for custom presentation. Native controls retain their platform appearance and accessibility behavior. This API observes preferences and does not change system settings.
+For custom drawing and styles, read `ui.color_scheme().get()` inside a reactive closure. It returns the [theme's explicit scheme](design-systems.md#switch-between-light-and-dark) when set and the host preference otherwise. The environment snapshot still reports what the platform supplies. Neither API changes system settings.
 
 ### Platform behavior
 
-Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode. The generated app theme currently stays light. Windows follows the effective XAML theme and the system animation preference. GTK reports color preference on version 4.20 or later. Older supported GTK versions return `None`.
+Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode. Windows reports the effective XAML theme and the system animation preference. GTK reports color preference on version 4.20 or later. Older supported GTK versions return `None`.
+
+GTK shares native theme settings across windows on the same display within an app. The last standalone window to request a scheme controls native styling until it closes or clears its override. Embedded GTK views leave the containing app's settings alone.
 
 GTK uses the reduced-motion preference on version 4.22 or later and falls back to its animation-enabled setting on older versions.
 

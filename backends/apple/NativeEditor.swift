@@ -163,17 +163,8 @@ final class NativeEditor: NSObject {
     storage.setAttributes([.font: baseFont, .foregroundColor: baseColor], range: full)
     for run in next.runs {
       var attributes: [NSAttributedString.Key: Any] = [:]
-      #if os(macOS)
-      var font = baseFont
-      if run.flags & 1 != 0 { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
-      if run.flags & 2 != 0 { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-      #else
-      var traits: UIFontDescriptor.SymbolicTraits = []
-      if run.flags & 1 != 0 { traits.insert(.traitBold) }; if run.flags & 2 != 0 { traits.insert(.traitItalic) }
-      let base = baseFont
-      let font = UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits) ?? base.fontDescriptor, size: base.pointSize)
-      #endif
-      attributes[.font] = font
+      attributes[.font] = runFont(run.flags)
+      attributes[Self.fontFlags] = run.flags & 3
       if run.flags & 4 != 0 { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
       if run.flags & 8 != 0 { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
       if run.flags & 16 != 0 {
@@ -219,15 +210,7 @@ final class NativeEditor: NSObject {
     } else {
     storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, range, _ in
       var flags: UInt32 = 0, rgba: UInt32 = 0
-      if let font = attributes[.font] as? EditorFont {
-        #if os(macOS)
-        let traits = NSFontManager.shared.traits(of: font)
-        if traits.contains(.boldFontMask) { flags |= 1 }; if traits.contains(.italicFontMask) { flags |= 2 }
-        #else
-        let traits = font.fontDescriptor.symbolicTraits
-        if traits.contains(.traitBold) { flags |= 1 }; if traits.contains(.traitItalic) { flags |= 2 }
-        #endif
-      }
+      flags = runFlags(attributes, base: baseFont)
       if (attributes[.underlineStyle] as? Int ?? 0) != 0 { flags |= 4 }
       if (attributes[.strikethroughStyle] as? Int ?? 0) != 0 { flags |= 8 }
       if let color = attributes[.foregroundColor] as? EditorColor, color != baseColor {
@@ -278,8 +261,41 @@ final class NativeEditor: NSObject {
     }
     text.undoManager?.setActionName("Format text")
   }
-  func appearance(fontSize: CGFloat?, foreground: EditorColor?) {
-    let newFont = EditorFont.systemFont(ofSize: fontSize ?? 14)
+  // A document run can request bold or italic even when the base font already has it.
+  private static let fontFlags = NSAttributedString.Key("EidosFontFlags")
+  private func runFlags(_ attributes: [NSAttributedString.Key: Any], base: EditorFont) -> UInt32 {
+    guard let font = attributes[.font] as? EditorFont else { return 0 }
+    let explicit = attributes[Self.fontFlags] as? UInt32 ?? 0
+    #if os(macOS)
+    let bold = NSFontDescriptor.SymbolicTraits.bold
+    let italic = NSFontDescriptor.SymbolicTraits.italic
+    #else
+    let bold = UIFontDescriptor.SymbolicTraits.traitBold
+    let italic = UIFontDescriptor.SymbolicTraits.traitItalic
+    #endif
+    let traits = font.fontDescriptor.symbolicTraits
+    let inherited = base.fontDescriptor.symbolicTraits
+    var flags: UInt32 = 0
+    if traits.contains(bold) && (!inherited.contains(bold) || explicit & 1 != 0) { flags |= 1 }
+    if traits.contains(italic) && (!inherited.contains(italic) || explicit & 2 != 0) { flags |= 2 }
+    return flags
+  }
+  private func runFont(_ flags: UInt32) -> EditorFont {
+    guard flags & 3 != 0 else { return baseFont }
+    #if os(macOS)
+    var font = baseFont
+    if flags & 1 != 0 { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+    if flags & 2 != 0 { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+    return font
+    #else
+    var traits = baseFont.fontDescriptor.symbolicTraits
+    if flags & 1 != 0 { traits.insert(.traitBold) }
+    if flags & 2 != 0 { traits.insert(.traitItalic) }
+    return UIFont(descriptor: baseFont.fontDescriptor.withSymbolicTraits(traits) ?? baseFont.fontDescriptor,
+                  size: baseFont.pointSize)
+    #endif
+  }
+  func appearance(font newFont: EditorFont, foreground: EditorColor?) {
     #if os(macOS)
     let newColor = foreground ?? .textColor
     #else
@@ -287,18 +303,14 @@ final class NativeEditor: NSObject {
     #endif
     guard newFont != baseFont || newColor != baseColor else { return }
     applying = true; defer { applying = false }
+    let oldFont = baseFont
     let oldColor = baseColor
     baseFont = newFont; baseColor = newColor
     let copy = NSAttributedString(attributedString: storage)
     copy.enumerateAttributes(in: NSRange(location: 0, length: copy.length)) { attributes, range, _ in
-      #if os(macOS)
-      let traits = (attributes[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
-      let font = NSFontManager.shared.convert(newFont, toHaveTrait: traits)
-      #else
-      let traits = (attributes[.font] as? UIFont)?.fontDescriptor.symbolicTraits ?? []
-      let font = UIFont(descriptor: newFont.fontDescriptor.withSymbolicTraits(traits) ?? newFont.fontDescriptor, size: newFont.pointSize)
-      #endif
-      storage.addAttribute(.font, value: font, range: range)
+      let flags = runFlags(attributes, base: oldFont)
+      storage.addAttribute(Self.fontFlags, value: flags, range: range)
+      storage.addAttribute(.font, value: runFont(flags), range: range)
       if attributes[.foregroundColor] == nil || (attributes[.foregroundColor] as? EditorColor) == oldColor {
         storage.addAttribute(.foregroundColor, value: newColor, range: range)
       }

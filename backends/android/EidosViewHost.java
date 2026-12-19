@@ -1,8 +1,11 @@
 package dev.eidos;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.view.ContextThemeWrapper;
 import android.content.MutableContextWrapper;
 import android.content.res.ColorStateList;
 import android.graphics.Outline;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -12,9 +15,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.*;
 import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -35,18 +44,179 @@ public final class EidosViewHost extends MutableContextWrapper {
   long application(){return app;}
   private boolean activityDetached;
   private int[] detachedRequests = new int[0];
+  private final java.util.HashSet<Integer> backTargets = new java.util.HashSet<>();
+  private Runnable unregisterBack;
+
+  private View backTarget() {
+    if (closed || activityDetached || !root.isAttachedToWindow()) return null;
+    View target = null;
+    int best = -1, last = -1;
+    for (int id : backTargets) {
+      Node n = nodes.get(id);
+      if (n == null || !n.view.isEnabled() || !n.view.isShown()) continue;
+      int depth = 0;
+      for (Node p = nodes.get(n.parent); p != null; p = nodes.get(p.parent)) depth++;
+      if (depth > best || (depth == best && id > last)) {
+        target = n.view;
+        best = depth;
+        last = id;
+      }
+    }
+    return target;
+  }
+
+  boolean navigationBack() {
+    if (root.overlays != null && root.overlays.back()) return true;
+    View target = backTarget();
+    return target != null && target.performClick();
+  }
+
+  private static final class BackApi33 {
+    static Runnable register(View root, Runnable back) {
+      android.window.OnBackInvokedCallback callback = back::run;
+      android.window.OnBackInvokedDispatcher dispatcher = root.findOnBackInvokedDispatcher();
+      if (dispatcher == null) return null;
+      dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+      return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+    }
+  }
+
+  private void releaseBack() {
+    if (unregisterBack != null) { unregisterBack.run(); unregisterBack = null; }
+  }
+
+  private void updateBack() {
+    if (android.os.Build.VERSION.SDK_INT < 33) return;
+    if ((root.overlays == null || !root.overlays.modal()) && backTarget() == null) releaseBack();
+    else if (unregisterBack == null) unregisterBack = BackApi33.register(root, this::navigationBack);
+  }
+
+  private int scheme;
+  private boolean dark;
+  private Context system;
+
+  // Keep the Activity in the wrapper chain for window tokens and system services.
+  Context systemContext() {
+    return system;
+  }
+
+  private void bindTheme(Context context) {
+    system = context;
+    dark = scheme == 2 || (scheme == 0 &&
+        (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES);
+    if (scheme == 0 && !(context instanceof EidosHost)) {
+      // Embedded controls inherit the containing app's theme by default.
+      setBaseContext(context);
+      return;
+    }
+    ContextThemeWrapper themed = new ContextThemeWrapper(context, dark
+        ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+    if (scheme != 0) {
+      Configuration override = new Configuration();
+      override.uiMode = dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+      themed.applyOverrideConfiguration(override);
+    }
+    setBaseContext(themed);
+  }
+
+  void updateWindow() {
+    android.app.Activity owner = NativeWindows.owner(this);
+    if (owner instanceof EidosHost)
+      ((EidosHost)owner).updateWindow(dark, NativeFields.color(this,
+          android.R.attr.colorBackground, dark ? 0xff121212 : 0xfffafafa));
+  }
+
+  private void refreshTheme(Context context) {
+    boolean wasDark = dark;
+    bindTheme(context);
+    if (root.isAttachedToWindow()) updateWindow();
+    if (wasDark == dark) return;
+    // Preserve listeners, input connections, selection and focus on the mounted views.
+    if (nodes.isEmpty()) return;
+    TextView label = new TextView(this);
+    for (Node n : nodes.values()) {
+      View view = n.view;
+      if (view instanceof NativeIcon) {
+        n.textColors = label.getTextColors();
+      } else if (view instanceof TextView && (n.kind != 9 || view instanceof NativeControls.Choice || view instanceof NativePickers)) {
+        TextView field = (TextView)view;
+        TextView defaults = label;
+        if (view instanceof NativeButton) {
+          Button button = new Button(this);
+          ((NativeButton)view).retheme(button);
+          defaults = button;
+        } else if (view instanceof NativeControls.Choice || view instanceof NativePickers) {
+          defaults = new Button(this);
+        } else if (view instanceof Switch) {
+          Switch toggle = (Switch)view, sample = new Switch(this);
+          toggle.setThumbDrawable(sample.getThumbDrawable());
+          toggle.setTrackDrawable(sample.getTrackDrawable());
+          toggle.setThumbTintList(n.thumbTint = sample.getThumbTintList());
+          toggle.setTrackTintList(n.trackTint = sample.getTrackTintList());
+          defaults = sample;
+        } else if (view instanceof CompoundButton) {
+          CompoundButton sample = n.kind == 20 ? new RadioButton(this) : new CheckBox(this);
+          ((CompoundButton)view).setButtonDrawable(sample.getButtonDrawable());
+          ((CompoundButton)view).setButtonTintList(sample.getButtonTintList());
+          defaults = sample;
+        } else if (view instanceof EditText) {
+          defaults = new EditText(this);
+          field.setHintTextColor(defaults.getHintTextColors());
+          field.setHighlightColor(defaults.getHighlightColor());
+          if (view instanceof NativeFields.Search) {
+            field.setCompoundDrawableTintList(defaults.getHintTextColors());
+            ((NativeFields.Search)view).clear.setImageTintList(defaults.getHintTextColors());
+          }
+        } else if (n.kind == 19) defaults = NativeFields.badge(this, "", "");
+        n.textColors = defaults.getTextColors();
+        n.background = n.kind == 13 ? null : defaults.getBackground();
+        if (!(view instanceof NativeButton)) {
+          field.setBackground(n.background);
+          field.setTextColor(n.textColors);
+        }
+      } else if (view instanceof NativeControls.Slider || view instanceof NativeControls.Progress) {
+        ProgressBar bar = (ProgressBar)view;
+        ProgressBar sample = bar instanceof SeekBar ? new SeekBar(this)
+            : new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setProgressDrawable(sample.getProgressDrawable());
+        bar.setIndeterminateDrawable(sample.getIndeterminateDrawable());
+        bar.setProgressTintList(sample.getProgressTintList());
+        bar.setProgressBackgroundTintList(sample.getProgressBackgroundTintList());
+        bar.setIndeterminateTintList(sample.getIndeterminateTintList());
+        if (bar instanceof SeekBar) {
+          ((SeekBar)bar).setThumb(((SeekBar)sample).getThumb());
+          ((SeekBar)bar).setThumbTintList(((SeekBar)sample).getThumbTintList());
+        }
+      } else if (view instanceof NativeOtpDisplay) {
+        ((NativeOtpDisplay)view).style(null, 26);
+      } else if (view instanceof NativeFields.Segments) {
+        ((NativeFields.Segments)view).retheme();
+      } else if (view instanceof NativeNavigation) {
+        ((NativeNavigation)view).retheme();
+      }
+      if (n.restoreAppearance != null) n.restoreAppearance.run();
+      else if (n.overlayKind != 0)
+        root.overlays.surface(view, n.overlayKind, n.surfaceMask, n.surfaceColor, n.surfaceRadius);
+    }
+    for (Node n : nodes.values())
+      if ((n.kind == 2 || n.kind == 16) && !n.explicitTint && !n.errorTint) applyTint(n);
+  }
+
   void detachActivity() {
     mainThread();activityDetached=true;
+    releaseBack();
     if(menus!=null)menus.detachOwner();
     if(transfers!=null)transfers.detach();
     detachedRequests=services.detachOwner();
     root.environmentChanged=null;
     if(environment!=null){environment.close();environment=null;}
     if(root.getParent() instanceof ViewGroup)((ViewGroup)root.getParent()).removeView(root);
-    setBaseContext(getApplicationContext());
+    system = getApplicationContext();
+    setBaseContext(system);
   }
   void rebindActivity(Context context) {
-    mainThread();setBaseContext(context);activityDetached=false;
+    mainThread();refreshTheme(context);activityDetached=false;
     services=new SystemServices(this,this,decode(identifier(app)),(id,status,payload)->{if(!closed){serviceResult(app,id,status,payload);flush();}});
     environment=new NativeEnvironment(this);root.environmentChanged=this::configurationChanged;environment.initial();
     int[] cancelled=detachedRequests;detachedRequests=new int[0];
@@ -132,15 +302,29 @@ public final class EidosViewHost extends MutableContextWrapper {
       flush();
   }
 
-  static final class NativeContainer extends FrameLayout {
+  static class NativeContainer extends FrameLayout {
+    @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      if (getChildCount() == 2 && getChildAt(0) instanceof NativeButton
+          && ((NativeButton)getChildAt(0)).splitPrimary())
+        info.setCollectionInfo(android.view.accessibility.AccessibilityNodeInfo.CollectionInfo.obtain(1, 2, false));
+    }
+    NativeOverlays overlays;
+    @Override public void addFocusables(java.util.ArrayList<View> list, int direction, int mode) {
+      if (overlays != null && overlays.modal()) {
+        if (!overlays.inWindow()) overlays.focusables(list, direction, mode);
+      }
+      else super.addFocusables(list, direction, mode);
+    }
     NativeShortcuts shortcuts;
     NativeTransfers transfers;
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){if(transfers!=null)transfers.touch(event);return super.dispatchTouchEvent(event);}
     @Override public boolean dispatchDragEvent(android.view.DragEvent event){return transfers!=null&&transfers.drag(event) || super.dispatchDragEvent(event);}
     @Override public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) {
-      return shortcuts!=null&&shortcuts.handle(event,false) || super.dispatchKeyShortcutEvent(event);
+      return (overlays == null || !overlays.modal()) && shortcuts!=null&&shortcuts.handle(event,false) || super.dispatchKeyShortcutEvent(event);
     }
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+      if (overlays != null && overlays.modal()) return overlays.key(event) || super.dispatchKeyEvent(event);
       return shortcuts!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&shortcuts.handle(event,true) || super.dispatchKeyEvent(event);
     }
     Runnable environmentChanged;
@@ -175,18 +359,29 @@ public final class EidosViewHost extends MutableContextWrapper {
   private final HashMap<Integer, double[]> pendingScroll = new HashMap<>();
   private static final class Node {
     View view;
+    NativeButton owner;
+    boolean explicitTint, errorTint, textProbed;
+    Runnable restoreAppearance;
+    View overlaySlot;
+    View mounted() { return overlaySlot != null ? overlaySlot : kind == 17 ? ((NativeFields.Search)view).mount : kind == 15 ? ((NativeButton)view).mount : view; }
     EidosNativeRegistry.Component component;
     int parent, kind;
     float x, y, width, height, reportedWidth = -1, reportedHeight = -1;
     TextWatcher watcher;
+    boolean contextMenu;
+    int overlayKind, surfaceMask, surfaceColor;
+    float surfaceRadius;
     Drawable background;
     ColorStateList textColors, thumbTint, trackTint;
+    Typeface defaultTypeface;
+    int defaultGravity;
     float fontSize, defaultElevation, defaultTranslationZ;
     android.animation.StateListAnimator animator;
     boolean enabled = true;
     int left, top, right, bottom;
   }
   private final HashMap<Integer, Node> nodes = new HashMap<>();
+  private final java.util.ArrayList<Node> probedText = new java.util.ArrayList<>();
   private native void serviceResult(long app, int id, int status, byte[] payload);
   public void service(int op, int id, int kind, byte[] primary, byte[] secondary) {
     services.command(op, id, kind, primary, secondary);
@@ -201,7 +396,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   private native void extensionEvent(long app, int id, byte[] payload);
   private native void invalidateNode(long app, int id);
   private native void event(long app, int id, int kind, byte[] text,
-                            boolean checked);
+                            int checked);
   private native int updates(long app);
   private native void scroll(long app, int id, double offset, float width,
                              float height);
@@ -279,6 +474,7 @@ public final class EidosViewHost extends MutableContextWrapper {
     flush();
   }
   private void configurationChanged() {
+    if (!closed && !activityDetached && scheme == 0) refreshTheme(systemContext());
     if (environment != null) environment.refresh();
     if (!closed) handler.post(() -> {
       if (!closed) {
@@ -297,12 +493,13 @@ public final class EidosViewHost extends MutableContextWrapper {
                        long application) {
     super(context);
     mainThread();
+    bindTheme(context);
     this.registry = registry;
     app = application == 0 ? create() : application;
     root = new NativeContainer(this);
     root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
       public void onViewAttachedToWindow(View view){handler.post(()->{if(!closed){NativeWindows.capabilities(app,NativeWindows.owner(EidosViewHost.this) instanceof EidosHost?5:1);flush();}});}
-      public void onViewDetachedFromWindow(View view){}
+      public void onViewDetachedFromWindow(View view){releaseBack(); if (root.overlays != null) root.overlays.detach();}
     });
     services = new SystemServices(this, this, decode(identifier(app)), (id, status, payload) -> {
       if (!closed) {
@@ -331,6 +528,10 @@ public final class EidosViewHost extends MutableContextWrapper {
       failure = error.toString();
     }
     closed = true;
+    releaseBack();
+    backTargets.clear();
+    if (root.overlays != null) root.overlays.close();
+    root.overlays = null;
     intentHandler = null;
     sizeHandler = null;
     root.environmentChanged = null;
@@ -406,29 +607,116 @@ public final class EidosViewHost extends MutableContextWrapper {
     }
   }
   private EidosNativeRegistry.Component pendingComponent;
+  void overlayEvent(int id, int kind) {
+    Node original = nodes.get(id);
+    if (closed || original == null) return;
+    if (activityDetached || applying || pumping) {
+      // A refreshed Gallery can reuse IDs while an event waits on the main queue.
+      Runnable retry = () -> { if (nodes.get(id) == original) overlayEvent(id, kind); };
+      if (!activityDetached) handler.post(retry);
+      else if (kind == 5) root.post(retry);
+      return;
+    }
+    send(id, kind, "", false);
+  }
   private void send(int id, int kind, String text, boolean checked) {
     if (applying || app == 0 || !nodes.containsKey(id) ||
         !nodes.get(id).view.isEnabled())
       return;
-    event(app, id, kind, text.getBytes(StandardCharsets.UTF_8), checked);
+    event(app, id, kind, text.getBytes(StandardCharsets.UTF_8), checked ? 1 : 0);
     flush();
   }
+  private boolean navigate(int id, Node node, int mask, int direction) {
+    if ((mask & direction) == 0 || closed || app == 0 || applying || pumping ||
+        nodes.get(id) != node || !node.view.isShown() || !node.view.isEnabled()) return false;
+    event(app, id, 7, new byte[0], direction);
+    flush();
+    return true;
+  }
+  private void bindNavigation(int id, Node node, int mask) {
+    if (node.view instanceof NativeButton) {
+      ((NativeButton)node.view).navigation = direction -> navigate(id, node, mask, direction);
+    }
+    node.view.setOnKeyListener((view, code, key) -> {
+      if (!view.isFocused() || !key.hasNoModifiers()) return false;
+      int direction;
+      switch (code) {
+      case KeyEvent.KEYCODE_DPAD_UP: direction = 1; break;
+      case KeyEvent.KEYCODE_DPAD_DOWN: direction = 2; break;
+      case KeyEvent.KEYCODE_DPAD_LEFT: direction = 4; break;
+      case KeyEvent.KEYCODE_DPAD_RIGHT: direction = 8; break;
+      default: return false;
+      }
+      if ((direction & mask) == 0) return false;
+      if (view instanceof EditText) {
+        Editable text = ((EditText)view).getText();
+        if (direction >= 4 || BaseInputConnection.getComposingSpanStart(text) >= 0 ||
+            BaseInputConnection.getComposingSpanEnd(text) >= 0) return false;
+      }
+      return key.getAction() == KeyEvent.ACTION_UP || (key.getAction() == KeyEvent.ACTION_DOWN &&
+          navigate(id, node, mask, direction));
+    });
+  }
   private void disconnect(Node node) {
+    if (node.kind == 15 || node.kind == 17) node.view.setOnKeyListener(null);
+    if (node.kind == 15) ((NativeButton)node.view).navigation = null;
     if (node.component != null)
       node.component.dispose();
-    if (node.view instanceof EditText && node.watcher != null)
+    if (node.view instanceof EditText && node.watcher != null) {
+      ((EditText)node.view).setOnEditorActionListener(null);
       ((EditText)node.view).removeTextChangedListener(node.watcher);
+    }
     if (node.view instanceof Switch)
       ((Switch)node.view).setOnCheckedChangeListener(null);
+    if (node.view instanceof NativeButton) ((NativeButton)node.view).observe(null);
     node.view.setOnClickListener(null);
+    if (node.contextMenu) {
+      node.view.setOnLongClickListener(null);
+      node.view.setOnContextClickListener(null);
+    }
     if (node.view instanceof NativeVirtualList)
       ((NativeVirtualList)node.view).changed = null;
     if (node.view instanceof NativeCanvas){((NativeCanvas)node.view).input.remove();((NativeCanvas)node.view).input.sink=null;((NativeCanvas)node.view).pointer=null;}
+  }
+  static class PrivateInput extends EditText {
+    final boolean masked;
+    PrivateInput(Context context, boolean masked) {
+      super(context);
+      this.masked = masked;
+      if (masked)
+        setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+      setSaveEnabled(false);
+    }
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      if (!masked) return;
+      info.setPassword(true);
+      info.setText(null);
+    }
+    @Override public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
+      if (masked) {
+        event.setPassword(true);
+        event.setBeforeText(null);
+        event.getText().clear();
+      }
+      super.sendAccessibilityEventUnchecked(event);
+    }
+    @Override public boolean dispatchPopulateAccessibilityEvent(AccessibilityEvent event) {
+      return masked || super.dispatchPopulateAccessibilityEvent(event);
+    }
   }
   // The C shim consumes one typed Rust command batch synchronously on the UI
   // thread.
   public void apply(int op, int id, int parent, int kind, byte[] bytes,
                     byte[] labelBytes, boolean checked, int index) {
+    if (op == 44) {
+      if (id != 0 || kind < 0 || kind > 2) throw new IllegalArgumentException("Invalid color scheme");
+      if (scheme != kind) {
+        scheme = kind;
+        if (!activityDetached) refreshTheme(systemContext());
+      }
+      return;
+    }
     if (op == 30) {
       handler.post(() -> {
         if (!closed && intentHandler != null)
@@ -444,6 +732,9 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = new Node();
       node.parent = parent;
       node.kind = kind;
+      Node ancestor = nodes.get(parent);
+      if (ancestor != null)
+        node.owner = ancestor.kind == 15 ? (NativeButton)ancestor.view : ancestor.owner;
       switch (kind) {
       case 9:
         node.component = pendingComponent;
@@ -453,31 +744,80 @@ public final class EidosViewHost extends MutableContextWrapper {
           progress.suspended = controlsSuspended; progress.refresh();
         }
         break;
+      case 19:
+        node.view = NativeFields.badge(this, text, label);
+        break;
       case 2:
         TextView field = new TextView(this);
         field.setText(text);
         node.view = field;
         break;
+      case 16:
+        node.view = new NativeIcon(this, text, label);
+        android.content.res.TypedArray iconColors =
+            obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary});
+        node.textColors = iconColors.getColorStateList(0);
+        iconColors.recycle();
+        if (node.textColors == null) node.textColors = ColorStateList.valueOf(android.graphics.Color.BLACK);
+        break;
       case 3:
-        Button button = new Button(this);
+      case 15:
+        NativeButton button = new NativeButton(this, kind == 3 ? index : 0);
+        if (kind == 15) button.compose(label);
+        node.defaultGravity = button.getGravity();
         button.setText(text);
         node.view = button;
         break;
+      case 17:
+      case 18:
       case 4:
-        EditText input = new EditText(this);
+      case 12:
+        EditText input = kind == 17 ? new NativeFields.Search(this) : kind == 12 ? new PrivateInput(this, true) : new EditText(this);
         input.setSingleLine(true);
         input.setHint(label);
+        if (kind == 18)
+          input.setRawInputType(InputType.TYPE_CLASS_NUMBER
+              | ((index & 1) != 0 ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0)
+              | ((index & 2) != 0 ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+        if (kind == 12) {
+          if (checked) {
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            input.setTransformationMethod(null);
+          } else {
+            input.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+          }
+          input.setContentDescription(label);
+        }
         input.setText(text);
         node.view = input;
         break;
+      case 13:
+        node.view = new NativeOtpInput(this, index, checked, label, text);
+        break;
+      case 14:
+        node.view = new NativeOtpDisplay(this, index, label, text);
+        break;
+      case 20:
+      case 21:
+        CompoundButton option = kind == 20 ? new RadioButton(this) : new NativeFields.Mark(this);
+        option.setText(text);
+        node.view = option;
+        break;
       case 5:
+      case 11:
         Switch toggle = new Switch(this);
-        toggle.setText(text);
+        if (kind == 11) {
+          toggle.setShowText(false);
+          toggle.setContentDescription(label);
+        } else {
+          toggle.setText(text);
+        }
         toggle.setChecked(checked);
         node.view = toggle;
         break;
       case 7:
         NativeVirtualList virtual = new NativeVirtualList(this);
+        if (!label.isEmpty()) virtual.setContentDescription(label);
         virtual.changed = (offset, width,
                            height) -> queueScroll(id, offset, width, height);
         node.view = virtual;
@@ -515,27 +855,29 @@ public final class EidosViewHost extends MutableContextWrapper {
       node.bottom = node.view.getPaddingBottom();
       if (node.view instanceof TextView) {
         node.textColors = ((TextView)node.view).getTextColors();
+        node.defaultTypeface = ((TextView)node.view).getTypeface();
         node.fontSize = ((TextView)node.view).getTextSize();
       }
       if (node.view instanceof Switch) {
         node.thumbTint = ((Switch)node.view).getThumbTintList();
         node.trackTint = ((Switch)node.view).getTrackTintList();
       }
+      if (kind == 2 || kind == 16) applyTint(node);
       node.view.setTag("eidos-" + id);
       node.view.setId(id + 1);
       nodes.put(id, node);
       if (focusOwners != null) focusOwners.put(node.view, id);
       ViewGroup container =
-          parent < 0 ? root : (ViewGroup)nodes.get(parent).view;
+          ancestor == null ? root : ancestor.kind == 15 ? node.owner.content : (ViewGroup)ancestor.view;
       if (container instanceof NativeVirtualList)
         container = ((NativeVirtualList)container).rows;
       ViewGroup.LayoutParams params = container instanceof ScrollView
                                           ? new ScrollView.LayoutParams(0, 0)
                                           : new FrameLayout.LayoutParams(0, 0);
-      container.addView(node.view, params);
-      if (kind == 3)
+      container.addView(node.mounted(), params);
+      if (kind == 3 || kind == 15 || kind == 20 || kind == 21)
         node.view.setOnClickListener(v -> send(id, 0, "", false));
-      if (kind == 4) {
+      if (kind == 4 || kind == 12 || kind == 13 || kind == 17 || kind == 18) {
         node.watcher = new TextWatcher() {
           public void beforeTextChanged(CharSequence s, int start, int count,
                                         int after) {}
@@ -547,26 +889,92 @@ public final class EidosViewHost extends MutableContextWrapper {
         };
         ((EditText)node.view).addTextChangedListener(node.watcher);
       }
-      if (kind == 5)
+      if (kind == 5 || kind == 11)
         ((Switch)node.view)
             .setOnCheckedChangeListener((v, value) -> send(id, 2, "", value));
     } else {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 4) {
-        ((NativeContainer)node.view.getParent()).move(node.view, index);
+      if (op == 43) {
+        ((NativeButton)node.view).actionState(index, checked);
+      } else if (op == 42) {
+        CompoundButton mark = (CompoundButton)node.view;
+        if (mark instanceof NativeFields.Mark) ((NativeFields.Mark)mark).update(index);
+        else mark.setChecked(index == 1);
+      } else if (op == 40) {
+        bindNavigation(id, node, index);
+      } else if (op == 41) {
+        ((NativeButton)node.view).itemInfo(label, index, checked);
+      } else if (op == 38) {
+        if (root.overlays == null) root.overlays = new NativeOverlays(this, handler);
+        node.overlayKind = kind;
+        root.overlays.surface(node.view, kind, node.surfaceMask, node.surfaceColor, node.surfaceRadius);
+        node.overlaySlot = root.overlays.present(id, kind, (ViewGroup)node.view, presentationView(parent), label, checked, index);
+      } else if (op == 39) {
+        node.contextMenu = true;
+        node.view.setOnLongClickListener(v -> { overlayEvent(id, 6); return true; });
+        node.view.setOnContextClickListener(v -> { overlayEvent(id, 6); return true; });
+      } else if (op == 35) {
+        NativeButton button = (NativeButton)node.view;
+        button.selectRow(checked, node.explicitTint);
+        refreshContentTint(button.content);
+      } else if (op == 36) {
+        View page = node.mounted();
+        page.animate().cancel();
+        page.setTranslationX(0);
+        page.setVisibility(checked ? View.VISIBLE : View.INVISIBLE);
+        if (!checked) page.clearFocus();
+        if (checked && index != 0 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+          int direction = page.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+          page.setTranslationX(direction * (index == 1 ? 30 : -30) * getResources().getDisplayMetrics().density);
+          page.animate().translationX(0).setDuration(180).start();
+        }
+      } else if (op == 37) {
+        backTargets.add(id);
+      } else if (op == 33) {
+        node.view.setTooltipText(text.isEmpty() ? null : text);
+      } else if (op == 34) {
+        NativeFields.describe(node.view, label, text, checked, index == 1);
+      } else if (op == 32) {
+        ((NativeButton)node.view).observe(bits -> {
+          if (closed || app == 0 || nodes.get(id) != node) return;
+          event(app, id, 4, new byte[0], bits);
+          flush();
+        });
+      } else if (op == 31) {
+        EditText input = (EditText)node.view;
+        int ime = node.kind == 17 ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE;
+        input.setImeOptions(ime);
+        input.setOnEditorActionListener((field, action, key) -> {
+          if (key == null) {
+            if (action != ime) return false;
+          } else {
+            if (key.getKeyCode() != KeyEvent.KEYCODE_ENTER &&
+                key.getKeyCode() != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+            if (key.getAction() != KeyEvent.ACTION_DOWN || key.getRepeatCount() != 0)
+              return true;
+          }
+          if (!closed && nodes.get(id) == node) send(id, 3, "", false);
+          return true;
+        });
+      } else if (op == 4) {
+        ((NativeContainer)node.mounted().getParent()).move(node.mounted(), index);
       } else if (op == 1) {
+        if (root.overlays != null) root.overlays.remove(id, false);
         disconnect(node);
-        ((ViewGroup)node.view.getParent()).removeView(node.view);
+        ((ViewGroup)node.mounted().getParent()).removeView(node.mounted());
         if(menus!=null)menus.removed(id);
         if(transfers!=null)transfers.removed(id);
         if(interactionEvents!=null)interactionEvents.removed(id);
         if(shortcuts!=null)shortcuts.removedNode(id);
         if (focus != null) focus.removed(id);
         if(focusOwners!=null)focusOwners.remove(node.view);
+        backTargets.remove(id);
         nodes.remove(id);
         pendingScroll.remove(id);
+      } else if (op == 2 && node.view instanceof NativeOtpDisplay) {
+        ((NativeOtpDisplay)node.view).update(text);
       } else if (op == 2 && node.view instanceof TextView) {
         TextView field = (TextView)node.view;
         if (!field.getText().toString().equals(text))
@@ -575,26 +983,59 @@ public final class EidosViewHost extends MutableContextWrapper {
         ((Switch)node.view).setChecked(checked);
     }
   }
+  private void refreshContentTint(ViewGroup group) {
+    for (int i = 0; i < group.getChildCount(); i++) {
+      View view = group.getChildAt(i);
+      Node child = nodes.get(view.getId() - 1);
+      if (child == null) continue;
+      if (!child.explicitTint && (child.kind == 2 || child.kind == 16))
+        applyTint(child);
+      if (view instanceof NativeContainer)
+        refreshContentTint((NativeContainer)view);
+    }
+  }
+  private static void applyTint(Node n) {
+    ColorStateList colors = n.owner == null ? n.textColors : n.owner.getTextColors();
+    if (n.owner != null && n.owner.listRow) n.view.setSelected(n.owner.isSelected());
+    if (n.view instanceof NativeIcon) ((NativeIcon)n.view).tint(colors);
+    else ((TextView)n.view).setTextColor(colors);
+  }
   private static int argb(int rgba) { return (rgba >>> 8) | (rgba << 24); }
   public void appearance(int id, int mask, int background, int foreground,
                          int border, float fontSize, float borderWidth,
                          float radius, float opacity, boolean enabled,
-                         float elevation) {
+                         float elevation, byte[] family, int weight,
+                         boolean italic, int hoverBackground) {
     Node n = nodes.get(id);
     if (n == null)
       throw new IllegalStateException("Unknown appearance node");
     float density = getResources().getDisplayMetrics().density;
-    if ((mask & 53) != 0) {
+    final int requestedWeight = weight;
+    final boolean requestedItalic = italic;
+    n.errorTint = n.kind == 2 && (mask & 1048576) != 0;
+    if (n.view instanceof TextView || n.kind == 14 || n.kind == 16)
+      n.restoreAppearance = () -> appearance(id, mask, background, foreground, border, fontSize,
+          borderWidth, radius, opacity, enabled, elevation, family, requestedWeight, requestedItalic, hoverBackground);
+    NativeButton button = n.view instanceof NativeButton ? (NativeButton)n.view : null;
+    Drawable base = button == null ? n.background : button.presentation(mask);
+    boolean hover = button != null && (mask & 8192) != 0;
+    if ((mask & 53) != 0 || hover) {
       GradientDrawable shape = new GradientDrawable();
-      shape.setColor((mask & 1) != 0 ? argb(background) : 0);
+      int normal = (mask & 1) != 0 ? argb(background) : 0;
+      if (hover)
+        shape.setColor(new ColorStateList(
+            new int[][] {{android.R.attr.state_enabled, android.R.attr.state_hovered}, {}},
+            new int[] {argb(hoverBackground), normal}));
+      else
+        shape.setColor(normal);
       if ((mask & 16) != 0)
         shape.setStroke(Math.round(borderWidth * density),
                         (mask & 4) != 0 ? argb(border) : 0);
       shape.setCornerRadius((mask & 32) != 0 ? radius * density : 0);
       Drawable fill = shape;
-      if ((mask & 1) == 0 && n.background != null)
-        fill = new LayerDrawable(new Drawable[] {n.background, shape});
-      if (n.kind == 3 || n.kind == 5) {
+      if ((mask & 1) == 0 && base != null)
+        fill = new LayerDrawable(new Drawable[] {base, shape});
+      if (button != null || n.kind == 5 || n.kind == 11) {
         TypedValue highlight = new TypedValue();
         getTheme().resolveAttribute(android.R.attr.colorControlHighlight,
                                     highlight, true);
@@ -603,8 +1044,18 @@ public final class EidosViewHost extends MutableContextWrapper {
       }
       n.view.setBackground(fill);
     } else
-      n.view.setBackground(n.background);
-    n.view.setPadding(n.left, n.top, n.right, n.bottom);
+      n.view.setBackground(base);
+    boolean leading = n.kind == 3 && (mask & 16384) != 0;
+    boolean trailing = n.kind == 3 && (mask & 524288) != 0;
+    if (n.kind == 3)
+      ((Button)n.view).setGravity(leading || trailing
+          ? (trailing ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL : n.defaultGravity);
+    if (trailing)
+      n.view.setPaddingRelative(n.left, n.top, Math.round(12 * density), n.bottom);
+    else if (leading)
+      n.view.setPaddingRelative(Math.round(12 * density), n.top, n.right, n.bottom);
+    else
+      n.view.setPadding(n.left, n.top, n.right, n.bottom);
     if ((mask & 32) != 0) {
       n.view.setOutlineProvider(new ViewOutlineProvider() {
         @Override
@@ -618,14 +1069,46 @@ public final class EidosViewHost extends MutableContextWrapper {
       n.view.setClipToOutline(false);
       n.view.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
     }
+    if (n.kind == 0) {
+      n.surfaceMask = mask;
+      n.surfaceColor = argb(background);
+      n.surfaceRadius = radius * density;
+      if (n.overlayKind != 0)
+        root.overlays.surface(n.view, n.overlayKind, mask, n.surfaceColor, n.surfaceRadius);
+    }
+    if (n.view instanceof NativeOtpDisplay)
+      ((NativeOtpDisplay)n.view).style((mask & 2) != 0 ? argb(foreground) : null,
+                                       (mask & 8) != 0 ? fontSize : 26);
     if (n.view instanceof TextView) {
       TextView field = (TextView)n.view;
-      field.setTextColor((mask & 2) != 0
-                             ? ColorStateList.valueOf(argb(foreground))
-                             : n.textColors);
+      Typeface face = n.defaultTypeface;
+      if ((mask & (1024 | 2048 | 4096)) != 0) {
+        if (face == null) face = Typeface.DEFAULT;
+        if ((mask & 4096) == 0) italic = face.isItalic();
+        boolean numeric = android.os.Build.VERSION.SDK_INT >= 28;
+        if ((mask & 2048) == 0)
+          weight = numeric ? face.getWeight() : (face.isBold() ? 700 : 400);
+        if ((mask & 1024) != 0)
+          face = Typeface.create(new String(family, StandardCharsets.UTF_8), Typeface.NORMAL);
+        face = numeric ? Typeface.create(face, weight, italic)
+                       : Typeface.create(face, (weight >= 600 ? Typeface.BOLD : 0)
+                                               | (italic ? Typeface.ITALIC : 0));
+      }
+      field.setTypeface(face);
+      n.explicitTint = (mask & 2) != 0;
+      if (n.explicitTint) field.setTextColor(argb(foreground));
+      else if (n.kind == 2 && (mask & 1048576) != 0)
+        field.setTextColor(NativeFields.color(this, android.R.attr.colorError, n.textColors.getDefaultColor()));
+      else if (button == null) applyTint(n);
+      if (n.kind == 15) refreshContentTint(button.content);
       field.setTextSize((mask & 8) != 0 ? TypedValue.COMPLEX_UNIT_SP
                                         : TypedValue.COMPLEX_UNIT_PX,
                         (mask & 8) != 0 ? fontSize : n.fontSize);
+    }
+    if (n.kind == 16) {
+      n.explicitTint = (mask & 2) != 0;
+      if (n.explicitTint) ((NativeIcon)n.view).tint(ColorStateList.valueOf(argb(foreground)));
+      else applyTint(n);
     }
     if (n.view instanceof Switch) {
       ((Switch)n.view)
@@ -637,15 +1120,19 @@ public final class EidosViewHost extends MutableContextWrapper {
                                 ? ColorStateList.valueOf(argb(foreground))
                                 : n.trackTint);
     }
-    n.view.setAlpha((mask & 64) != 0 ? opacity : 1);
+    n.mounted().setAlpha((mask & 64) != 0 ? opacity : 1);
     boolean nextEnabled = (mask & 128) == 0 || enabled;
     if (n.enabled != nextEnabled)
       enabledDirty = true;
     n.enabled = nextEnabled;
-    if ((mask & 256) != 0) {
+    if (n.kind == 15) {
+      float z = (mask & 256) != 0 ? elevation * density : n.defaultElevation;
+      button.content.setTranslationZ(z + 16 * density);
+    }
+    if ((mask & 256) != 0 || (button != null && (button.listRow || (mask & (1 << 16)) != 0))) {
       n.view.setStateListAnimator(null);
       n.view.setTranslationZ(0);
-      n.view.setElevation(elevation * density);
+      n.view.setElevation((mask & 256) != 0 ? elevation * density : 0);
     } else {
       n.view.setElevation(n.defaultElevation);
       n.view.setTranslationZ(n.defaultTranslationZ);
@@ -715,10 +1202,15 @@ public final class EidosViewHost extends MutableContextWrapper {
       EidosNativeRegistry.KeyboardState state=node.component.keyboardState();
       return state==null?0:state.ordinal();
     }
-    return view==root||node.kind==3||node.kind==5?1:0;
+    return view==root||node.kind==3||node.kind==15||node.kind==5||node.kind==11?1:0;
   }
   private native void shortcutSnapshot(long app,byte[] bytes);
   void shortcutInvoked(byte[] bytes) {if(servicesReady()){shortcutSnapshot(app,bytes);flush();}}
+  void overlayFocusChanged() { if (focus != null) focus.refresh(); }
+  View focusedView() {
+    return root.overlays != null && root.overlays.inWindow()
+        ? root.overlays.focused() : root.findFocus();
+  }
   int focusOwner(View view) {
     while (view != null && view != root) {
       Integer id = focusOwners == null ? null : focusOwners.get(view);
@@ -732,7 +1224,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   void requestNativeFocus(int id) {
     Node node = nodes.get(id);
-    if (node == null || !root.hasWindowFocus() || !root.isAttachedToWindow()
+    if (node == null || !node.view.hasWindowFocus() || !root.isAttachedToWindow()
         || !node.view.isShown() || !node.view.isEnabled() || focusOwner(node.view) != id) return;
     View ancestor = node.view;
     while (ancestor != null) {
@@ -782,6 +1274,8 @@ public final class EidosViewHost extends MutableContextWrapper {
     } finally {
       applying = false;
       pumping = false;
+      if (root.overlays != null) root.overlays.sync();
+      updateBack();
       services.resume();
       if (environment != null) environment.resume();
       if (focus != null) focus.resume();
@@ -792,20 +1286,26 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   public float[] measure(int id, float width, float height) {
     Node node = nodes.get(id);
+    if (!node.textProbed && node.view instanceof TextView && node.view.isLaidOut()) {
+      node.textProbed = true;
+      probedText.add(node);
+    }
     if (node.component != null)
       return node.component.measure(width, height);
-    View view = nodes.get(id).view;
+    View view = node.view;
     float density = getResources().getDisplayMetrics().density;
     view.measure(View.MeasureSpec.makeMeasureSpec(
-                     width < 0 ? 0 : (int)(width * density),
+                     width < 0 ? 0 : Math.round(width * density),
                      width < 0 ? View.MeasureSpec.UNSPECIFIED
                                : View.MeasureSpec.AT_MOST),
                  View.MeasureSpec.makeMeasureSpec(
-                     height < 0 ? 0 : (int)(height * density),
+                     height < 0 ? 0 : Math.round(height * density),
                      height < 0 ? View.MeasureSpec.UNSPECIFIED
                                 : View.MeasureSpec.AT_MOST));
-    return new float[] {view.getMeasuredWidth() / density,
-                        view.getMeasuredHeight() / density};
+    // Layout rounds edges in dp. Keep the final glyph and font padding
+    // inside the allocated frame even on fractional-density displays.
+    return new float[] {(float)Math.ceil(view.getMeasuredWidth() / density),
+                        (float)Math.ceil(view.getMeasuredHeight() / density)};
   }
   public void frames(int[] ids, float[] frames) {
     for (int i = 0; i < ids.length; i++) {
@@ -825,7 +1325,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (parent != null && parent.view instanceof NativeVirtualList)
         top += parent.view.getScrollY();
       FrameLayout.LayoutParams p =
-          (FrameLayout.LayoutParams)n.view.getLayoutParams();
+          (FrameLayout.LayoutParams)n.mounted().getLayoutParams();
       if (p.width == width && p.height == height && p.leftMargin == left &&
           p.topMargin == top)
         continue;
@@ -833,7 +1333,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       p.height = height;
       p.leftMargin = left;
       p.topMargin = top;
-      n.view.setLayoutParams(p);
+      n.mounted().setLayoutParams(p);
     }
     // A descendant may change without changing its row's outer dimensions.
     java.util.LinkedHashSet<Node> allocations = new java.util.LinkedHashSet<>();
@@ -850,16 +1350,41 @@ public final class EidosViewHost extends MutableContextWrapper {
     }
     for (Node n : allocations) {
       FrameLayout.LayoutParams p =
-          (FrameLayout.LayoutParams)n.view.getLayoutParams();
-      n.view.measure(
+          (FrameLayout.LayoutParams)n.mounted().getLayoutParams();
+      n.mounted().measure(
           View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY),
           View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY));
-      n.view.layout(p.leftMargin, p.topMargin, p.leftMargin + p.width,
+      n.mounted().layout(p.leftMargin, p.topMargin, p.leftMargin + p.width,
                     p.topMargin + p.height);
     }
   }
 
   private void arrange() { flush(); }
+  private void restoreTextMeasurements() {
+    // Intrinsic probes replace TextView's line layout even when Taffy sends
+    // no frame delta. The mount owns the frame, but the child was probed.
+    for (int i = 0; i < probedText.size(); i++) {
+      Node node = probedText.get(i);
+      TextView text = (TextView)node.view;
+      View mount = node.mounted();
+      if (!text.isLaidOut() || text.isLayoutRequested() || mount.isLayoutRequested())
+        continue;
+      int width = text.getWidth(), height = text.getHeight();
+      if (width <= 0 || height <= 0)
+        continue;
+      if (text.getMeasuredWidth() == width && text.getMeasuredHeight() == height
+          && text.getLayout() != null && text.getLayout().getWidth()
+              == width - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight())
+        continue;
+      // A cached exact measurement can restore dimensions without rebuilding
+      // lines. Force only this leaf and finish its layout at unchanged bounds.
+      text.forceLayout();
+      text.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                   View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+      text.layout(text.getLeft(), text.getTop(), text.getRight(), text.getBottom());
+    }
+  }
+
   private void performLayout() {
     if (app == 0 || (proposedWidth < 0 && root.getWidth() == 0))
       return;
@@ -881,7 +1406,11 @@ public final class EidosViewHost extends MutableContextWrapper {
           }
         }
       }
+      restoreTextMeasurements();
     } finally {
+      for (int i = 0; i < probedText.size(); i++)
+        probedText.get(i).textProbed = false;
+      probedText.clear();
       applying = wasApplying;
     }
   }

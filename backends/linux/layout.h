@@ -40,10 +40,14 @@ static void fixed_allocate(GtkWidget *widget, int width, int height,
   (void)height;
   (void)baseline;
   GtkBorder inset = native_insets(widget);
+  // Content button coordinates start at the outer edge of the button.
+  GtkWidget *parent = gtk_widget_get_parent(widget);
+  if (GTK_IS_BUTTON(parent))
+    inset = native_insets(parent);
   for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
        child = gtk_widget_get_next_sibling(child)) {
     NativeRect *r = native_rect(child);
-    if (!r->assigned)
+    if (!r->assigned || !gtk_widget_should_layout(child))
       continue;
     graphene_point_t point =
         GRAPHENE_POINT_INIT(r->x - inset.left, r->y - inset.top);

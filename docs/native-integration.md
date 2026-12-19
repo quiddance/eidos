@@ -81,6 +81,10 @@ A preferred-size callback reports the latest changed size on the UI loop, includ
 
 ### Mount a Swift surface
 
+The Apple host is written in Swift. It keeps an AppKit view on macOS or a UIKit view on iOS and iPadOS for each mounted control. Rust signals determine which properties change. Taffy uses the host's measurements to place each view. For example, changing a label can resize its row while a text field in that row keeps its selection.
+
+When embedding Eidos in SwiftUI, give SwiftUI ownership of the space around the surface and let Eidos lay out its contents. Use [AppKit integration](https://developer.apple.com/documentation/swiftui/appkit-integration) or [UIKit integration](https://developer.apple.com/documentation/swiftui/uikit-integration) to wrap the root view.
+
 Build the example and run the [macOS consumer](../scripts/EmbeddedCheck.swift) from the repository root. It checks that updating one surface changes its height without resizing the other.
 
 ```sh

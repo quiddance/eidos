@@ -1,0 +1,4 @@
+module TrialPages {
+  header "TrialPages.h"
+  export *
+}

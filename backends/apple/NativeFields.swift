@@ -1,0 +1,225 @@
+#if os(macOS)
+  import AppKit
+  final class NativeBadge: NSTextField {
+    var automaticFill = true
+    var automaticRadius = true
+    convenience init(_ value: String, label: String) {
+      self.init(frame: .zero)
+      isEditable = false
+      isSelectable = false
+      isBezeled = false
+      drawsBackground = false
+      wantsLayer = true
+      alignment = .center
+      font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+      stringValue = value
+      if !label.isEmpty { setAccessibilityLabel(label) }
+      updateFill()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      updateFill()
+    }
+    func updateFill() {
+      if automaticFill {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+          layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+        }
+      }
+      if automaticRadius { layer?.cornerRadius = bounds.height / 2 }
+    }
+    override func layout() {
+      super.layout()
+      updateFill()
+    }
+    override func draw(_ dirtyRect: NSRect) {
+      let size = cell?.cellSize ?? .zero
+      cell?.draw(
+        withFrame: NSRect(
+          x: 6, y: (bounds.height - size.height) / 2,
+          width: max(0, bounds.width - 12), height: size.height), in: self)
+    }
+    var badgeSize: CGSize {
+      let size = cell?.cellSize ?? .zero
+      return CGSize(width: ceil(size.width) + 12, height: ceil(size.height) + 4)
+    }
+  }
+
+  typealias NativeSegments = NSSegmentedControl
+#else
+  import UIKit
+
+  extension UITextField {
+    // The software number and decimal pads have no Return key.
+    func enableNumericSubmit() {
+      let toolbar = UIToolbar()
+      toolbar.items = [
+        UIBarButtonItem(systemItem: .flexibleSpace),
+        UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(eidosDone)),
+      ]
+      toolbar.sizeToFit()
+      inputAccessoryView = toolbar
+    }
+
+    @objc private func eidosDone() {
+      if delegate?.textFieldShouldReturn?(self) == true { resignFirstResponder() }
+    }
+  }
+
+  final class NativeBadge: UILabel {
+    var automaticFill = true
+    var automaticRadius = true
+    convenience init(_ value: String, label: String) {
+      self.init(frame: .zero)
+      isUserInteractionEnabled = false
+      isOpaque = false
+      clipsToBounds = true
+      textAlignment = .center
+      font = .preferredFont(forTextStyle: .caption1)
+      adjustsFontForContentSizeCategory = true
+      text = value
+      if !label.isEmpty {
+        accessibilityLabel = label
+        accessibilityValue = value
+      }
+      updateFill()
+    }
+    func updateFill() {
+      if automaticFill { backgroundColor = .secondarySystemFill }
+      if automaticRadius { layer.cornerRadius = bounds.height / 2 }
+    }
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      if automaticRadius { layer.cornerRadius = bounds.height / 2 }
+    }
+    var badgeSize: CGSize {
+      let size = intrinsicContentSize
+      return CGSize(width: ceil(size.width) + 14, height: ceil(size.height) + 6)
+    }
+  }
+
+  final class NativeSegments: UISegmentedControl {
+    private var hitInset: CGFloat = 0
+    func place(in slot: CGRect) {
+      let height = intrinsicContentSize.height
+      hitInset = height > 0 ? max(0, (slot.height - height) / 2) : 0
+      frame = slot.insetBy(dx: 0, dy: hitInset)
+    }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      bounds.insetBy(dx: 0, dy: -hitInset).contains(point)
+    }
+  }
+#endif
+
+final class SegmentBinding: NSObject {
+  let view = NativeSegments(frame: .zero)
+  var model: NativeChoiceState?
+  var emit: (Data) -> Void = { _ in }
+
+  init(label: String) {
+    super.init()
+    #if os(macOS)
+      view.setAccessibilityLabel(label)
+      view.trackingMode = .selectOne
+      view.target = self
+      view.action = #selector(select)
+    #else
+      view.accessibilityLabel = label
+      view.addTarget(self, action: #selector(select), for: .valueChanged)
+    #endif
+  }
+
+  @objc private func select() {
+    guard let model, view.isEnabled else { return }
+    #if os(macOS)
+      let index = view.selectedSegment
+    #else
+      let index = view.selectedSegmentIndex
+    #endif
+    if model.items.indices.contains(index) { emit(model.event(index)) }
+  }
+
+  func update(_ properties: Data) {
+    let next = NativeChoiceState(properties)
+    if model?.revision != next.revision {
+      #if os(macOS)
+        view.segmentCount = next.items.count
+        for (index, item) in next.items.enumerated() {
+          view.setLabel(item.1, forSegment: index)
+        }
+      #else
+        view.removeAllSegments()
+        for (index, item) in next.items.enumerated() {
+          view.insertSegment(withTitle: item.1, at: index, animated: false)
+        }
+      #endif
+    }
+    model = next
+    #if os(macOS)
+      view.selectedSegment = next.selected ?? -1
+    #else
+      view.selectedSegmentIndex = next.selected ?? UISegmentedControl.noSegment
+    #endif
+  }
+
+  func measure(_ size: CGSize) -> CGSize {
+    let fit = view.intrinsicContentSize
+    #if os(macOS)
+      return CGSize(width: min(size.width, max(0, fit.width)), height: max(24, fit.height))
+    #else
+      return CGSize(width: min(size.width, max(0, fit.width)), height: max(44, fit.height))
+    #endif
+  }
+
+  func dispose() {
+    emit = { _ in }
+    #if os(macOS)
+      view.target = nil
+      view.action = nil
+    #else
+      view.removeTarget(self, action: nil, for: .allEvents)
+    #endif
+  }
+}
+
+struct NativeHelp {
+  var tip = ""
+  var message = ""
+  #if !os(macOS)
+    var interaction: UIToolTipInteraction?
+  #endif
+  mutating func apply(_ command: EidosCommand, to view: NativeView) {
+    let target = (view as? NativeOTP)?.field ?? view
+    if command.op == 33 {
+      tip = string(command.text)
+      #if os(macOS)
+        target.toolTip = tip.isEmpty ? nil : tip
+      #else
+        if let interaction { target.removeInteraction(interaction) }
+        interaction = tip.isEmpty ? nil : UIToolTipInteraction(defaultToolTip: tip)
+        if let interaction { target.addInteraction(interaction) }
+      #endif
+    } else {
+      message = string(command.text)
+      var label = string(command.label)
+      #if os(macOS)
+        target.setAccessibilityRequired(command.index == 1)
+      #else
+        if command.index == 1 { label += ", " + String(localized: "Required") }
+      #endif
+      if command.checked != 0 { label += ", " + String(localized: "Invalid") }
+      #if os(macOS)
+        target.setAccessibilityLabel(label)
+      #else
+        target.accessibilityLabel = label
+      #endif
+    }
+    let hint = [message, tip].filter { !$0.isEmpty }.joined(separator: ". ")
+    #if os(macOS)
+      target.setAccessibilityHelp(hint.isEmpty ? nil : hint)
+    #else
+      target.accessibilityHint = hint.isEmpty ? nil : hint
+    #endif
+  }
+}

@@ -1,6 +1,252 @@
 # Native controls
 
-Use a [slider](#slider) for a numeric range or a [choice](#single-choice) for a list of named options. Both write user edits back to a signal. A [progress indicator](#progress) only reads state. All three return an `Element` that accepts a reactive [style](layout.md#responsive-styles).
+Use a [switch](#switches) for a Boolean setting, a [slider](#slider) for a numeric range or a [choice](#single-choice) for a list of named options. Each writes user edits to a signal. A [progress indicator](#progress) only reads state. All return an `Element` that accepts a reactive [style](layout.md#responsive-styles).
+
+For sidebars, selectable rows, tabs, toolbars, stacks and split views, see [Navigation and application structure](navigation.md).
+
+Use [overlays and popup menus](overlays.md) for contextual actions, custom dialogs, sheets and transient feedback.
+
+For searchable options, hierarchical data, sortable tables and command palettes, see [advanced controls](advanced-controls.md).
+
+For editable cells, date ranges, responsive collections and event timelines, see [specialized controls](specialized-controls.md).
+
+For form validation, grouped choices, split buttons and retry flows, see [Forms, actions and feedback](forms-actions-feedback.md).
+
+## Buttons and icons
+
+Use `ui.button("Add task", add)` for a title. To put an icon, text, image or drawing inside the same hit target, add a content block. The first argument names the whole button for accessibility.
+
+An ordinary button with automatic dimensions reserves at least 44 × 44 points on iOS and iPadOS or 48 × 48 dp on Android. Desktop hosts measure the native title and bezel. Check the hit area again if you constrain the size. Use `button_leading` or `button_trailing` to align a title with nearby content.
+
+Field help, list subtitles, trailing values and timeline captions follow the host font by default. Set the `text/caption` font token to style them together. Validation messages use the platform error color unless you set `field/error`.
+
+```rust
+use eidos::{signal, ui, Icon, Ui};
+
+fn actions(ui: &mut Ui) {
+    let tasks = signal(0_u32);
+    let count = tasks.clone();
+    ui! { ui,
+        button("Add task", move || tasks.update(|n| *n += 1)) {
+            icon(Icon::Add);
+            text("Add task");
+        }
+        text(move || format!("Tasks added {}", count.get()));
+    }
+}
+```
+
+The button lays out its children in a centered row. You can nest rows, columns, grids and stacks. Keep the contents decorative. Put a second action or an editor outside the button. A nested interactive control causes a panic during construction.
+
+Use `button_content` directly to keep the element handle. Both kinds of button accept `button_variant`. Leave it at `Automatic` to use the platform default. Other choices are `Prominent`, `Plain` and `Destructive`. These hints affect presentation. Your callback decides what the action does.
+
+```rust
+use eidos::{style, ButtonVariant, Icon, Ui};
+
+fn save(ui: &mut Ui, commit: impl FnMut() + 'static) {
+    let button = ui.button_content("Save", commit, |ui| {
+        ui.icon(Icon::Check);
+        ui.text(|| "Save".to_owned());
+    });
+    button.style(|| style! { button_variant: ButtonVariant::Prominent });
+    let state = button.button_state();
+    ui.show_when(move || state.get().focused, |ui| {
+        ui.text(|| "Save the current draft".to_owned());
+    });
+}
+```
+
+Call `button_state()` when another view needs to respond to `hovered`, `pressed`, `focused` or `disabled`. It returns a read-only `Memo<ButtonState>`. The host reports changes after it finishes applying updates, so the state can lag behind an edit. Use the activation callback to perform the action. Use an application signal for persistent state such as selection.
+
+Content buttons start at a minimum of 44 logical points on iOS and iPadOS, 48 dp on Android and 32 logical units on desktop. Override `min_width` or `min_height` for a different minimum. The default horizontal and vertical insets are 12 and 6. Set `padding_x`, `padding_y` and `gap_x` to override them, including with zero.
+
+Use `ui.icon(Icon::Search)` next to a title. For a standalone symbol with meaning, use `ui.labeled_icon(Icon::Search, "Search")`. Icons start at 18 × 18 logical units. Set `width`, `height` and `foreground` to change their size and tint. The available names are `Add`, `Remove`, `Close`, `Search`, `Settings`, `Back`, `Forward`, `Check`, `Delete` and `More`. Each host maps the names to SF Symbols, Fluent glyphs, GTK symbolic icons or Android vector paths.
+
+For a floating action on Apple platforms, try `style! { apple::glass: true }`. See [materials and effects](platform-design.md#materials-and-effects) for availability, fallbacks and when to use this style.
+
+## Fields and validation
+
+Use `ui.field` to keep the label visible while someone types. Return the editor from the closure so Eidos can associate it with the label, required state and help text. The returned element still accepts `request_focus()` and `on_submit()`.
+
+```rust
+use eidos::{signal, Field, Ui};
+
+fn profile(ui: &mut Ui) {
+    let name = signal(String::new());
+    let read = name.clone();
+    let field = Field::new("Display name")
+        .description("Other members can see this name.")
+        .required(true)
+        .error(move || read.get().trim().is_empty().then(|| "Enter a name.".into()));
+    ui.field(field, |ui, label| ui.input(label, name));
+}
+```
+
+A nonempty error replaces the description. Returning `None` or blank text restores it. The editor stays mounted while feedback changes. Use `required_when(move || ...)` if the requirement can change. The marker and accessibility metadata describe the requirement. Your application decides when to show an error or block submission.
+
+The label and help use the system font. The optional [design tokens](design-systems.md) `field/gap` and `field/error` control spacing and error text color. Include a useful correction in the message so the reader can act on it without relying on color.
+
+## Number fields
+
+Pass a typed signal directly for an unbounded field. Use `NumberField` for inclusive limits, decimal formatting or a pair of step buttons.
+
+```rust
+use eidos::{signal, NumberField, Ui};
+
+fn order(ui: &mut Ui) {
+    ui.number_field("Reference", signal(100_u64));
+    let tickets = signal(2_u32);
+    ui.number_field("Tickets", NumberField::new(tickets).range(1, 12).step(1));
+    let rate = signal(3.5_f64);
+    ui.number_field("Rate", NumberField::new(rate).range(0., 100.).precision(2));
+}
+```
+
+Each valid edit updates the signal. Partial input such as `-`, an overflowing integer, nonfinite value or out-of-range draft stays local to the editor. Submitting or leaving the field restores the latest valid value. An `on_submit` callback sees that value. A programmatic change updates the text without generating a user submission.
+
+Integer values retain their original type and precision. Floating-point fields accept a period or comma as the decimal separator and display a period. Grouping separators are unsupported. `precision(2)` formats the committed text to two places and leaves the signal's value intact. Use a positive, finite step. The buttons stop at the bounds. Typing between steps is allowed. Use `step_labels("Decrease tickets", "Increase tickets")` to supply localized action names.
+
+## Search fields
+
+Bind `ui.search_field` to a string. Read the string to filter results as the query changes. The native clear action sets the same signal to an empty string. Use `on_submit` for an explicit search.
+
+```rust
+use eidos::{signal, Ui};
+
+fn search(ui: &mut Ui) {
+    let query = signal(String::new());
+    let submitted = signal(String::new());
+    let last = submitted.clone();
+    ui.search_field("Search cities", query.clone())
+        .on_submit(move || submitted.set(query.get()));
+    ui.text(move || format!("Last search · {}", last.get()));
+}
+```
+
+## Icon buttons and tooltips
+
+Give an icon button an accessible action name even when it also has a tooltip. Bind `tooltip` to any element and return an empty string to remove the hint. The platform handles timing, placement and dismissal. On iPhone and iPad, the tooltip uses pointer interaction. A touch-only user needs a visible cue for essential information.
+
+```rust
+use eidos::{signal, Icon, Ui};
+
+fn basket(ui: &mut Ui) {
+    let count = signal(0_u32);
+    let add = count.clone();
+    ui.icon_button("Add item", Icon::Add, move || add.update(|n| *n += 1))
+        .tooltip(|| "Add one item to the basket".into());
+    ui.labeled_badge("Items in basket", move || count.get().to_string());
+}
+```
+
+## Segmented controls
+
+Use a segmented control for a small set of mutually exclusive options. It shares [ChoiceState](#single-choice) with `ui.choice`. Selection follows an item's key if the items move. Start with `selected: None` to leave the selection empty. Use `ui.choice` if the labels won't fit side by side at large text sizes.
+
+```rust
+use eidos::{signal, Choice, ChoiceState, Ui};
+
+fn period(ui: &mut Ui) {
+    let period = signal(ChoiceState {
+        items: vec![
+            Choice { key: "day".into(), label: "Day".into() },
+            Choice { key: "week".into(), label: "Week".into() },
+        ],
+        selected: Some("day".into()),
+    });
+    ui.segmented_control("Time period", period.clone());
+    ui.text(move || period.get().selected.unwrap_or_default());
+}
+```
+
+## Badges
+
+Use `ui.badge(|| "New".into())` for a brief, read-only status. Use `ui.labeled_badge` to give an abbreviated value or count context. Both take a reactive text closure. The host measures the text and its insets. A badge has no click action. Put it inside [button content](#buttons-and-icons) to make the whole row actionable. To hide a zero count, wrap the badge in `ui.show_when`.
+
+## Switches
+
+Use `ui.toggle("Email alerts", enabled.clone())` when you want the control to display its own caption. Use `ui.switch("Email alerts", enabled.clone())` when the surrounding row already describes the setting. The switch uses the label as its accessible name. It takes the native size of the switch alone.
+
+To send the parent app an intent only when the user changes the value, use `switch_with_action`. This example gives the description the spare width so the switch sits at the trailing edge of the row.
+
+```rust
+use eidos::{signal, style, Align, Ui};
+
+fn alerts(ui: &mut Ui) {
+    let enabled = signal(false);
+    let settings = enabled.clone();
+    let intents = ui.host_intents();
+    ui.row(style! { gap: 12, align: Align::Center }, |ui| {
+        ui.text(|| "Email me a weekly summary".into())
+            .style(|| style! { grow: 1, shrink: 1 });
+        ui.switch_with_action("Weekly email", enabled, move |checked| {
+            intents.send([u8::from(checked)]);
+        });
+    });
+    settings.set(true);
+}
+```
+
+The example uses one byte for the new value. The action runs after the signal changes. Setting the value from Rust or applying a [host snapshot](native-integration.md#exchange-snapshots-and-intents) updates the switch without sending an intent. An `effect` would also run on initialization and programmatic writes.
+
+## Secure fields and keyboard submission
+
+`ui.input` and `ui.secure_input` both bind to a `Signal<String>`. The secure field uses the platform's masked editor. Register `on_submit` on either field to handle Return or Done. Reading the signal in the callback gives you the current text. For a fixed number of digits, use a [grouped code field](#grouped-codes).
+
+```rust
+use eidos::{signal, Ui};
+
+fn code_field(ui: &mut Ui, verify: impl Fn(&str) + 'static) {
+    let code = signal(String::new());
+    let field = ui.secure_input("Eight-digit code", code.clone());
+    field.on_submit(move || {
+        code.with(|text| verify(text));
+        code.set(String::new());
+    });
+}
+```
+
+The field name describes its purpose. Your app decides which characters and lengths to accept. Registering another action replaces the previous one. Editing the text or moving focus away does not submit it.
+
+`Ui::inspect()` returns an empty text value for a secure field. Masking protects the displayed text. The Rust signal, native editor and bridge still handle the original string. Keep it out of logs, analytics and accessible labels. Clearing the signal resets the field without guaranteeing that every copy in memory has been erased.
+
+## Grouped codes
+
+Use `otp_input` for a one-time code the user needs to check before submitting. Pass the number of digits in each group. For example, `&[4, 4]` draws two groups of four. The entire control has one accessible name, one focus target and one editable string.
+
+```rust
+use eidos::{signal, style, Ui};
+
+fn pairing(ui: &mut Ui, verify: impl Fn(&str) + 'static) {
+    let code = signal(String::new());
+    let field = ui.otp_input("Eight-digit code", code.clone(), &[4, 4]);
+    field.style(|| style! { max_width: 360, height: 52, shrink: 1 });
+    field.on_submit(move || {
+        code.with(|digits| {
+            if digits.len() == 8 {
+                verify(digits);
+            }
+        });
+    });
+    ui.button("Focus code", move || field.request_focus());
+}
+```
+
+The cells share the available width. In a stretching column, `max_width` lets the field narrow from 360 to 272 logical units without changing the group sizes. Use `secure_otp_input` with the same arguments to draw dots.
+
+For the device that shows the code, use `otp_display`. It draws the same cells at full contrast and exposes the grouped digits as one static accessibility value. It has no editor, selection, copy action or keyboard focus. Updating the signal replaces the digits.
+
+```rust
+use eidos::{signal, style, Ui};
+let mut ui = Ui::new("Pairing", "com.example.pairing", 360., 100.);
+let code = signal("00428761".to_owned());
+ui.otp_display("Pairing code", code.clone(), &[4, 4])
+    .style(|| style! { max_width: 360, height: 52, shrink: 1 });
+```
+
+Pasting `0012-3456` into an empty field writes `"00123456"` to the signal. The native editor discards non-digits and limits the insertion to the available slots. Filling the last slot never submits automatically. The user can still edit the code, then press Return or Done. Check completeness in the callback.
+
+Choose at least one group. Each length must be positive and the total must fit within 32 digits. Set the signal to an empty string to clear the field. Rust writes must contain only ASCII digits and fit the configured capacity. Invalid groups or programmatic values panic. All three variants redact their text in `Ui::inspect()`. Only the masked variant hides the digits on screen.
 
 ## Slider
 
@@ -8,6 +254,7 @@ Keep the range, step and value in a single `SliderState` signal. When the range 
 
 ```rust
 use eidos::{signal, SliderState};
+let mut ui = eidos::Ui::new("Controls", "dev.example.controls", 360., 200.);
 let adjustment = signal(SliderState {
     min: -1.0,
     max: 1.0,
@@ -33,6 +280,7 @@ The range, its width and the value must be finite. The value must lie within the
 
 ```rust
 use eidos::{signal, Choice, ChoiceState};
+let mut ui = eidos::Ui::new("Controls", "dev.example.controls", 360., 200.);
 let mode = signal(ChoiceState {
     items: vec![
         Choice { key: "quiet".into(), label: "Quiet".into() },
@@ -52,6 +300,7 @@ A native menu action created before the ordered options change is ignored. Old s
 ## Progress
 
 ```rust
+let mut ui = eidos::Ui::new("Controls", "dev.example.controls", 360., 200.);
 let busy = eidos::signal(false);
 let completed = eidos::signal(0.25);
 ui.progress("Download", move || {

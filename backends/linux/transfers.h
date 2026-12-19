@@ -790,7 +790,8 @@ static void transfers_command(TransferHub *hub, const EidosCommand *c) {
   uint64_t revision = interaction_get(c->text.data, 8);
   if (!revision)
     g_error("Invalid transfer revision");
-  if (n->kind == 4) {
+  if (n->kind == EIDOS_UI_INPUT || n->kind == EIDOS_UI_SEARCH_FIELD || n->kind == EIDOS_UI_NUMBER_FIELD || n->kind == EIDOS_UI_SECURE_INPUT ||
+      n->kind == EIDOS_UI_OTP_INPUT || n->kind == EIDOS_UI_OTP_DISPLAY) {
     transfer_emit(hub, c->id, revision, 0, c->op == 26 ? 3 : 4, 1, NULL);
     return;
   }

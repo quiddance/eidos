@@ -25,13 +25,13 @@ impl Default for VirtualOptions {
     }
 }
 /// Indexed access avoids copying or walking the dataset when the viewport scrolls.
-type KeyLocator<K> = Rc<dyn Fn(&K) -> Option<usize>>;
+pub(super) type KeyLocator<K> = Rc<dyn Fn(&K) -> Option<usize>>;
 type RowRenderer<T> = Rc<dyn Fn(&mut Ui, Signal<T>)>;
 pub struct VirtualSource<T, K> {
-    count: Rc<dyn Fn() -> usize>,
-    item: Rc<dyn Fn(usize) -> T>,
-    key: Rc<dyn Fn(&T) -> K>,
-    locate: Option<KeyLocator<K>>,
+    pub(super) count: Rc<dyn Fn() -> usize>,
+    pub(super) item: Rc<dyn Fn(usize) -> T>,
+    pub(super) key: Rc<dyn Fn(&T) -> K>,
+    pub(super) locate: Option<KeyLocator<K>>,
 }
 impl<T: 'static, K: 'static> VirtualSource<T, K> {
     /// Read reactive revision signals in `count` to invalidate a lazy provider after mutations.
@@ -143,6 +143,8 @@ pub(crate) trait VirtualDriver {
     fn viewport(&self, offset: f64, width: f32, height: f32);
     fn measured(&self, frames: &BTreeMap<u32, Frame>);
     fn scroll_to(&self, index: usize);
+    fn reveal(&self, index: usize);
+    fn observe_width(&self, width: Signal<f32>);
 }
 /// A list handle supports programmatic navigation without exposing native identifiers.
 #[derive(Clone)]
@@ -151,6 +153,18 @@ pub struct VirtualList {
     element: Element,
 }
 impl VirtualList {
+    pub(super) fn observe_width(&self, width: Signal<f32>) {
+        if let Some(driver) = self.driver.upgrade() {
+            driver.observe_width(width);
+        }
+    }
+
+    /// Scrolls only as far as necessary to bring the row into view.
+    pub fn reveal(&self, index: usize) {
+        if let Some(driver) = self.driver.upgrade() {
+            driver.reveal(index)
+        }
+    }
     pub fn scroll_to_index(&self, index: usize) {
         if let Some(driver) = self.driver.upgrade() {
             driver.scroll_to(index);
@@ -174,10 +188,13 @@ struct State<T, K> {
     height: f32,
     last: Option<VirtualInfo>,
     target: Option<usize>,
+    reveal: Option<usize>,
     native_viewport: bool,
+    width_signal: Option<Signal<f32>>,
     stick_to_bottom: bool,
 }
 struct Driver<T, K> {
+    token_usage: Option<TokenUsage>,
     inner: Weak<RefCell<Inner>>,
     id: u32,
     options: VirtualOptions,
@@ -187,10 +204,15 @@ struct Driver<T, K> {
 }
 impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
     fn set_viewport(&self, offset: f64, width: f32, height: f32, native: bool) {
-        {
+        let changed_width = {
             let mut state = self.state.borrow_mut();
             let old_end = (state.index.prefix(state.index.len) - state.height as f64).max(0.);
             if native {
+                // A result can be highlighted before its native viewport is
+                // measured. Keep it visible until the user scrolls away.
+                if state.native_viewport && (state.offset - offset).abs() > 0.5 {
+                    state.reveal = None;
+                }
                 state.stick_to_bottom =
                     (old_end > 0. || state.stick_to_bottom) && (offset - old_end).abs() <= 0.5;
             }
@@ -204,9 +226,18 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
                 state.offset = offset;
             }
             state.native_viewport |= native;
+            let changed = (state.width != width)
+                .then(|| state.width_signal.clone())
+                .flatten();
             state.width = width;
             state.height = height;
             state.target = None;
+            changed
+        };
+        // A collection can regroup its rows synchronously when its native
+        // client width changes. Never hold the driver borrow across that write.
+        if let Some(measured) = changed_width {
+            measured.set(width);
         }
         untrack(|| self.reconcile());
     }
@@ -230,6 +261,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
                 .unwrap_or(anchor)
                 .min(count.saturating_sub(1));
             state.stick_to_bottom = false;
+            state.reveal = None;
             state.index = HeightIndex::new(count, self.options.estimated_height);
             state.offset = state.index.prefix(anchor) + within;
             state.target = None;
@@ -246,7 +278,12 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
         let mut state = self.state.borrow_mut();
         let count = state.index.len;
         let max = (state.index.prefix(count) - state.height as f64).max(0.);
-        if state.stick_to_bottom {
+        if let Some(index) = state.reveal {
+            let start = state.index.prefix(index);
+            let end = state.index.prefix(index + 1);
+            let height = f64::from(state.height);
+            state.offset = state.offset.clamp((end - height).min(start), start);
+        } else if state.stick_to_bottom {
             state.offset = max;
         }
         state.offset = state.offset.clamp(0., max);
@@ -291,7 +328,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
             } else {
                 let scope = Scope::detached();
                 let value = signal(value);
-                let mut ui = Ui::context(inner.clone(), self.id);
+                let mut ui = Ui::context(inner.clone(), self.id, self.token_usage.clone());
                 let element = ui.create(
                     0,
                     Some(self.id),
@@ -301,7 +338,7 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Driver<T, K> {
                     false,
                     None,
                 );
-                let mut row_ui = Ui::context(inner.clone(), element.id);
+                let mut row_ui = Ui::context(inner.clone(), element.id, self.token_usage.clone());
                 scope.run(|| (self.render)(&mut row_ui, value.clone()));
                 state.rows.insert(
                     key.clone(),
@@ -422,12 +459,38 @@ impl<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> VirtualDriver for
         }
         untrack(|| self.reconcile());
     }
+    fn observe_width(&self, width: Signal<f32>) {
+        let current = {
+            let mut state = self.state.borrow_mut();
+            state.width_signal = Some(width.clone());
+            state.width
+        };
+        width.set(current);
+    }
+    fn reveal(&self, index: usize) {
+        {
+            let mut state = self.state.borrow_mut();
+            if index >= state.index.len {
+                return;
+            }
+            state.reveal = Some(index);
+            state.target = None;
+            state.stick_to_bottom = false;
+            if state.index.prefix(index) >= state.offset
+                && state.index.prefix(index + 1) <= state.offset + f64::from(state.height)
+            {
+                return;
+            }
+        }
+        untrack(|| self.reconcile());
+    }
     fn scroll_to(&self, index: usize) {
         {
             let mut state = self.state.borrow_mut();
             let index = index.min(state.index.len.saturating_sub(1));
             state.offset = state.index.prefix(index);
             state.target = Some(index);
+            state.reveal = None;
             state.stick_to_bottom = false;
         }
         untrack(|| self.reconcile());
@@ -443,6 +506,21 @@ impl Ui {
         source: VirtualSource<T, K>,
         render: impl Fn(&mut Ui, Signal<T>) + 'static,
     ) -> VirtualList {
+        self.named_virtual_list("Virtual list", style, options, source, render)
+    }
+
+    /// Supplies a name for assistive technologies along with the virtual rows.
+    #[track_caller]
+    pub fn named_virtual_list<T: Clone + PartialEq + 'static, K: Ord + Clone + 'static>(
+        &mut self,
+        label: impl Into<String>,
+        style: Style,
+        options: VirtualOptions,
+        source: VirtualSource<T, K>,
+        render: impl Fn(&mut Ui, Signal<T>) + 'static,
+    ) -> VirtualList {
+        let label = label.into();
+        assert!(!label.trim().is_empty(), "a virtual list needs a name");
         assert!(
             options.estimated_height.is_finite()
                 && options.estimated_height >= 1.
@@ -455,11 +533,12 @@ impl Ui {
             Some(self.parent),
             style,
             String::new(),
-            "Virtual list".into(),
+            label,
             false,
             None,
         );
         let driver = Rc::new(Driver {
+            token_usage: self.token_usage.clone(),
             inner: element.inner.clone(),
             id: element.id,
             options,
@@ -473,7 +552,9 @@ impl Ui {
                 height: 480.,
                 last: None,
                 target: None,
+                reveal: None,
                 native_viewport: false,
+                width_signal: None,
                 stick_to_bottom: false,
             }),
         });

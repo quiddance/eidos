@@ -96,6 +96,70 @@ final class NativeMenus: NSObject {
   private var interactionLifetime: InteractionLifetime?
   private var interaction:UIEditMenuInteraction?
   private var nativeMenu:UIMenu?
+  // UIKit requests a primary or contextual menu before Rust's show batch
+  // arrives. Keep its completion scoped to that exact interaction.
+  private final class Request {
+    let id: UInt32
+    weak var interaction: UIContextMenuInteraction?
+    var completion: (([UIMenuElement]) -> Void)?
+    init(_ id: UInt32, _ interaction: UIContextMenuInteraction?, _ completion: @escaping ([UIMenuElement]) -> Void) {
+      self.id = id
+      self.interaction = interaction
+      self.completion = completion
+    }
+    func resolve(_ entries: [UIMenuElement]) {
+      let work = completion
+      completion = nil
+      work?(entries)
+    }
+  }
+  private var request: Request?
+  private var contexts: [UInt32: UIContextMenuInteraction] = [:]
+
+  func bindPrimary(_ button: NativeButton, _ id: UInt32) {
+    button.removeTarget(host, action: #selector(EidosHost.changed(_:)), for: .touchUpInside)
+    button.menu = deferredMenu(id, context: false)
+    button.showsMenuAsPrimaryAction = true
+    button.menuEnded = { [weak self] animator in self?.endRequest(id, animator) }
+  }
+
+  func bindContext(_ view: UIView, _ id: UInt32) {
+    guard contexts[id] == nil else { return }
+    let interaction = UIContextMenuInteraction(delegate: self)
+    contexts[id] = interaction
+    view.isUserInteractionEnabled = true
+    view.addInteraction(interaction)
+  }
+
+  private func deferredMenu(_ id: UInt32, context: Bool) -> UIMenu {
+    let deferred = UIDeferredMenuElement.uncached { [weak self] completion in
+      guard let self, let host = self.host, !host.closed, let view = host.views[id],
+        !host.overlays.blocks(id), self.request == nil else { completion([]); return }
+      let interaction = context ? self.contexts[id] : (view as? UIButton)?.contextMenuInteraction
+      let pending = Request(id, interaction, completion)
+      self.request = pending
+      host.check(eidos_ui_event(host.app, id, context ? 6 : 0, EidosBytes(), 0))
+      host.flush()
+      // A disabled action or a removed model can produce no show command.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak pending] in
+        guard let pending, self?.request === pending, pending.completion != nil else { return }
+        self?.request = nil
+        pending.resolve([])
+      }
+    }
+    return UIMenu(children: [deferred])
+  }
+
+  private func endRequest(_ id: UInt32, _ animator: UIContextMenuInteractionAnimating?) {
+    guard let pending = request, pending.id == id else { return }
+    let finish = { [weak self] in
+      guard let self, self.request === pending else { return }
+      self.request = nil
+      pending.resolve([])
+      if let model = self.showing { self.finishPresentation(model, self.serial) }
+    }
+    if let animator { animator.addCompletion(finish) } else { DispatchQueue.main.async(execute: finish) }
+  }
   #endif
   init(host:EidosHost){self.host=host;super.init()}
   private func ready(_ key:String,_ work:@escaping()->Void){guard host != nil else{return};if held[key] == nil{order.append(key)};held[key]=work;resume()}
@@ -148,6 +212,25 @@ final class NativeMenus: NSObject {
   }}
   private func show(_ model:Model,_ anchorID:UInt32,_ sequence:UInt64){
     guard models[model.id] === model else{return}
+    #if !os(macOS)
+    if let pending = request, pending.id == anchorID, pending.completion != nil {
+      guard showing == nil, let view = host?.views[anchorID], view.window != nil,
+        model.entries.contains(where: { $0.kind == 0 }) else {
+        request = nil
+        pending.resolve([])
+        event(model,sequence,0,0)
+        return
+      }
+      showing = model
+      anchor = view
+      serial = sequence
+      selected = 0
+      dismissalBarrier = 0
+      event(model,sequence,0,1)
+      pending.resolve(uiMenu(model, bar: false).children)
+      return
+    }
+    #endif
     guard model.mode == 0 else{event(model,0,0,2);return}
     if showing?.id == model.id { pendingShow=(model,anchorID,sequence);dismiss(model.id);return }
     guard let host,let view=host.views[anchorID],let window=view.window else{event(model,sequence,0,3);return}
@@ -204,18 +287,37 @@ final class NativeMenus: NSObject {
     #if os(macOS)
     popup?.cancelTracking()
     #else
-    if let lifetime=interactionLifetime, !lifetime.presented {
+    if let pending = request {
+      pending.interaction?.dismissMenu()
+      if pending.interaction == nil { endRequest(pending.id, nil) }
+    } else if let lifetime=interactionLifetime, !lifetime.presented {
       interaction?.dismissMenu();finishPresentation(model,serial)
     } else { interaction?.dismissMenu() }
     #endif
   }
-  func removed(_ id:UInt32){for model in models.values.filter({$0.parent == id}){retire(model.id)};if anchor === host?.views[id],let showing{dismiss(showing.id)};refreshBar(nil)}
+  func removed(_ id:UInt32){
+    #if !os(macOS)
+    if let pending = request, pending.id == id {
+      pending.interaction?.dismissMenu()
+      endRequest(id, nil)
+    }
+    if let interaction = contexts.removeValue(forKey: id) { interaction.view?.removeInteraction(interaction) }
+    #endif
+    for model in models.values.filter({$0.parent == id}){retire(model.id)}
+    if anchor === host?.views[id],let showing{dismiss(showing.id)}
+    refreshBar(nil)
+  }
   func detachOwner(){if let showing{dismiss(showing.id)}}
   func close(){
     #if os(macOS)
     popup?.cancelTracking();if NSApp.mainMenu === installedBar{NSApp.mainMenu=Self.baselineBar};installedBar=nil;barID=nil;if Self.barOwner === self{Self.barOwner=nil};targets.removeAll()
     #else
     // The retirement object retains only its exact interaction/lease, never host/model callbacks.
+    request?.interaction?.dismissMenu()
+    request?.resolve([])
+    request = nil
+    for interaction in contexts.values { interaction.view?.removeInteraction(interaction) }
+    contexts.removeAll()
     let lifetime=interactionLifetime
     interaction=nil;interactionLifetime=nil;nativeMenu=nil
     showing=nil;models.removeAll();presentationSerials.removeAll();held.removeAll();order.removeAll();pendingShow=nil;host=nil
@@ -277,3 +379,19 @@ final class NativeMenus: NSObject {
   func refreshBar(_ updated:Model?){if supportsBar{UIMenuSystem.main.setNeedsRebuild()}else if let updated{event(updated,0,0,2)}}
   #endif
 }
+#if !os(macOS)
+extension NativeMenus: UIContextMenuInteractionDelegate {
+  func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+    configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+    guard let id = contexts.first(where: { $0.value === interaction })?.key,
+          let host, !host.closed, !host.overlays.blocks(id) else { return nil }
+    return UIContextMenuConfiguration(identifier: NSNumber(value: id), previewProvider: nil) {
+      [weak self] _ in self?.deferredMenu(id, context: true)
+    }
+  }
+  func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+    willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+    if let id = configuration.identifier as? NSNumber { endRequest(id.uint32Value, animator) }
+  }
+}
+#endif

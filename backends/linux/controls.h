@@ -31,10 +31,13 @@ static char *control_text(ControlReader *r, size_t length, size_t maximum, gbool
 static void control_put(uint8_t *bytes, uint64_t value, size_t count) {
   for (size_t i = 0; i < count; i++) bytes[i] = (uint8_t)(value >> (i * 8));
 }
-typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE } ControlKind;
+typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE, CONTROL_SEGMENTED, CONTROL_TABS, CONTROL_TOOLBAR } ControlKind;
 typedef struct {
   GtkWidget *view;
   GtkWidget *choice;
+  GtkWidget *strip, *overflow;
+  GSimpleAction *activate;
+  int width;
   char *label;
   ControlKind kind;
   EidosNativeEmit emit;
@@ -91,6 +94,121 @@ static void control_choice_changed(GObject *object, GParamSpec *property, gpoint
   if (selected >= c->count) return;
   uint8_t bytes[12]; control_put(bytes, c->revision, 8); control_put(bytes + 8, selected, 4);
   c->emit(c->event_context, (EidosBytes){bytes, sizeof(bytes)});
+}
+static void segment_changed(GtkToggleButton *button, gpointer context) {
+  BuiltinControl *c = context;
+  if (c->updating || !gtk_widget_is_sensitive(c->view)) return;
+  if (!gtk_toggle_button_get_active(button)) {
+    // A one-item group behaves as an independent toggle in GTK.
+    if (c->count == 1) {
+      c->updating = TRUE;
+      gtk_toggle_button_set_active(button, TRUE);
+      c->updating = FALSE;
+    }
+    return;
+  }
+  guint index = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "segment"));
+  uint8_t bytes[12];
+  control_put(bytes, c->revision, 8);
+  control_put(bytes + 8, index, 4);
+  c->emit(c->event_context, (EidosBytes){bytes, sizeof(bytes)});
+}
+typedef struct { GtkToggleButton parent; } EidosTab;
+typedef struct { GtkToggleButtonClass parent; } EidosTabClass;
+G_DEFINE_TYPE(EidosTab, eidos_tab, GTK_TYPE_TOGGLE_BUTTON)
+static void eidos_tab_init(EidosTab *tab) { (void)tab; }
+static void eidos_tab_class_init(EidosTabClass *cls) {
+  gtk_widget_class_set_accessible_role(GTK_WIDGET_CLASS(cls), GTK_ACCESSIBLE_ROLE_TAB);
+}
+
+static void toolbar_activate(GSimpleAction *action, GVariant *parameter, gpointer data) {
+  (void)action;
+  BuiltinControl *c = data;
+  guint index = g_variant_get_uint32(parameter);
+  if (c->updating || index >= c->count || !gtk_widget_is_sensitive(c->view)) return;
+  uint8_t bytes[12];
+  control_put(bytes, c->revision, 8);
+  control_put(bytes + 8, index, 4);
+  c->emit(c->event_context, (EidosBytes){bytes, sizeof(bytes)});
+}
+static void toolbar_resize(BuiltinControl *c, int width) {
+  if (c->kind != CONTROL_TOOLBAR) return;
+  c->width = width;
+  gtk_widget_set_visible(c->strip, TRUE);
+  int natural;
+  gtk_widget_measure(c->strip, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &natural, NULL, NULL);
+  gboolean compact = width >= 0 && natural > width;
+  gtk_widget_set_visible(c->overflow, compact);
+  gtk_widget_set_visible(c->strip, !compact);
+}
+static void update_toolbar(BuiltinControl *c, GtkStringList *labels) {
+  gtk_menu_button_popdown(GTK_MENU_BUTTON(c->overflow));
+  GtkWidget *child;
+  while ((child = gtk_widget_get_first_child(c->strip)))
+    gtk_box_remove(GTK_BOX(c->strip), child);
+  GMenu *menu = g_menu_new(), *section = g_menu_new();
+  for (guint i = 0; i < c->count; ++i) {
+    const char *label = gtk_string_list_get_string(labels, i);
+    if (!*label) {
+      gtk_box_append(GTK_BOX(c->strip), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+      g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
+      g_object_unref(section);
+      section = g_menu_new();
+      continue;
+    }
+    GtkWidget *button = gtk_button_new_with_label(label);
+    gtk_widget_add_css_class(button, "flat");
+    gtk_actionable_set_action_target(GTK_ACTIONABLE(button), "u", i);
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(button), "toolbar.activate");
+    gtk_box_append(GTK_BOX(c->strip), button);
+    GMenuItem *item = g_menu_item_new(label, NULL);
+    g_menu_item_set_action_and_target(item, "toolbar.activate", "u", i);
+    g_menu_append_item(section, item);
+    g_object_unref(item);
+  }
+  g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
+  gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(c->overflow), G_MENU_MODEL(menu));
+  g_object_unref(section);
+  g_object_unref(menu);
+  toolbar_resize(c, c->width);
+}
+static void disconnect_segments(BuiltinControl *c) {
+  for (GtkWidget *v = gtk_widget_get_first_child(c->strip); v; v = gtk_widget_get_next_sibling(v))
+    g_signal_handlers_disconnect_by_data(v, c);
+}
+static void update_segments(BuiltinControl *c, GtkStringList *labels, gboolean replace, guint selected) {
+  GtkRoot *root = replace ? gtk_widget_get_root(c->strip) : NULL;
+  GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
+  gboolean restore = focus && gtk_widget_is_ancestor(focus, c->strip);
+  if (replace) {
+    disconnect_segments(c);
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(c->strip)))
+      gtk_box_remove(GTK_BOX(c->strip), child);
+    GtkToggleButton *first = NULL;
+    for (guint i = 0; i < c->count; ++i) {
+      const char *label = gtk_string_list_get_string(labels, i);
+      GtkWidget *segment = c->kind == CONTROL_TABS
+          ? g_object_new(eidos_tab_get_type(), "label", label, NULL)
+          : gtk_toggle_button_new_with_label(label);
+      if (c->kind == CONTROL_TABS) gtk_widget_add_css_class(segment, "flat");
+      if (first) gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(segment), first);
+      else first = GTK_TOGGLE_BUTTON(segment);
+      gtk_widget_set_hexpand(segment, TRUE);
+      g_object_set_data(G_OBJECT(segment), "segment", GUINT_TO_POINTER(i));
+      g_signal_connect(segment, "toggled", G_CALLBACK(segment_changed), c);
+      gtk_box_append(GTK_BOX(c->strip), segment);
+    }
+  }
+  guint index = 0;
+  for (GtkWidget *v = gtk_widget_get_first_child(c->strip); v; v = gtk_widget_get_next_sibling(v)) {
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(v), index == selected);
+    if (c->kind == CONTROL_TABS)
+      gtk_accessible_update_state(GTK_ACCESSIBLE(v), GTK_ACCESSIBLE_STATE_SELECTED, index == selected, -1);
+    if (restore && index == (selected == UINT32_MAX ? 0 : selected))
+      gtk_widget_grab_focus(v);
+    ++index;
+  }
 }
 static gboolean control_pulse(gpointer context) {
   BuiltinControl *c = context;
@@ -157,13 +275,18 @@ static void control_update(void *context, EidosBytes bytes) {
     if (!r.valid || r.offset != r.size) { g_object_unref(labels); g_error("Invalid builtin choice properties"); }
     GBytes *domain = g_bytes_new(bytes.data + 16, bytes.len - 16);
     gboolean changed = !c->choice_domain || !g_bytes_equal(c->choice_domain, domain);
-    gboolean replace = !c->choice || revision != c->revision || changed;
+    gboolean replace = !c->choice_domain || revision != c->revision || changed;
     if (c->revision && revision == c->revision && changed) {
       g_bytes_unref(domain); g_object_unref(labels); g_error("Choice domain changed without a revision");
     }
     c->updating = TRUE;
     c->revision = revision; c->count = count;
-    if (replace) {
+    if (c->kind == CONTROL_TOOLBAR) {
+      if (selected != UINT32_MAX) g_error("Toolbar cannot have a selected item");
+      if (replace) update_toolbar(c, labels);
+    } else if (c->kind == CONTROL_SEGMENTED || c->kind == CONTROL_TABS) {
+      update_segments(c, labels, replace, selected);
+    } else if (replace) {
       GtkRoot *root = gtk_widget_get_root(c->view);
       GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
       gboolean restore_focus = c->choice && focus &&
@@ -180,7 +303,7 @@ static void control_update(void *context, EidosBytes bytes) {
       g_signal_connect(c->choice, "notify::selected", G_CALLBACK(control_choice_changed), c);
       if (restore_focus) gtk_widget_grab_focus(c->choice);
     }
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(c->choice), selected);
+    if (c->choice) gtk_drop_down_set_selected(GTK_DROP_DOWN(c->choice), selected);
     c->updating = FALSE;
     g_clear_pointer(&c->choice_domain, g_bytes_unref); c->choice_domain = domain;
     g_object_unref(labels);
@@ -190,15 +313,22 @@ static EidosUiSize control_measure(void *context, float width, float height) {
   (void)height; BuiltinControl *c = context;
   int minimum, natural, vertical;
   gtk_widget_measure(c->view, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
-  int measured_width = c->kind == CONTROL_CHOICE ? natural : MAX(200, natural);
+  int measured_width = (c->kind == CONTROL_CHOICE || c->kind == CONTROL_SEGMENTED) ? natural : MAX(200, natural);
   if (width >= 0) measured_width = MIN(measured_width, (int)width);
-  gtk_widget_measure(c->view, GTK_ORIENTATION_VERTICAL, measured_width, &minimum, &vertical, NULL, NULL);
+  // Taffy can probe zero width while GTK requires its horizontal minimum.
+  gtk_widget_measure(c->view, GTK_ORIENTATION_VERTICAL, MAX(measured_width, minimum),
+                     NULL, &vertical, NULL, NULL);
   return (EidosUiSize){measured_width, vertical};
 }
 static void control_dispose(void *context) {
   BuiltinControl *c = context;
   c->indeterminate = FALSE; control_sync_pulse(c);
   g_signal_handlers_disconnect_by_data(c->view, c);
+  if (c->kind == CONTROL_SEGMENTED || c->kind == CONTROL_TABS) disconnect_segments(c);
+  if (c->activate) {
+    g_signal_handlers_disconnect_by_data(c->activate, c);
+    g_object_unref(c->activate);
+  }
   if (c->choice) g_signal_handlers_disconnect_by_data(c->choice, c);
   g_free(c->label);
   g_clear_pointer(&c->choice_domain, g_bytes_unref);
@@ -213,7 +343,36 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
     gtk_scale_set_draw_value(GTK_SCALE(c->view), FALSE);
     gtk_range_set_round_digits(GTK_RANGE(c->view), -1);
   } else if (kind == CONTROL_PROGRESS) c->view = gtk_progress_bar_new();
+  else if (kind == CONTROL_TABS)
+    c->view = g_object_new(GTK_TYPE_BOX, "accessible-role", GTK_ACCESSIBLE_ROLE_TAB_LIST, NULL);
+  else if (kind == CONTROL_TOOLBAR)
+    c->view = g_object_new(GTK_TYPE_ACTION_BAR, "accessible-role", GTK_ACCESSIBLE_ROLE_TOOLBAR, NULL);
   else c->view = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  if (kind == CONTROL_SEGMENTED) {
+    c->strip = c->view;
+    gtk_widget_add_css_class(c->view, "linked");
+  } else if (kind == CONTROL_TABS) {
+    c->strip = c->view;
+    gtk_widget_add_css_class(c->strip, "linked");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(c->strip), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    c->view = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(c->view), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(c->view), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(c->view), c->strip);
+  } else if (kind == CONTROL_TOOLBAR) {
+    c->width = -1;
+    c->strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    c->overflow = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(c->overflow), "view-more-symbolic");
+    gtk_action_bar_pack_start(GTK_ACTION_BAR(c->view), c->strip);
+    gtk_action_bar_pack_end(GTK_ACTION_BAR(c->view), c->overflow);
+    GSimpleActionGroup *group = g_simple_action_group_new();
+    c->activate = g_simple_action_new("activate", G_VARIANT_TYPE_UINT32);
+    g_signal_connect(c->activate, "activate", G_CALLBACK(toolbar_activate), c);
+    g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(c->activate));
+    gtk_widget_insert_action_group(c->view, "toolbar", G_ACTION_GROUP(group));
+    g_object_unref(group);
+  }
   gtk_accessible_update_property(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
   control_update(c, properties);
   if (kind == CONTROL_SLIDER) g_signal_connect(c->view, "value-changed", G_CALLBACK(control_slider_changed), c);
@@ -230,11 +389,17 @@ static EidosNativeComponent function(const char *label, EidosBytes props, EidosN
 CONTROL_FACTORY(builtin_slider, CONTROL_SLIDER)
 CONTROL_FACTORY(builtin_progress, CONTROL_PROGRESS)
 CONTROL_FACTORY(builtin_choice, CONTROL_CHOICE)
+CONTROL_FACTORY(builtin_segmented, CONTROL_SEGMENTED)
+CONTROL_FACTORY(builtin_tabs, CONTROL_TABS)
+CONTROL_FACTORY(builtin_toolbar, CONTROL_TOOLBAR)
 #undef CONTROL_FACTORY
 static EidosNativeFactory builtin_control_factory(const char *name, uint32_t version) {
   if (version != 1) return NULL;
+  if (!strcmp(name, "dev.eidos.tabs")) return builtin_tabs;
+  if (!strcmp(name, "dev.eidos.toolbar")) return builtin_toolbar;
   if (!strcmp(name, "dev.eidos.slider")) return builtin_slider;
   if (!strcmp(name, "dev.eidos.progress")) return builtin_progress;
+  if (!strcmp(name, "dev.eidos.segmented")) return builtin_segmented;
   if (!strcmp(name, "dev.eidos.choice")) return builtin_choice;
   return NULL;
 }

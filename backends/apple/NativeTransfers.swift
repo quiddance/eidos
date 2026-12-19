@@ -117,7 +117,7 @@ final class NativeTransfers: NSObject {
     let revision = NativeMenus.word(bytes, 0, 8)
     precondition(revision != 0)
     let state: UInt32 = op == 26 ? 3 : 4
-    guard host?.kinds[id] != 4 else {
+    guard host?.kinds[id] != 4, host?.kinds[id] != 12, host?.kinds[id] != 13, host?.kinds[id] != 14 else {
       event(id, revision, 0, state, 1)
       return
     }

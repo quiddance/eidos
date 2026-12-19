@@ -8,3 +8,4 @@ name = "eidos"
 path = "src/main.rs"
 [dependencies]
 eidos-compiler = { path = "../eidos-compiler" }
+eidos-figma = { path = "../eidos-figma" }

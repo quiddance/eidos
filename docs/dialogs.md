@@ -1,5 +1,7 @@
 # Native alerts and confirmations
 
+For an editable form or other custom content, see [dialogs and sheets](overlays.md#edit-a-draft-in-a-dialog).
+
 Ask for confirmation from an attached, active window. Only remove the draft if the user accepts.
 
 ```rust

@@ -1,4 +1,4 @@
-use eidos::{signal, style, ui, Choice, ChoiceState, Progress, SliderState, Ui};
+use eidos::{signal, style, ui, Align, Choice, ChoiceState, Progress, SliderState, Ui};
 
 fn app() -> Ui {
     let mut app = Ui::new("Eidos Controls Lab", "dev.eidos.controlslab", 560., 720.);
@@ -129,6 +129,55 @@ fn app() -> Ui {
             ui.button("Advance progress", move || {
                 fraction.update(|value| *value = (*value + 0.25) % 1.25)
             });
+            let clear = signal(true);
+            ui.row(style! { gap: 8, align: Align::Center }, |ui| {
+                ui.text(|| "Clear after submit".into())
+                    .style(|| style! { grow: 1, shrink: 1 });
+                ui.switch("Clear after submit", clear.clone());
+            });
+            let code = signal(String::new());
+            let submitted = signal(0_u32);
+            let count = submitted.clone();
+            ui.secure_input("Sample code", code.clone())
+                .on_submit(move || {
+                    count.update(|n| *n += 1);
+                    if clear.get() {
+                        code.set(String::new());
+                    }
+                });
+            ui.text(move || format!("Submissions: {}", submitted.get()));
+            ui.row(style! { align: Align::Center }, |ui| {
+                ui.text(|| "Grouped code".into())
+                    .style(|| style! { font_size: 15 });
+            });
+            let sample = signal("00428761".to_string());
+            ui.otp_display("Sample to enter", sample.clone(), &[4, 4])
+                .style(|| style! { max_width: 360, height: 52, shrink: 1 });
+            ui.button("Change sample", move || {
+                sample.update(|s| {
+                    *s = if s == "00428761" {
+                        "65017382"
+                    } else {
+                        "00428761"
+                    }
+                    .into()
+                });
+            });
+            let digits = signal(String::new());
+            let field = ui.otp_input("Eight-digit code", digits.clone(), &[4, 4]);
+            field.style(|| style! { max_width: 360, height: 52, shrink: 1 });
+            let result = signal(String::new());
+            let status = result.clone();
+            field.on_submit(move || {
+                if digits.with(String::len) == 8 {
+                    digits.set(String::new());
+                    status.set("Code submitted".into());
+                } else {
+                    status.set("Enter all eight digits".into());
+                }
+            });
+            ui.text(move || result.get());
+            ui.button("Focus code", move || field.request_focus());
         });
     });
     app

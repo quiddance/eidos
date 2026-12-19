@@ -1,5 +1,7 @@
 # Native menus
 
+For a button that opens a menu or a row with secondary actions, see [dropdowns and context menus](overlays.md#offer-commands).
+
 `ui.menu(read, action)` creates a scoped native menu. The reader returns `Vec<MenuItem<K>>`, where your key type implements `Clone + Eq`. The action receives the key of the selected item.
 
 ```rust

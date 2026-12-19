@@ -1,0 +1,23 @@
+[package]
+name = "eidos-swiftui-trial"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+eidos = { path = "../../crates/eidos" }
+
+[package.metadata.eidos]
+title = "Travel journal"
+identifier = "dev.eidos.swiftuitrial"
+width = 560
+height = 480
+
+[package.metadata.eidos.native.apple]
+sources = ["apple"]
+init = "registerTrial"

@@ -52,6 +52,15 @@ final class NativeDialogs: NSObject {
       return Input(title: fields[0], message: fields[1], accept: fields[2], cancel: fields[3])
     }
   }
+  func updateAppearance() {
+    guard let host else { return }
+    #if os(macOS)
+      alert?.window.appearance = host.root.appearance
+    #else
+      alert?.overrideUserInterfaceStyle = host.root.overrideUserInterfaceStyle
+    #endif
+  }
+
   private weak var host: EidosHost?
   private let reply: (UInt32, UInt32, Data) -> Void
   private var request: UInt32?
@@ -89,6 +98,7 @@ final class NativeDialogs: NSObject {
     guard window.attachedSheet == nil, let acquired = PresentationLease.acquire(window) else { fail(id, 8, "Owner presentation is busy"); return }
     lease = acquired; request = id
     let alert = NSAlert(); self.alert = alert
+    updateAppearance()
     alert.messageText = input.title; alert.informativeText = input.message
     alert.addButton(withTitle: input.accept)
     if kind == 10 {
@@ -105,6 +115,7 @@ final class NativeDialogs: NSObject {
       let acquired = PresentationLease.acquire(owner) else { fail(id, 8, "Owner presentation is busy"); return }
     lease = acquired; request = id
     let alert = UIAlertController(title: input.title, message: input.message, preferredStyle: .alert); self.alert = alert
+    updateAppearance()
     alert.addAction(UIAlertAction(title: input.accept, style: .default) { [weak self] _ in self?.finish(id, kind, true) })
     if kind == 10 { alert.addAction(UIAlertAction(title: input.cancel, style: .cancel) { [weak self] _ in self?.finish(id, kind, false) }) }
     owner.present(alert, animated: true)

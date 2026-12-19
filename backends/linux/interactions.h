@@ -12,6 +12,7 @@ typedef struct {
   gboolean cancel_pending, capabilities_pending;
   GPtrArray *controllers;
   double pan_x, pan_y, scale, angle, hold_x, hold_y;
+  double pointer_x, pointer_y;
   GtkWindow *window;
   gboolean gestures[4], has_last[4];
   uint8_t last[4][16], last_delivered[4][16];
@@ -123,6 +124,15 @@ static void interaction_queue(InteractionCanvas *c, InteractionEvent *event) {
 static void interaction_pointer(InteractionCanvas *c, GdkEvent *native,
                                 uint32_t phase, uint64_t contact, double x,
                                 double y, double dx, double dy) {
+  if (!isfinite((float)dx) || !isfinite((float)dy))
+    return;
+  if (!isfinite((float)x) || !isfinite((float)y)) {
+    /* Always finish active contacts, even if the position was lost. */
+    if (phase != 2 && phase != 3 && phase != 6)
+      return;
+    x = c->pointer_x;
+    y = c->pointer_y;
+  }
   InteractionEvent *e = g_new0(InteractionEvent, 1);
   e->id = c->id;
   e->size = 72;
@@ -305,6 +315,15 @@ static gboolean interaction_raw(GtkEventControllerLegacy *controller,
   return FALSE; /* Native recognizers arbitrate; raw observation never starves
                    them. */
 }
+static void interaction_enter(GtkEventControllerMotion *controller, double x,
+                              double y, gpointer context) {
+  (void)controller;
+  InteractionCanvas *c = context;
+  if (isfinite((float)x) && isfinite((float)y)) {
+    c->pointer_x = x;
+    c->pointer_y = y;
+  }
+}
 static void interaction_motion(GtkEventControllerMotion *controller, double x,
                                double y, gpointer context) {
   InteractionCanvas *c = context;
@@ -312,11 +331,14 @@ static void interaction_motion(GtkEventControllerMotion *controller, double x,
       gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
   if (event && gdk_event_get_pointer_emulated(event))
     return;
+  interaction_enter(controller, x, y, c);
   uint64_t *mouse = g_hash_table_lookup(c->contacts, c);
   interaction_pointer(c, event, mouse ? 1 : 4, 0, x, y, 0, 0);
 }
 static void interaction_leave(GtkEventControllerMotion *controller,
                               gpointer context) {
+  InteractionCanvas *c = context;
+  c->pointer_x = c->pointer_y = 0;
   interaction_pointer(
       context,
       gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller)),
@@ -346,15 +368,17 @@ static gboolean interaction_wheel(GtkEventControllerScroll *controller,
   InteractionCanvas *c = context;
   GdkEvent *event =
       gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-  double x = 0, y = 0;
-  if (event)
-    gdk_event_get_position(event, &x, &y);
-  GtkNative *native = gtk_widget_get_native(c->widget);
-  graphene_point_t from = GRAPHENE_POINT_INIT((float)x, (float)y), to;
-  if (native &&
-      gtk_widget_compute_point(GTK_WIDGET(native), c->widget, &from, &to)) {
-    x = to.x;
-    y = to.y;
+  /* Momentum events can lack a surface position. Keep the local anchor. */
+  double x = c->pointer_x, y = c->pointer_y, sx, sy;
+  if (event && gdk_event_get_position(event, &sx, &sy) &&
+      isfinite((float)sx) && isfinite((float)sy)) {
+    GtkNative *native = gtk_widget_get_native(c->widget);
+    graphene_point_t from = GRAPHENE_POINT_INIT((float)sx, (float)sy), to;
+    if (native &&
+        gtk_widget_compute_point(GTK_WIDGET(native), c->widget, &from, &to)) {
+      x = to.x;
+      y = to.y;
+    }
   }
   /* GTK wheel units are steps unless the backend supplies surface pixels. */
   if (event && gdk_scroll_event_get_unit(event) == GDK_SCROLL_UNIT_WHEEL) {
@@ -666,6 +690,7 @@ static void interactions_canvas(EidosInteractions *s, Node *n) {
   g_signal_connect(raw, "event", G_CALLBACK(interaction_raw), c);
   interaction_add_controller(c, raw);
   GtkEventController *motion = gtk_event_controller_motion_new();
+  g_signal_connect(motion, "enter", G_CALLBACK(interaction_enter), c);
   g_signal_connect(motion, "motion", G_CALLBACK(interaction_motion), c);
   g_signal_connect(motion, "leave", G_CALLBACK(interaction_leave), c);
   interaction_add_controller(c, motion);

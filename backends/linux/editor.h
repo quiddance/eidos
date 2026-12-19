@@ -232,7 +232,9 @@ static void editor_update(void *context, EidosBytes bytes) {
       GdkRGBA color = {(run.rgba>>24)/255.f, ((run.rgba>>16)&255)/255.f, ((run.rgba>>8)&255)/255.f, (run.rgba & 255)/255.f};
       g_object_set(tag, "foreground-rgba", &color, NULL);
     }
-    EditorRun *style = g_memdup2(&run, sizeof(run)); g_object_set_data_full(G_OBJECT(tag), "eidos-editor-style", style, g_free);
+    EditorRun *style = g_new(EditorRun, 1);
+    *style = run;
+    g_object_set_data_full(G_OBJECT(tag), "eidos-editor-style", style, g_free);
     g_ptr_array_add(e->tags, g_object_ref(tag));
     gtk_text_buffer_get_iter_at_offset(e->buffer, &begin, editor_offset(d.text, run.start));
     gtk_text_buffer_get_iter_at_offset(e->buffer, &end, editor_offset(d.text, run.end));

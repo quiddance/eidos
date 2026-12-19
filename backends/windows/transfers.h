@@ -485,7 +485,8 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     if (!revision)
       throw std::runtime_error("Invalid transfer revision");
     auto &node = host->nodes.at(c.id);
-    if (node.kind == EIDOS_UI_INPUT) {
+    if (node.otp || node.kind == EIDOS_UI_INPUT || node.kind == EIDOS_UI_SEARCH_FIELD || node.kind == EIDOS_UI_NUMBER_FIELD ||
+        node.kind == EIDOS_UI_SECURE_INPUT) {
       emit({c.id, c.op == 26 ? 3u : 4u, 1, revision, 0, {}, {}});
       return;
     }

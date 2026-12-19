@@ -147,7 +147,8 @@ final class NativeTransfers {
     if (revision == 0)
       throw new IllegalArgumentException("Invalid transfer revision");
     int state = op == 26 ? 3 : 4;
-    if (owner.transferKind(id) == 4) {
+    int kind = owner.transferKind(id);
+    if (kind == 4 || kind == 12 || kind == 13 || kind == 14 || kind == 17 || kind == 18) {
       event(id, revision, 0, state, 1, null);
       return;
     }

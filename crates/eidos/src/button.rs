@@ -1,0 +1,274 @@
+//! Button presentation and opt-in observation of native input.
+use super::*;
+
+pub(super) const CONTENT_BUTTON: u32 = 15;
+pub(super) const ICON: u32 = 16;
+
+/// A native presentation hint. No variant changes the action or assigns a shortcut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    #[default]
+    Automatic,
+    Prominent,
+    Plain,
+    Destructive,
+}
+
+/// A semantic glyph. Use a label for standalone icons that convey information.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Add,
+    Remove,
+    Close,
+    Search,
+    Settings,
+    Back,
+    Forward,
+    Check,
+    Delete,
+    More,
+    Note,
+    Checklist,
+    Link,
+}
+
+impl Icon {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Remove => "remove",
+            Self::Close => "close",
+            Self::Search => "search",
+            Self::Settings => "settings",
+            Self::Back => "back",
+            Self::Forward => "forward",
+            Self::Check => "check",
+            Self::Delete => "delete",
+            Self::More => "more",
+            Self::Note => "note",
+            Self::Checklist => "checklist",
+            Self::Link => "link",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonState {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+}
+
+impl Ui {
+    /// Creates an icon with no separate accessibility stop.
+    #[track_caller]
+    pub fn icon(&mut self, icon: Icon) -> Element {
+        self.labeled_icon(icon, "")
+    }
+
+    /// Creates an icon with an accessible description.
+    #[track_caller]
+    pub fn labeled_icon(&mut self, icon: Icon, label: impl Into<String>) -> Element {
+        self.symbol(icon.name(), label.into())
+    }
+
+    #[track_caller]
+    pub(super) fn symbol(&mut self, name: &'static str, label: String) -> Element {
+        self.create(
+            ICON,
+            Some(self.parent),
+            Style::default(),
+            name.into(),
+            label,
+            false,
+            None,
+        )
+    }
+
+    /// Builds a single native button containing a row of decorative views.
+    /// The label names the entire action for assistive technologies.
+    ///
+    /// ```
+    /// use eidos::{ui, Icon, Ui};
+    /// let mut ui = Ui::new("Actions", "dev.example.actions", 320., 180.);
+    /// ui! { ui,
+    ///     button("Add task", || {}) {
+    ///         icon(Icon::Add);
+    ///         text("Add task");
+    ///     }
+    /// }
+    /// ```
+    #[track_caller]
+    pub fn button_content(
+        &mut self,
+        label: impl Into<String>,
+        clicked: impl FnMut() + 'static,
+        build: impl FnOnce(&mut Ui),
+    ) -> Element {
+        let label = label.into();
+        assert!(
+            !label.trim().is_empty(),
+            "a content button needs an accessible label"
+        );
+        let element = self.create(
+            CONTENT_BUTTON,
+            Some(self.parent),
+            Style::default(),
+            String::new(),
+            label,
+            false,
+            Some(ControlBinding::Click(Rc::new(RefCell::new(clicked)), None)),
+        );
+        build(&mut Ui::context(
+            self.inner.clone(),
+            element.id,
+            self.token_usage.clone(),
+        ));
+        element
+    }
+}
+
+impl Element {
+    /// Observes a native button for its mounted lifetime. Subscribe only when
+    /// you need to render additional feedback. The host draws its own focus ring.
+    #[track_caller]
+    pub fn button_state(&self) -> Memo<ButtonState> {
+        let observed = self.inner.upgrade().and_then(|inner| {
+            let mut inner = inner.borrow_mut();
+            let node = inner.nodes.get(&self.id)?;
+            assert!(
+                matches!(node.kind, 3 | CONTENT_BUTTON),
+                "button_state requires a button"
+            );
+            if let Some(ControlBinding::Click(_, Some(value))) = &node.binding {
+                return Some(value.clone());
+            }
+            let mut next = Some(self.id);
+            let mut bits = 0;
+            while let Some(id) = next {
+                let node = &inner.nodes[&id];
+                if node.appearance.enabled == 0 {
+                    bits = 4;
+                    break;
+                }
+                next = node.parent;
+            }
+            let value = signal(bits);
+            let node = inner.nodes.get_mut(&self.id)?;
+            let Some(ControlBinding::Click(_, observed)) = &mut node.binding else {
+                return None;
+            };
+            *observed = Some(value.clone());
+            inner.pending.push(OwnedCommand {
+                op: 32,
+                id: self.id,
+                ..Default::default()
+            });
+            Some(value)
+        });
+        let focused = self.focused();
+        memo(move || {
+            let bits = observed.as_ref().map_or(0, Signal::get);
+            ButtonState {
+                hovered: bits & 1 != 0,
+                pressed: bits & 2 != 0,
+                disabled: bits & 4 != 0,
+                focused: focused.get(),
+            }
+        })
+    }
+}
+
+pub(super) fn update(ui: &Ui, id: u32, text: Bytes, bits: u8) -> Result<(), String> {
+    if text.len != 0 || bits > 4 {
+        return Err("invalid button state".into());
+    }
+    let observed = {
+        let inner = ui.inner.borrow();
+        let Some(node) = inner.nodes.get(&id) else {
+            return Ok(());
+        };
+        let Some(ControlBinding::Click(_, value)) = &node.binding else {
+            return Err("button state requires a button".into());
+        };
+        value.clone()
+    };
+    if let Some(value) = observed {
+        value.set(bits);
+    }
+    // A deferred platform callback can arrive after a conditional was removed.
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_is_one_button_with_an_explicit_name_and_opt_in_state() {
+        let mut ui = Ui::new("Buttons", "dev.test.buttons", 300., 100.);
+        let clicks = signal(0);
+        let count = clicks.clone();
+        let button = ui.button_content(
+            "Add",
+            move || count.update(|n| *n += 1),
+            |ui| {
+                ui! { ui, icon(Icon::Add); column() { text("Add"); } }
+            },
+        );
+        let event = |ui: &mut Ui, kind, value| unsafe {
+            eidos_ui_event(ui, button.id, kind, Bytes::default(), value)
+        };
+        assert_eq!(ui.inspect()[1].label, "Add");
+        assert!(!ui.inner.borrow().pending.iter().any(|c| c.op == 32));
+        let state = button.button_state();
+        let again = button.button_state();
+        assert_eq!(
+            ui.inner
+                .borrow()
+                .pending
+                .iter()
+                .filter(|c| c.op == 32)
+                .count(),
+            1
+        );
+        assert_eq!(event(&mut ui, 4, 3), 1);
+        assert!(state.get().hovered && again.get().pressed);
+        assert_eq!(event(&mut ui, 4, 9), 0);
+        assert!(state.get().pressed);
+        assert_eq!(event(&mut ui, 0, 0), 1);
+        button.style(|| style! {enabled: false});
+        assert_eq!(event(&mut ui, 4, 4), 1);
+        assert!(state.get().disabled && !state.get().pressed);
+        assert_eq!(event(&mut ui, 0, 0), 0);
+        assert_eq!(clicks.get(), 1);
+        remove_nodes(&ui.inner, button.id);
+        assert_eq!(state.get(), ButtonState::default());
+        assert_eq!(event(&mut ui, 4, 1), 1);
+        assert_eq!(state.get(), ButtonState::default());
+    }
+
+    #[test]
+    fn variants_restore_native_appearance_without_affecting_explicit_color() {
+        for (variant, bit) in [
+            (ButtonVariant::Automatic, 0),
+            (ButtonVariant::Prominent, 1 << 15),
+            (ButtonVariant::Plain, 1 << 16),
+            (ButtonVariant::Destructive, 1 << 17),
+        ] {
+            let a = style! {button_variant: variant, apple::glass: true, foreground: 0x123456ffu32}
+                .appearance();
+            assert_eq!(a.mask, bit | (1 << 18) | 2);
+            assert_eq!(a.foreground_rgba, 0x123456ff);
+        }
+        assert_eq!(Style::default().appearance().mask, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "nested controls")]
+    fn decorative_descendants_cannot_steal_activation() {
+        let mut ui = Ui::new("Buttons", "dev.test.buttons", 300., 100.);
+        ui! { ui, button("Outer", || {}) { row() { button("Inner", || {}); } } }
+    }
+}

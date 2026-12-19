@@ -70,7 +70,15 @@ static void picker_update(void *context,EidosBytes bytes) {
   else if(p->kind==1){p->value[0]=values[0];p->minimum[0]=values[1];p->maximum[0]=values[2];gtk_spin_button_set_value(GTK_SPIN_BUTTON(p->hour),values[0]/60);gtk_spin_button_set_value(GTK_SPIN_BUTTON(p->minute),values[0]%60);}
   else p->value[0]=values[0];p->updating=FALSE;
 }
-static EidosUiSize picker_measure(void *context,float width,float height){NativePicker*p=context;int minimum,natural;gtk_widget_measure(p->view,GTK_ORIENTATION_HORIZONTAL,-1,&minimum,&natural,NULL,NULL);float w=width>=0?width:natural;gtk_widget_measure(p->view,GTK_ORIENTATION_VERTICAL,(int)w,&minimum,&natural,NULL,NULL);return(EidosUiSize){w,height>=0?height:natural};}
+static EidosUiSize picker_measure(void *context, float width, float height) {
+  NativePicker *p = context;
+  int minimum, natural;
+  gtk_widget_measure(p->view, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
+  float w = width >= 0 ? width : natural;
+  gtk_widget_measure(p->view, GTK_ORIENTATION_VERTICAL, MAX((int)w, minimum),
+                     NULL, &natural, NULL, NULL);
+  return (EidosUiSize){w, height >= 0 ? height : natural};
+}
 static void picker_dispose(void *context){NativePicker*p=context;picker_close(p);g_signal_handlers_disconnect_by_data(p->view,p);if(p->hour)g_signal_handlers_disconnect_by_data(p->hour,p);if(p->minute)g_signal_handlers_disconnect_by_data(p->minute,p);g_free(p);}
 static EidosNativeComponent picker_create(guint kind,const char *label,EidosBytes props,EidosNativeEmit emit,void *context){
   NativePicker*p=g_new0(NativePicker,1);p->kind=kind;p->emit=emit;p->context=context;

@@ -49,6 +49,31 @@ public final class ControlsInstrumentation extends Instrumentation {
     runOnMainSync(() -> { try { action.run(); } catch (Throwable failure) { error.set(failure); } });
     waitForIdleSync(); if (error.get() != null) throw new AssertionError(error.get());
   }
+  void checkButtonRoles() {
+    int plainWidth = 0;
+    for (int role = 0; role <= 7; role++) {
+      NativeButton button = new NativeButton(activity, role);
+      button.setText("Long caption for role");
+      button.measure(0, 0);
+      if (role == 0) plainWidth = button.getMeasuredWidth();
+      if (role == 1) button.actionState(0, true);
+      if (role == 2) button.actionState(1, true);
+      if (role == 6) button.actionState(2, false);
+      boolean[] clicked = {false};
+      button.setOnClickListener(v -> clicked[0] = true);
+      AccessibilityNodeInfo info = button.createAccessibilityNodeInfo();
+      require(info.canOpenPopup() == (role == 3 || role == 4 || role == 7), "Popup role " + role);
+      if (role == 1) require(info.isCheckable() && info.isChecked(), "Toggle state");
+      if (role == 4 || role == 5)
+        require(info.getCollectionItemInfo().getColumnIndex() == (role == 4 ? 1 : 0), "Split position");
+      if (role == 6)
+        require(button.performAccessibilityAction(AccessibilityNodeInfo.ACTION_EXPAND, null)
+            && clicked[0], "Disclosure expansion");
+      if (info.canOpenPopup() || role == 6)
+        require(button.getMeasuredWidth() > plainWidth, "Missing indicator width for role " + role);
+    }
+  }
+
   void settleFrame() throws InterruptedException {
     java.util.concurrent.CountDownLatch frames = new java.util.concurrent.CountDownLatch(1);
     runOnMainSync(() -> activity.getWindow().getDecorView().postOnAnimation(() -> activity.getWindow().getDecorView().postOnAnimation(frames::countDown)));
@@ -63,6 +88,7 @@ public final class ControlsInstrumentation extends Instrumentation {
     try {
       activity = startActivitySync(new Intent().setClassName(getTargetContext().getPackageName(), "dev.eidos.EidosHost").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       waitForIdleSync(); host = ((EidosHost)activity).getViewHost();
+      step(this::checkButtonRoles);
       final NativeControls.Slider[] slider = new NativeControls.Slider[1];
       final NativeControls.Choice[] choice = new NativeControls.Choice[1];
       final NativeControls.Progress[] progress = new NativeControls.Progress[1];

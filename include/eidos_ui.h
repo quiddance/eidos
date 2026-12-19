@@ -9,7 +9,7 @@ typedef struct EidosUi EidosUi;
 typedef struct { const uint8_t *data; size_t len; } EidosBytes;
 typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
-enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10 };
+enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10, EIDOS_UI_SWITCH=11, EIDOS_UI_SECURE_INPUT=12, EIDOS_UI_OTP_INPUT=13, EIDOS_UI_OTP_DISPLAY=14, EIDOS_UI_CONTENT_BUTTON=15, EIDOS_UI_ICON=16, EIDOS_UI_SEARCH_FIELD=17, EIDOS_UI_NUMBER_FIELD=18, EIDOS_UI_BADGE=19, EIDOS_UI_RADIO=20, EIDOS_UI_CHECKBOX=21 };
 enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
 /* Service IDs occupy a separate namespace from view IDs. Copy text/label before
  * releasing the batch; schedule work AND replies later on the owning UI loop.
@@ -47,10 +47,63 @@ enum { EIDOS_SERVICE_OK=0, EIDOS_SERVICE_ABSENT=1, EIDOS_SERVICE_CANCELLED=2,
  * Native user cancellation uses CANCELLED; scope cancellation suppresses delivery.
  * No persistent grants or native paths cross this interface. */
 int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, EidosBytes payload);
-enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2 };
+/* SWITCH uses label for accessibility only and the same bool commands/events
+ * as TOGGLE. SECURE_INPUT uses a native masked editor. Its text bytes are
+ * sensitive, including on creation, and must not appear in diagnostics.
+ * OTP_INPUT uses the same text events. CREATE.index has bit i set after
+ * digit i (zero-based) for each group end, e.g. 0x88 for 4+4. The highest
+ * set bit defines the last slot. CREATE.checked selects masked display.
+ * Both modes carry sensitive text. Accept ASCII digits only, never submit
+ * automatically on reaching capacity. OTP_DISPLAY shares the group mask and
+ * text updates, but has only a static accessibility value and no editor.
+ * ENABLE_SUBMIT opts a single-line field into Return/Done events. Deliver
+ * its final TEXT_EDIT first, then SUBMIT with empty text and checked=0. */
+/* CONTENT_BUTTON uses label as its accessible name. Its children are visual
+ * only and share the native button's hit area. ICON text is a semantic name
+ * (add, remove, close, search, settings, back, forward, check, delete, more).
+ * Empty icon labels are decorative. OBSERVE_BUTTON requests initial state
+ * and transitions for a mounted button. BUTTON_STATE carries empty text and
+ * checked bits 0 hovered, 1 pressed, 2 disabled. Do not reenter a batch. */
+/* SEARCH_FIELD and NUMBER_FIELD use single-line text edit and submit events.
+ * NUMBER_FIELD CREATE.index bits 0 decimal, 1 signed are keyboard hints.
+ * BADGE is read-only text with an optional accessible label. SET_TOOLTIP
+ * replaces the host tooltip, empty text clears it. SET_FIELD_INFO carries
+ * the field label, help or error in text, checked=invalid and index=required. */
+enum { EIDOS_ENABLE_SUBMIT=31, EIDOS_OBSERVE_BUTTON=32, EIDOS_SET_TOOLTIP=33, EIDOS_SET_FIELD_INFO=34 };
+/* For BUTTON creation, index identifies the action role. SET_ACTION_STATE
+ * carries checked and index 0 toggle, 1 visited link or 2 expanded section. */
+enum { EIDOS_BUTTON_DEFAULT=0, EIDOS_BUTTON_TOGGLE=1, EIDOS_BUTTON_LINK=2,
+       EIDOS_BUTTON_MENU=3, EIDOS_BUTTON_SPLIT_MENU=4, EIDOS_BUTTON_SPLIT_PRIMARY=5,
+       EIDOS_BUTTON_DISCLOSURE=6, EIDOS_BUTTON_PICKER=7 };
+/* List items use a content button with selected state in checked. SET_VISIBLE
+ * hides or restores a retained pane, including focus and accessibility.
+ * checked=visible, index=0 instant, 1 push, 2 pop. NAVIGATION_BACK identifies
+ * an active Back button until its removal. Dispatch CLICK to the deepest
+ * visible, enabled target. Tabs and toolbar use choice v1 properties/events.
+ * A toolbar has no selection. Empty toolbar labels separate action groups. */
+enum { EIDOS_SET_LIST_ITEM=35, EIDOS_SET_VISIBLE=36, EIDOS_NAVIGATION_BACK=37 };
+/* PRESENT_OVERLAY follows the creation of a root-level column. Its kind is
+ * 1 popover, 2 dialog, 3 sheet, 4 toast or 5 drawer. parent is the opener ID or -1,
+ * label the accessible name, checked permits outside dismissal and index is
+ * the toast timeout in ms (0 keeps it visible). REMOVE ends presentation.
+ * BIND_CONTEXT_MENU attaches secondary activation to an existing view. */
+enum { EIDOS_PRESENT_OVERLAY=38, EIDOS_BIND_CONTEXT_MENU=39 };
+/* BIND_NAVIGATION_KEYS sets an arrow mask in index (up 1, down 2, left 4,
+ * right 8). Send NAVIGATION_KEY with a single direction in checked and empty
+ * text. SET_ITEM_INFO updates a content button's accessible label. index is
+ * 0 choice, 1 leaf, 2 branch or 3 table row. checked is branch expansion. */
+enum { EIDOS_BIND_NAVIGATION_KEYS=40, EIDOS_SET_ITEM_INFO=41, EIDOS_SET_MARK=42, EIDOS_SET_ACTION_STATE=43 };
+/* Root appearance. kind 0 follows the host, 1 selects light, 2 selects dark. */
+enum { EIDOS_SET_COLOR_SCHEME=44 };
+enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
+       EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
- * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel.
+ * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel,
+ * 10 font family (UTF-8, borrowed for this batch), 11 weight (1..1000),
+ * 12 italic (boolean), 13 button hover background, 14 leading button label,
+ * 15 prominent, 16 plain, 17 destructive (mutually exclusive button variants),
+ * 18 Apple glass button when supported, 19 trailing button label, 20 error text.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {
   uint32_t mask, background_rgba, foreground_rgba, border_rgba;
@@ -58,6 +111,10 @@ typedef struct {
   uint8_t enabled;
   float android_elevation;
   uint32_t macos_bezel_style;
+  uint32_t hover_background_rgba;
+  EidosBytes font_family;
+  uint32_t font_weight;
+  uint8_t font_italic;
 } EidosAppearance;
 /* A logical scroll range; native hosts keep their physical scroll track bounded.
  * Virtual rows are direct children of the viewport, with rebased frame positions:

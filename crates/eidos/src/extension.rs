@@ -81,6 +81,14 @@ impl Ui {
         observes_disabled: bool,
         handler: impl FnMut(&[u8]) -> Result<(), String> + 'static,
     ) -> Element {
+        if snapshot.name != "dev.eidos.image" {
+            let inner = self.inner.borrow();
+            let parent = &inner.nodes[&self.parent];
+            assert!(
+                !parent.decorative && parent.kind != CONTENT_BUTTON,
+                "button content cannot contain native controls"
+            );
+        }
         let element = self.create(
             9,
             Some(self.parent),
@@ -161,6 +169,9 @@ pub unsafe extern "C" fn eidos_ui_extension_event(app: *mut Ui, id: u32, payload
                 .native_extension
                 .as_ref()
                 .ok_or("node is not an extension")?;
+            if inner.blocked(id) {
+                return Ok(());
+            }
             let mut ancestor = if extension.observes_disabled {
                 None
             } else {

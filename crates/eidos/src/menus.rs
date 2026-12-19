@@ -441,7 +441,10 @@ impl<K> Menu<K> {
         if state.menus.closed || state.dispatcher.is_closing() {
             return Err(MenuError::Closed);
         }
-        if !state.nodes.contains_key(&anchor.id) {
+        if !state.nodes.contains_key(&anchor.id)
+            || state.blocked(anchor.id)
+            || state.blocked(entry.parent)
+        {
             return Err(MenuError::Unavailable);
         }
         let serial = entry.serial.get().checked_add(1).ok_or(MenuError::Failed)?;
@@ -555,6 +558,9 @@ pub unsafe extern "C" fn eidos_ui_menu(app: *mut Ui, event: Bytes) -> i32 {
             entry.delivered.set(serial);
             if !entry.bar {
                 entry.presenting.set(false);
+            }
+            if ui.inner.borrow().blocked(entry.parent) {
+                return Ok(());
             }
             if let Ok(mut invoke) = entry.invoke.try_borrow_mut() {
                 entry.scope.run(|| invoke(value, revision));
