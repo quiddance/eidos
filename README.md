@@ -1,12 +1,32 @@
-# Eidos
+<p align="center">
+  <a href="https://quid.dance/projects/eidos/"><img src=".github/logo.svg" alt="Eidos logo" width="112" height="112"></a>
+</p>
 
-Eidos is a Rust UI library for macOS, iOS, iPadOS, Windows, Linux and Android. Build a standalone application or embed a single view in an app you already have.
+<h1 align="center">Eidos</h1>
 
-Write the layout and behavior once in Rust. Eidos creates native controls using AppKit, UIKit, WinUI 3, GTK 4 or Android Views. In the [Tasks app](examples/rust-task-manager/), for example, the platform's text field handles typing, selection and accessibility. Rust filters the tasks as you type. Rows that still match keep their native controls.
+<p align="center">
+  <strong>Build native desktop and mobile interfaces in Rust</strong>
+</p>
 
-Your application state stays in Rust. Typed signals track which parts of the view depend on each value. The [native bridge](docs/bridge.md) sends the resulting changes in batches through a C ABI.
+<p align="center">
+  <a href="https://github.com/quiddance/eidos/actions/workflows/native.yml"><img src="https://github.com/quiddance/eidos/actions/workflows/native.yml/badge.svg?branch=main" alt="Native builds CI"></a>
+  <a href="crates/eidos/"><img src="https://img.shields.io/badge/UI-Rust-baa4ff" alt="Rust UI"></a>
+  <a href="docs/platforms.md"><img src="https://img.shields.io/badge/native%20targets-6-76e0c9" alt="Six native targets"></a>
+</p>
 
-[Build your first app](docs/getting-started.md) · [Embed a view](docs/native-integration.md) · [Design tokens and Eidos Gallery](docs/design-systems.md) · [Developer guides](docs/README.md) · [Examples](examples/README.md)
+<p align="center">
+  <a href="https://quid.dance/docs/eidos/">Documentation</a> &nbsp;·&nbsp;
+  <a href="docs/getting-started.md">Quick start</a> &nbsp;·&nbsp;
+  <a href="examples/README.md">Examples</a> &nbsp;·&nbsp;
+  <a href="docs/native-integration.md">Embed a view</a> &nbsp;·&nbsp;
+  <a href="docs/design-systems.md">Gallery</a>
+</p>
+
+---
+
+Eidos lets you build a standalone app in Rust or embed one view in an existing app. The same layout runs on macOS, iOS, iPadOS, Windows, Linux and Android. Eidos creates the controls with AppKit, UIKit, WinUI 3, GTK 4 or Android Views.
+
+Try typing in **Filter tasks** in the [Tasks app](examples/rust-task-manager/). The native field handles text input, selection and accessibility. A Rust signal holds the query. As you type, Eidos sends changes through the [native bridge](docs/bridge.md) in batches, and rows that still match keep their controls.
 
 ## A counter
 
@@ -59,6 +79,8 @@ Turn email alerts on, type an address, then turn alerts off and on again. The fi
 In an [embedded section](docs/native-integration.md#embed-a-section-with-a-variable-height), the parent supplies a width and receives the new height when the field appears or disappears.
 
 ## What you can build
+
+Browse the [developer guides](docs/README.md) or start with one of these examples.
 
 - [Forms and editors](docs/editing.md) with rich text, native pickers, [focus control](docs/focus.md) and [keyboard shortcuts](docs/shortcuts.md).
 - [Responsive layouts](docs/layout.md) with rows, columns, grids and overlays. Taffy calculates positions using the toolkit's text and control measurements.
