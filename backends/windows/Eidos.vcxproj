@@ -9,6 +9,7 @@
     <RootNamespace>Eidos</RootNamespace>
     <EidosExternal>false</EidosExternal>
     <WindowsTargetPlatformVersion>10.0.28000.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion Condition="'$(EidosTestWindowsSdk)' != ''">$(EidosTestWindowsSdk)</WindowsTargetPlatformVersion>
     <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained Condition="'$(EidosExternal)' == 'false'">true</WindowsAppSDKSelfContained>

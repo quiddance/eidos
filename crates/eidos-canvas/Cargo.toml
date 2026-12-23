@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "eidos-canvas"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+vello_gpu = { version = "0.5", default-features = false, features = ["wgpu", "std", "text", "blurred_rounded_rect"] }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["dx12", "vulkan"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+
+[dev-dependencies]
+pollster = "0.4"

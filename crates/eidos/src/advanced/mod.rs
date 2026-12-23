@@ -68,6 +68,14 @@ impl Element {
             ..Default::default()
         });
     }
+    /// Keep a content button's spoken name in sync with its visible value.
+    pub fn button_accessible_label(&self, read: impl Fn() -> String + 'static) {
+        if let Some(inner) = self.inner.upgrade() {
+            assert_eq!(inner.borrow().nodes[&self.id].kind, CONTENT_BUTTON);
+        }
+        self.item_info(move || (read(), 3, false));
+    }
+
     fn item_info(&self, read: impl Fn() -> (String, u32, bool) + 'static) {
         let weak = self.inner.clone();
         let id = self.id;

@@ -59,6 +59,8 @@ mod image;
 pub use image::*;
 mod editor;
 pub use editor::*;
+mod color_picker;
+pub use color_picker::*;
 mod pickers;
 pub use pickers::*;
 mod split;

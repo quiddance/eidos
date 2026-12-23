@@ -220,6 +220,8 @@ impl Windows {
             if registry.entries.len() + registry.reserved.len() >= 32 {
                 return Err(WindowError::Busy);
             }
+            // Keep compatibility with Rust 1.96, which predates the try_update spelling.
+            #[allow(deprecated)]
             let token = NEXT_TOKEN
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                     value.checked_add(1)

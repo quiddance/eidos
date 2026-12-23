@@ -204,7 +204,7 @@ fn chain(ui: &mut Ui, values: &[Signal<f32>], level: usize) {
 }
 fn springs(ui: &mut Ui) -> Tick {
     let values: Vec<_> = (0..50).map(|_| signal(0f32)).collect();
-    for row in values.chunks_exact(5) {
+    for row in values.as_chunks::<5>().0 {
         ui.column(style! {height:60}, |ui| chain(ui, row, 0));
     }
     let mut x = [0f32; 50];

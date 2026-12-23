@@ -369,8 +369,11 @@ mod tests {
             assert_eq!(command.text.len(), 28);
             assert_eq!(command.label, "Command");
             let words: Vec<_> = command.text[8..]
-                .chunks_exact(4)
-                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes)
                 .collect();
             assert_eq!(words, [0, u32::from('k'), 1, 1, 0]);
         }

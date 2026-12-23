@@ -6,6 +6,7 @@
 
 - Install the tools for [macOS](platforms.md#macos), [iOS and iPadOS](platforms.md#iphone-and-ipad), [Windows](platforms.md#windows), [Linux](platforms.md#linux) or [Android](platforms.md#android).
 - Set the [Cargo package options](../crates/eidos-compiler/README.md), choose an [application identifier](platforms.md#application-identity) and configure [Apple signing](native-integration.md#apple-signing-and-extensions).
+- [Draw on a native GPU surface](native-canvas.md) and connect a color editor.
 - Browse [example apps by feature](../examples/README.md). Each guide links to the Rust source.
 
 ## Build a view
