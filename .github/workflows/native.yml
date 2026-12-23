@@ -44,6 +44,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
       - run: python scripts/check-examples.py windows
+        env:
+          # The hosted runner lacks the local ARM64 cross-build SDK.
+          EidosTestWindowsSdk: '10.0.26100.0'
   android:
     runs-on: ubuntu-latest
     steps:
