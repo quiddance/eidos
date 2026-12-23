@@ -521,7 +521,7 @@ public final class EidosHost: NSObject {
         let field: NSTextField = command.kind == 12 && command.checked == 0
           ? NSSecureTextField(string: text) : command.kind == 17
           ? NativeSearch(string: text) : NativeInput(string: text)
-        if let search = field as? NSSearchField { search.placeholderString = label }
+        if command.kind == 4 || command.kind == 17 { field.placeholderString = label }
         field.target = self
         field.action = #selector(changed(_:))
         field.setAccessibilityLabel(label)
@@ -782,11 +782,24 @@ public final class EidosHost: NSObject {
       text = otp.value
     } else {
       #if os(macOS)
-        if let field = sender as? NSTextField { text = field.stringValue }
+        if let field = sender as? NSTextField {
+          text = field.stringValue
+          if text.utf8.contains(0) {
+            text = text.replacingOccurrences(of: "\0", with: "")
+            field.stringValue = text
+            field.currentEditor()?.string = text
+          }
+        }
         if let toggle = sender as? NSButton { checked = toggle.state == .on ? 1 : 0 }
         if let toggle = sender as? NSSwitch { checked = toggle.state == .on ? 1 : 0 }
       #else
-        if let field = sender as? UITextField { text = field.text ?? "" }
+        if let field = sender as? UITextField {
+          text = field.text ?? ""
+          if text.utf8.contains(0) {
+            text = text.replacingOccurrences(of: "\0", with: "")
+            field.text = text
+          }
+        }
         if let toggle = sender as? UISwitch { checked = toggle.isOn ? 1 : 0 }
       #endif
     }
