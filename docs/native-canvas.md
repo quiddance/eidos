@@ -38,6 +38,25 @@ Skip draws at zero size. A timeout or occluded window skips a frame. Request ano
 
 On Apple platforms link the [EidosCanvas Swift package](../crates/eidos-canvas/apple) with Swift 6.2 or later. Own one `CanvasSurface` per view. Pass the renderer's attach and detach callbacks. Use the frame's returned width, height and scale together. Stop outstanding work and call `close()` before removing the view. Never save the frame's renderer pointer past close.
 
+## Resize and recover
+
+On Apple platforms, call `prepare` again when the view moves to a different
+display or changes size. Supply the current logical bounds and backing scale.
+The longer edge is capped at 8192 pixels. Use the returned scale for both
+axes and keep pointer locations in logical points. Invalid geometry leaves
+the last valid frame in place. If attachment fails, the layer comes out of
+the hierarchy and the next valid call can retry.
+
+A lost surface can still use the same device. A lost device requires a new
+renderer. Once wgpu reports device loss, `image`, `submit` and `pixels` return
+an error. Stop drawing, close the surface, prepare it again and upload the
+images from your document. Keep your own image data. A cached image size
+describes the previous upload and cannot tell you whether a device is usable.
+If reopening fails, let the user retry. Avoid a redraw loop.
+
+See the [macOS checks and measurements](../benchmarks/results/2026-12-25-folio/)
+for an example using a native document renderer.
+
 ## Color and numeric controls
 
 Call `ui.color_panel(panel, callback)` for a 268-point HSV editor. Provide `ColorChoice` with packed sRGB and a whole percentage, swatches and up to eight recent colors. A preview includes the draft and whether the typed values are valid. Update the drawing only from valid previews. Commit on acceptance, restore on dismissal and keep persistence in the host. Only enable the sampler when your host can handle `SampleScreen`.

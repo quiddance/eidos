@@ -29,6 +29,12 @@ Each JSON report contains workload parameters, raw sample durations in nanosecon
 
 For an interactive test, the [native performance lab](../examples/rust-performance-lab) lets you create 100, 1,000, or 10,000 native rows, update one or all of them, reorder them, and mount or remove the collection. The example caps Windows at 1,000 rows. Its timer stops after Rust propagates changes and queues commands. The native host applies them afterward.
 
+## Native GPU canvas
+
+The [macOS Folio benchmark](results/2026-12-25-folio/) measures a native
+document renderer on a detached Metal layer. It includes display scale changes,
+resizing and input dispatch on two board sizes.
+
 ## Main content and embedded surfaces
 
 The [six-platform surface measurements](results/2026-12-13-surfaces/) cover sparse text updates, opacity animation, resizing, keyed reordering, nested springs, mounting and removal, canvas dragging and multiline text. The [surface drivers](surfaces/) include a native resize reference for each toolkit.

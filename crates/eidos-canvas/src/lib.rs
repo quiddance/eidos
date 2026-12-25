@@ -1,4 +1,8 @@
 //! Native GPU canvas. Keep each attached canvas on its window's UI thread.
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{collections::HashMap, ffi::c_void, ptr::NonNull};
 pub use vello_gpu::{
     Image, ImageSource, Resources, Scene, TextureId, TextureRegion, kurbo, peniko,
@@ -75,15 +79,33 @@ struct Window {
     configured: bool,
 }
 
+// Some wgpu operations report loss through the callback instead of a
+// return value. Observe it before consuming their output.
+fn check_device(lost: &AtomicBool) -> Result<(), String> {
+    if lost.load(Ordering::Acquire) {
+        Err("Canvas GPU device lost".into())
+    } else {
+        Ok(())
+    }
+}
+
 impl Window {
-    fn acquire(&mut self, device: &Device) -> Result<Option<wgpu::SurfaceTexture>, String> {
+    fn acquire(
+        &mut self,
+        device: &Device,
+        lost: &AtomicBool,
+    ) -> Result<Option<wgpu::SurfaceTexture>, String> {
         use wgpu::CurrentSurfaceTexture::*;
         for _ in 0..2 {
+            check_device(lost)?;
             if !self.configured {
                 self.surface.configure(device, &self.config);
+                check_device(lost)?;
                 self.configured = true;
             }
-            match self.surface.get_current_texture() {
+            let acquired = self.surface.get_current_texture();
+            check_device(lost)?;
+            match acquired {
                 Success(frame) => return Ok(Some(frame)),
                 Suboptimal(frame) => {
                     self.configured = false;
@@ -110,6 +132,7 @@ enum Target {
 pub struct Gpu {
     target: Target,
     device: Device,
+    lost: Arc<AtomicBool>,
     queue: Queue,
     renderer: Renderer,
     pub resources: Resources,
@@ -164,6 +187,9 @@ impl Gpu {
             .request_device(&Default::default())
             .await
             .map_err(|e| e.to_string())?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let notification = Arc::clone(&lost);
+        device.set_device_lost_callback(move |_, _| notification.store(true, Ordering::Release));
         validate_size(&device, width, height)?;
         let (target, format) = if let Some((surface, handles)) = surface.zip(handles) {
             let mut config = surface
@@ -199,6 +225,7 @@ impl Gpu {
             });
             (Target::Offscreen(texture), format)
         };
+        check_device(&lost)?;
         let (renderer, resources) = Renderer::new(
             &device,
             &queue,
@@ -209,9 +236,11 @@ impl Gpu {
             },
         );
         let depth = renderer.create_depth_texture_view(&RenderSize { width, height });
+        check_device(&lost)?;
         Ok(Self {
             target,
             device,
+            lost,
             queue,
             renderer,
             resources,
@@ -227,6 +256,7 @@ impl Gpu {
     }
 
     pub fn image(&mut self, id: u32, width: u32, height: u32, pixels: &[u8]) -> Result<(), String> {
+        check_device(&self.lost)?;
         let key = vello_gpu::TextureId(id.into());
         if pixels.is_empty() && (width == 0 || height == 0) {
             self.images.remove(&id);
@@ -257,6 +287,7 @@ impl Gpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        check_device(&self.lost)?;
         self.queue.write_texture(
             texture.as_image_copy(),
             pixels,
@@ -267,13 +298,16 @@ impl Gpu {
             },
             size,
         );
-        self.bindings
-            .insert(key, texture.create_view(&Default::default()));
+        check_device(&self.lost)?;
+        let view = texture.create_view(&Default::default());
+        check_device(&self.lost)?;
+        self.bindings.insert(key, view);
         self.images.insert(id, [width, height]);
         Ok(())
     }
 
     pub fn submit(&mut self, scene: &Scene) -> Result<(), String> {
+        check_device(&self.lost)?;
         let (width, height) = (scene.width(), scene.height());
         if self.size != [width, height] {
             let Target::Window(window) = &mut self.target else {
@@ -290,13 +324,14 @@ impl Gpu {
         }
         let (view, frame) = match &mut self.target {
             Target::Window(window) => {
-                let Some(frame) = window.acquire(&self.device)? else {
+                let Some(frame) = window.acquire(&self.device, &self.lost)? else {
                     return Ok(());
                 };
                 (frame.texture.create_view(&Default::default()), Some(frame))
             }
             Target::Offscreen(color) => (color.create_view(&Default::default()), None),
         };
+        check_device(&self.lost)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.renderer
             .render(
@@ -311,14 +346,17 @@ impl Gpu {
                 Default::default(),
             )
             .map_err(|e| e.to_string())?;
+        check_device(&self.lost)?;
         self.queue.submit([encoder.finish()]);
+        check_device(&self.lost)?;
         if let Some(frame) = frame {
             self.queue.present(frame);
         }
-        Ok(())
+        check_device(&self.lost)
     }
 
     pub fn pixels(&self) -> Result<Vec<u8>, String> {
+        check_device(&self.lost)?;
         let Target::Offscreen(color) = &self.target else {
             return Err("Only offscreen canvases support readback".into());
         };
@@ -343,7 +381,9 @@ impl Gpu {
             },
             color.size(),
         );
+        check_device(&self.lost)?;
         self.queue.submit([encoder.finish()]);
+        check_device(&self.lost)?;
         let (tx, rx) = std::sync::mpsc::channel();
         buffer
             .slice(..)
@@ -353,6 +393,7 @@ impl Gpu {
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| e.to_string())?;
+        check_device(&self.lost)?;
         rx.recv()
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
@@ -403,6 +444,41 @@ mod tests {
             window: NonNull::dangling(),
         };
         assert!(handles.target().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU"]
+    fn offscreen_device_loss_and_recreation() {
+        let mut scene = Scene::new(8, 8);
+        scene.set_paint(Image {
+            image: ImageSource::external_texture(TextureId(42), TextureRegion::Full, false),
+            sampler: Default::default(),
+        });
+        scene.fill_rect(&kurbo::Rect::new(0., 0., 8., 8.));
+        let pixels = [0, 255, 0, 255].repeat(64);
+        let render = |gpu: &mut Gpu| {
+            assert_eq!(gpu.image_size(42), None);
+            gpu.image(42, 8, 8, &pixels).unwrap();
+            gpu.submit(&scene).unwrap();
+            gpu.pixels().unwrap()
+        };
+
+        let mut gpu = pollster::block_on(Gpu::offscreen(8, 8)).unwrap();
+        let before = render(&mut gpu);
+        assert_eq!(before, pixels);
+        gpu.device.destroy();
+        gpu.device.poll(wgpu::PollType::Poll).unwrap();
+        assert!(gpu.lost.load(Ordering::Acquire));
+        let lost = "Canvas GPU device lost";
+        assert_eq!(gpu.submit(&scene).unwrap_err(), lost);
+        assert_eq!(gpu.image(42, 1, 1, &[0; 4]).unwrap_err(), lost);
+        assert_eq!(gpu.image(42, 0, 0, &[]).unwrap_err(), lost);
+        assert_eq!(gpu.image_size(42), Some([8, 8]));
+        assert_eq!(gpu.pixels().unwrap_err(), lost);
+        drop(gpu);
+
+        let mut replacement = pollster::block_on(Gpu::offscreen(8, 8)).unwrap();
+        assert_eq!(render(&mut replacement), before);
     }
 
     #[test]

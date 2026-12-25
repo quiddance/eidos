@@ -235,8 +235,8 @@ impl OwnedCommand {
             id: self.id,
             parent: self.parent,
             kind: self.kind,
-            text: self.image_source.as_ref().map_or_else(
-                || Bytes {
+            text: self.image_source.as_ref().map_or(
+                Bytes {
                     data: self.text.as_ptr(),
                     len: self.text.len(),
                 },
