@@ -224,7 +224,14 @@ final class NativeCanvasInput: NSObject {
       let modifiers: UInt32 =
         (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0)
         | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
-      let pressure: Float? = event.subtype == .tabletPoint ? min(1, max(0, event.pressure)) : nil
+      let pressure: Float?
+      switch event.type {
+      case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+        .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged:
+        pressure = event.subtype == .tabletPoint ? min(1, max(0, event.pressure)) : nil
+      default:
+        pressure = nil
+      }
       send(
         NativePointerSample(
           phase: phase, device: pressure == nil ? 1 : 3, contact: 0, time: event.timestamp,
