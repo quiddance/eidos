@@ -29,6 +29,12 @@ jobs:
         run: |
           cargo test --locked --manifest-path crates/eidos-canvas/Cargo.toml
           swift test --package-path crates/eidos-canvas/apple
+          cargo build --locked -p eidos --example layout_order
+          xcrun swiftc -import-objc-header include/eidos_ui.h \
+            $(find backends/apple -name '*.swift' ! -name main.swift) \
+            scripts/CanvasControlsCheck.swift target/debug/examples/liblayout_order.a \
+            -o "$RUNNER_TEMP/check-canvas-controls"
+          "$RUNNER_TEMP/check-canvas-controls"
       - run: python3 scripts/check-examples.py ${{ matrix.target }}
   linux:
     runs-on: ubuntu-latest

@@ -8,6 +8,7 @@ struct CanvasControlsCheck {
     let registry = EidosNativeRegistry()
     registry.registerStepTrack()
     registry.registerColorGradient()
+    checkCanvasExit()
     checkTrack(registry)
     checkGradient(registry)
     print("Canvas controls passed")
@@ -19,6 +20,27 @@ struct CanvasControlsCheck {
       with: type, location: view.convert(CGPoint(x: x, y: y), to: nil),
       modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
       eventNumber: 1, clickCount: 1, pressure: 0)!
+  }
+
+  private static func checkCanvasExit() {
+    let canvas = NativeCanvas(frame: NSRect(x: 0, y: 0, width: 100, height: 80))
+    var samples = [NativePointerSample]()
+    canvas.input.pointer = { samples.append($0) }
+
+    // A tracking event carries location and modifiers but has no mouse subtype.
+    let exit = NSEvent.enterExitEvent(
+      with: .mouseExited, location: CGPoint(x: 103, y: 20), modifierFlags: [.shift, .option],
+      timestamp: 2, windowNumber: 0, context: nil, eventNumber: 2, trackingNumber: 1, userData: nil)!
+    canvas.mouseMoved(with: mouse(.mouseMoved, in: canvas, x: 40, y: 20))
+    canvas.mouseDown(with: mouse(.leftMouseDown, in: canvas, x: 40, y: 20))
+    canvas.mouseExited(with: exit)
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, in: canvas, x: 95, y: 20))
+    canvas.mouseUp(with: mouse(.leftMouseUp, in: canvas, x: 95, y: 20))
+    canvas.mouseExited(with: exit)
+    precondition(samples.map(\.phase) == [4, 0, 5, 1, 2, 5])
+    precondition(samples.allSatisfy { $0.device == 1 && $0.pressure == nil })
+    precondition(samples[2].modifiers == 5 && samples[2].time == 2)
+    precondition(samples[2].point == canvas.convert(exit.locationInWindow, from: nil))
   }
 
   private static func checkTrack(_ registry: EidosNativeRegistry) {
