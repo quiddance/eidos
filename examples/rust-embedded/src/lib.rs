@@ -66,6 +66,12 @@ pub extern "C" fn details_create() -> *mut Ui {
 pub extern "C" fn input_bounds_create() -> *mut Ui {
     eidos::create_app(|| {
         let mut ui = Ui::new("Field alignment", "dev.eidos.fields", 360., 96.);
+        let preserve = signal(true);
+        let update = preserve.clone();
+        ui.on_snapshot(move |bytes| {
+            update.set(bytes == b"preserve");
+            Ok(())
+        });
         ui.column(style! {padding: 12, gap: 8, align: Align::Stretch}, |ui| {
             let ordinary = ui.input("Title", signal("Sample".to_owned()));
             ordinary.plain_input(0, 0);
@@ -73,6 +79,21 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
             let aligned = ui.input("Subtitle", signal("Sample".to_owned()));
             aligned.plain_input_content_bounds(0, 0);
             aligned.automation_id("aligned");
+            aligned.style(|| style! {macos_label_foreground:true});
+            let action = ui.button_content(
+                "Inspect",
+                || {},
+                |ui| {
+                    ui.template_icon("inspect", eidos::Icon::Search)
+                        .style(|| style! {width:16, height:16});
+                },
+            );
+            action.style(move || {
+                style! {
+                    enabled:false, apple_preserve_disabled_content:preserve.get(),
+                    macos_label_foreground:true, button_variant:eidos::ButtonVariant::Plain
+                }
+            });
         });
         ui
     })

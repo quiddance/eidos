@@ -127,7 +127,15 @@ func input(_ id: String, in view: NSView) -> NSTextField? {
   }
   return nil
 }
-let fields = EidosHost(application: inputBoundsCreate()!, registry: EidosNativeRegistry())
+let artwork = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { rect in
+  NSColor.black.setFill()
+  NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+  return true
+}
+let assets = EidosNativeRegistry()
+assets.registerTemplateImage("inspect", image: artwork)
+precondition(!artwork.isTemplate)
+let fields = EidosHost(application: inputBoundsCreate()!, registry: assets)
 fields.lifecycle(0)
 var retained: NSTextField?
 for width: CGFloat in [360, 276, 360] {
@@ -144,5 +152,23 @@ for width: CGFloat in [360, 276, 360] {
   }
   precondition(aligned.hitTest(NSPoint(x: plain.frame.midX, y: aligned.frame.midY)) != nil)
   precondition(aligned.isEditable && aligned.stringValue == "Sample")
+}
+func imageView(in view: NSView) -> NSImageView? {
+  if let image = view as? NSImageView { return image }
+  for child in view.subviews {
+    if let image = imageView(in: child) { return image }
+  }
+  return nil
+}
+let action = button(in: fields.root)!
+let glyph = imageView(in: action)!
+precondition(glyph.image?.isTemplate == true && glyph.image?.size == artwork.size)
+precondition(!glyph.isAccessibilityElement() && action.accessibilityLabel() == "Inspect")
+precondition(retained?.textColor == NSColor.labelColor && glyph.contentTintColor == NSColor.labelColor)
+for (mode, alpha) in [("preserve", CGFloat(1)), ("default", 0.5), ("preserve", 1)] {
+  precondition(fields.updateSnapshot(Data(mode.utf8)))
+  _ = fields.sizeThatFits(width: 360)
+  precondition(!action.isEnabled && !action.isAccessibilityEnabled())
+  precondition(imageView(in: action) === glyph && glyph.superview?.alphaValue == alpha)
 }
 fields.close()

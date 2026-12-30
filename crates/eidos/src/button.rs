@@ -67,6 +67,23 @@ impl Ui {
         self.labeled_icon(icon, "")
     }
 
+    /// Displays a decorative template supplied by the Apple host. Other hosts
+    /// and Apple hosts without a matching image use the semantic fallback.
+    /// The key must contain non-whitespace text and no control characters.
+    #[track_caller]
+    pub fn template_icon(&mut self, key: impl Into<String>, fallback: Icon) -> Element {
+        let key = key.into();
+        assert!(
+            !key.trim().is_empty() && !key.chars().any(char::is_control),
+            "a template icon needs a nonblank key without control characters"
+        );
+        #[cfg(target_vendor = "apple")]
+        let name = format!("{}:{key}", fallback.name());
+        #[cfg(not(target_vendor = "apple"))]
+        let name = fallback.name();
+        self.symbol(name, String::new())
+    }
+
     /// Creates an icon with an accessible description.
     #[track_caller]
     pub fn labeled_icon(&mut self, icon: Icon, label: impl Into<String>) -> Element {
@@ -74,7 +91,7 @@ impl Ui {
     }
 
     #[track_caller]
-    pub(super) fn symbol(&mut self, name: &'static str, label: String) -> Element {
+    pub(super) fn symbol(&mut self, name: impl Into<String>, label: String) -> Element {
         self.create(
             ICON,
             Some(self.parent),
@@ -206,6 +223,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn template_icon_preserves_fallback_and_keeps_the_button_as_the_only_action() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let preserve = signal(false);
+        let read = preserve.clone();
+        let button = ui.button_content(
+            "Search",
+            || panic!("disabled button activated"),
+            |ui| {
+                ui.template_icon("catalog:🔎", Icon::Search);
+            },
+        );
+        button.style(move || style! {enabled:false,apple_preserve_disabled_content:read.get()});
+        let state = button.button_state();
+        for active in [false, true, false] {
+            preserve.set(active);
+            assert!(state.get().disabled);
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, button.id, 0, Bytes::default(), 0) },
+                0
+            );
+            let inner = ui.inner.borrow();
+            let parent = &inner.nodes[&button.id];
+            assert_eq!(parent.label, "Search");
+            assert_eq!(parent.appearance.mask & (1 << 28) != 0, active);
+            let icon = inner.nodes.values().find(|n| n.kind == ICON).unwrap();
+            assert_eq!(icon.parent, Some(button.id));
+            assert!(icon.decorative && icon.label.is_empty());
+            if cfg!(target_vendor = "apple") {
+                assert_eq!(icon.text.split_once(':'), Some(("search", "catalog:🔎")));
+            } else {
+                assert_eq!(icon.text, "search");
+            }
+        }
+    }
+
+    #[test]
+    fn template_icon_rejects_blank_keys_and_control_characters() {
+        for key in ["", "  ", "x\ny", "x\0"] {
+            assert!(std::panic::catch_unwind(|| {
+                let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+                ui.template_icon(key, Icon::Search);
+            })
+            .is_err());
+        }
+    }
+
+    #[test]
     fn decorative_glyphs_keep_identity_and_leave_activation_on_the_button() {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         let glyph = signal(String::from("↗"));
@@ -285,6 +349,16 @@ mod tests {
         assert_eq!(state.get(), ButtonState::default());
         assert_eq!(event(&mut ui, 4, 1), 1);
         assert_eq!(state.get(), ButtonState::default());
+    }
+
+    #[test]
+    fn macos_label_foreground_is_opt_in_and_defers_to_explicit_color() {
+        assert_eq!(Style::default().appearance().mask, 0);
+        let label = style! {macos_label_foreground:true}.appearance();
+        assert_eq!(label.mask, 1 << 29);
+        let explicit = style! {macos_label_foreground:true,foreground:0x123456ffu32}.appearance();
+        assert_eq!(explicit.mask, 2);
+        assert_eq!(explicit.foreground_rgba, 0x123456ff);
     }
 
     #[test]

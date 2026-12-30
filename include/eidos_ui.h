@@ -63,6 +63,8 @@ int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, Eido
 /* CONTENT_BUTTON uses label as its accessible name. Its children are visual
  * only and share the native button's hit area. ICON text is a semantic name
  * (add, remove, close, search, settings, back, forward, check, delete, more).
+ * Apple template icons append ':' and a host image key to the fallback name.
+ * Split at the first colon only. Use the fallback if the key is unknown.
  * Empty icon labels are decorative. OBSERVE_BUTTON requests initial state
  * and transitions for a mounted button. BUTTON_STATE carries empty text and
  * checked bits 0 hovered, 1 pressed, 2 disabled. Do not reenter a batch. */
@@ -125,7 +127,9 @@ enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EI
  * containers (column, row, stack). The caller supplies the border width.
  * 24 single-line trailing character ellipsis on TEXT (keep the full value),
  * 25 secondary placeholder on INPUT, 26 inset-free single-line TEXT.
- * 27 paint layout container backgrounds inside the WinUI border.
+ * 27 paint layout container backgrounds inside the WinUI border,
+ * 28 preserve disabled CONTENT_BUTTON content opacity on Apple platforms,
+ * 29 use macOS labelColor for INPUT, ICON or CONTENT_BUTTON unless foreground is explicit.
  * Bit 26 clips unless bit 24 requests ellipsis. Clear to restore defaults.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {

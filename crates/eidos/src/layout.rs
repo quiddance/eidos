@@ -295,6 +295,10 @@ pub struct Style {
     pub placeholder_color: Option<Color>,
     pub button_variant: ButtonVariant,
     pub apple_glass: bool,
+    /// Keep disabled content buttons at their normal content opacity on Apple platforms.
+    pub apple_preserve_disabled_content: bool,
+    /// Use macOS labelColor for regular inputs, icons or content buttons without an explicit foreground.
+    pub macos_label_foreground: bool,
     pub foreground: Option<Color>,
     pub border_color: Option<Color>,
     pub font_size: Option<f32>,
@@ -423,6 +427,8 @@ impl Style {
             self.secondary_placeholder,
             self.inset_free_text,
             self.windows_inner_border_background,
+            self.apple_preserve_disabled_content,
+            self.macos_label_foreground && self.foreground.is_none(),
         ];
         let mask = values
             .into_iter()

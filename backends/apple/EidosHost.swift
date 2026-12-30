@@ -40,11 +40,12 @@ import Foundation
     var actionChecked = false
     var rowSelected: Bool?
     var decoration: NativeView?
+    var preserveDisabledContent = false
     var reported: UInt8?
     var observe: ((UInt8) -> Void)? { didSet { configure(leading: leading, trailing: trailing, hover: hover) } }
     override var isEnabled: Bool { didSet { updateFill() } }
     func refreshState(pressed: Bool) {
-      decoration?.alphaValue = isEnabled ? (pressed ? 0.7 : 1) : 0.5
+      decoration?.alphaValue = isEnabled ? (pressed ? 0.7 : 1) : (preserveDisabledContent ? 1 : 0.5)
       observedState(inside: inside, pressed: pressed)
     }
     // The cell can complete keyboard or pointer tracking by resetting its
@@ -169,6 +170,7 @@ import Foundation
     var actionChecked = false
     var rowSelected: Bool?
     var decoration: NativeView?
+    var preserveDisabledContent = false
     var reported: UInt8?
     var observe: ((UInt8) -> Void)? { didSet { configure(leading: contentHorizontalAlignment == .leading, trailing: contentHorizontalAlignment == .trailing, hover: hover) } }
     override var isHighlighted: Bool { didSet { updateFill() } }
@@ -178,7 +180,8 @@ import Foundation
     override var isEnabled: Bool { didSet { backControl?.isEnabled = isEnabled; updateFill() } }
     @objc private func updateFill() {
       let inside = pointer?.state == .began || pointer?.state == .changed
-      decoration?.alpha = isEnabled ? (isHighlighted ? 0.7 : 1) : 0.5
+      decoration?.alpha = isEnabled ? (isHighlighted ? 0.7 : 1) : (preserveDisabledContent ? 1 : 0.5)
+      decoration?.tintAdjustmentMode = !isEnabled && preserveDisabledContent ? .normal : .automatic
       observedState(inside: inside, pressed: isHighlighted)
       guard let hover else { return }
       backgroundColor = inside && isEnabled ? hover : resting
@@ -533,7 +536,7 @@ public final class EidosHost: NSObject {
     #if os(macOS)
       switch command.kind {
       case 19: view = NativeBadge(text, label: label)
-      case 16: view = makeSymbol(text, label: label)
+      case 16: view = makeSymbol(text, label: label, registry: registry)
       case 9: view = makeExtension(command)
       case 2:
         let field = NativeTextLabel(labelWithString: text)
@@ -590,7 +593,7 @@ public final class EidosHost: NSObject {
     #else
       switch command.kind {
       case 19: view = NativeBadge(text, label: label)
-      case 16: view = makeSymbol(text, label: label)
+      case 16: view = makeSymbol(text, label: label, registry: registry)
       case 9: view = makeExtension(command)
       case 2:
         let field = UILabel()
@@ -1437,6 +1440,10 @@ public final class EidosHost: NSObject {
     else if let previous, previous.mask & (1 << 23) != 0 { focusBorders.remove(id) }
     let secondary = has(22) && kinds[id] == 2
     let changed = style.mask ^ (previous?.mask ?? 0)
+    if kinds[id] == 15, changed & (1 << 28) != 0 {
+      (view as? NativeButton)?.preserveDisabledContent = has(28)
+      enabledDirty = true
+    }
     if changed & ((1 << 24) | (1 << 26)) != 0, kinds[id] == 2 {
       // Leave the complete string and any explicit accessibility name intact.
       #if os(macOS)
@@ -1532,17 +1539,18 @@ public final class EidosHost: NSObject {
       if let control = view as? NSControl, let base = defaultFonts[id] {
         control.font = styledFont(base)
       }
+      let tint: NSColor? = has(1) ? color(style.foreground_rgba) : has(29) ? .labelColor : nil
       if let field = view as? NSTextField {
-        field.textColor =
-          has(1) ? color(style.foreground_rgba) : (field.isEditable ? .textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
+        field.textColor = tint ??
+          (field.isEditable ? .textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
         let plain = (field as? NativeInput)?.plainInsets != nil
         field.isBezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
         field.drawsBackground = field.isEditable && !plain && !has(0)
         if field.isEditable && !plain { field.backgroundColor = .textBackgroundColor }
       }
-      if kinds[id] == 16 { (view as? NSImageView)?.contentTintColor = has(1) ? color(style.foreground_rgba) : nil }
+      if kinds[id] == 16 { (view as? NSImageView)?.contentTintColor = tint }
       if let button = view as? NSButton {
-        button.contentTintColor = has(1) ? color(style.foreground_rgba) : nil
+        button.contentTintColor = tint
         button.bezelColor = has(0) ? color(style.background_rgba) : nil
         button.isBordered = (style.mask & 53 != 0) ? false : (defaultBorders[id] ?? true)
         button.bezelStyle = defaultBezels[id] ?? .rounded
@@ -1675,7 +1683,18 @@ public final class EidosHost: NSObject {
     for (id, view) in views {
       var enabled = true
       var current: Int32 = Int32(id)
-      while current >= 0 {
+      #if os(macOS)
+        var stop: Int32 = -1
+        // ButtonContent excludes static labels and symbols from hit testing and AX.
+        // Avoid AppKit's extra cell dimming without changing the button itself.
+        if let owner = decorationOwners[id], kinds[id] == 2 || kinds[id] == 16,
+          (views[owner] as? NativeButton)?.preserveDisabledContent == true {
+          stop = Int32(owner)
+        }
+      #else
+        let stop: Int32 = -1
+      #endif
+      while current >= 0 && current != stop {
         if let style = appearances[UInt32(current)], style.mask & 128 != 0, style.enabled == 0 {
           enabled = false
           break

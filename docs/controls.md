@@ -64,6 +64,41 @@ Use `ui.icon(Icon::Search)` next to a title. For a standalone symbol with meanin
 
 On WinUI, set `border_width: 0` on the button to remove the native border around a centered glyph. Set `foreground` on the button and leave the child text color unset so it can inherit the button’s disabled color. An explicit foreground on the child takes precedence.
 
+### Template images on Apple platforms
+
+Register an `NSImage` or `UIImage` on the main thread before creating the host. Use a unique key in each registry. For example, a macOS app can supply a vector image from its asset catalog.
+
+```swift
+let registry = EidosNativeRegistry()
+if let image = NSImage(named: "Inspect") {
+    registry.registerTemplateImage("inspect", image: image)
+}
+let host = EidosHost(application: app, registry: registry)
+```
+
+Use the same key in Rust. If the registry has no matching image, or the app runs on another platform, Eidos uses the fallback icon. Keep the accessible name on the button.
+
+```rust
+use eidos::{style, ButtonVariant, Icon, Signal, Ui};
+
+fn inspect(ui: &mut Ui, available: Signal<bool>, open: impl FnMut() + 'static) {
+    let button = ui.button_content("Inspect", open, |ui| {
+        ui.template_icon("inspect", Icon::Search)
+            .style(|| style! {width: 16, height: 16});
+    });
+    button.style(move || style! {
+        button_variant: ButtonVariant::Plain, enabled: available.get(),
+        apple_preserve_disabled_content: true, macos_label_foreground: true
+    });
+}
+```
+
+The image supplies the shape. The button supplies the tint unless the icon has its own foreground. On macOS, `macos_label_foreground` uses the system label color for a regular input, icon or content button. An explicit `foreground` wins.
+
+Apple hosts dim disabled button content by default. Use `apple_preserve_disabled_content` when the surrounding UI already communicates that the action is unavailable. The button remains disabled for keyboard, pointer and accessibility actions.
+
+### Icon fonts
+
 Use `ui.decorative_text` for an icon-font glyph next to a control that already explains its purpose. The glyph stays visible and follows its signal. It has no keyboard stop or spoken name. On Windows it remains in the raw automation tree.
 
 ```rust

@@ -47,16 +47,19 @@ func nativeSymbolName(_ name: String) -> String {
   return symbol
 }
 
-func makeSymbol(_ name: String, label: String) -> NativeSymbol {
-  let symbol = nativeSymbolName(name)
+func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = nil) -> NativeSymbol {
+  let parts = name.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+  let symbol = nativeSymbolName(String(parts[0]))
+  let template = parts.count == 2 ? registry?.templateImages[String(parts[1])] : nil
   #if os(macOS)
     let view = NSImageView()
-    view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
+    view.image = template ?? NSImage(
+      systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown
     view.setAccessibilityElement(!label.isEmpty)
     if !label.isEmpty { view.setAccessibilityLabel(label) }
   #else
-    let view = UIImageView(image: UIImage(systemName: symbol))
+    let view = UIImageView(image: template ?? UIImage(systemName: symbol))
     view.contentMode = .scaleAspectFit
     view.isAccessibilityElement = !label.isEmpty
     view.accessibilityLabel = label.isEmpty ? nil : label
@@ -124,7 +127,11 @@ extension EidosHost {
   }
 
   func inheritForeground(_ id: UInt32, from owner: UInt32) {
-    guard (appearances[id]?.mask ?? 0) & (2 | (1 << 22)) == 0 else { return }
+    let childMask = appearances[id]?.mask ?? 0
+    guard childMask & (2 | (1 << 22)) == 0 else { return }
+    #if os(macOS)
+      guard childMask & (1 << 29) == 0 else { return }
+    #endif
     let mask = appearances[owner]?.mask ?? 0
     let prominent = mask & (1 << 15) != 0 && mask & 53 == 0
     let destructive = mask & (1 << 17) != 0
