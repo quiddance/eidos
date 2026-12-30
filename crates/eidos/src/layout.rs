@@ -299,6 +299,8 @@ pub struct Style {
     pub apple_preserve_disabled_content: bool,
     /// Use macOS labelColor for regular inputs, icons or content buttons without an explicit foreground.
     pub macos_label_foreground: bool,
+    /// Keep selected text in a regular macOS input the same color as unselected text.
+    pub macos_inherit_selection_foreground: bool,
     pub foreground: Option<Color>,
     pub border_color: Option<Color>,
     pub font_size: Option<f32>,
@@ -429,6 +431,7 @@ impl Style {
             self.windows_inner_border_background,
             self.apple_preserve_disabled_content,
             self.macos_label_foreground && self.foreground.is_none(),
+            self.macos_inherit_selection_foreground,
         ];
         let mask = values
             .into_iter()
@@ -992,6 +995,30 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn macos_selection_foreground_updates_in_place_and_resets() {
+        let mut ui = fixture();
+        let inherit = signal(false);
+        let read = inherit.clone();
+        let field = ui.input("Query", signal("draft".into()));
+        field.style(move || {
+            style! {foreground:0x123456ffu32,macos_inherit_selection_foreground:read.get()}
+        });
+        drain(&mut ui);
+        assert_eq!(ui.inner.borrow().nodes[&field.id].appearance.mask, 2);
+        for enabled in [true, false] {
+            inherit.set(enabled);
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let command = &inner.outgoing[0];
+            assert_eq!((command.id, command.op), (field.id, 5));
+            assert_eq!(command.appearance.mask, 2 | (u32::from(enabled) << 30));
+            assert_eq!(command.appearance.foreground_rgba, 0x123456ff);
+            assert_eq!(inner.nodes[&field.id].text, "draft");
+        }
     }
 
     #[test]

@@ -230,6 +230,45 @@ struct NativeHelp {
   final class NativeInputCell: NSTextFieldCell {
     var plainInsets: CGSize?
     private static let metrics = NSLayoutManager()
+    private weak var selectionEditor: NSTextView?
+    private var savedForeground: Any?
+    private var inheritSelectionForeground = false
+
+    func setInheritedSelection(_ enabled: Bool, for field: NativeInput) {
+      inheritSelectionForeground = enabled
+      if let editor = field.currentEditor() as? NSTextView {
+        updateSelection(editor)
+      } else {
+        // A shared editor may already belong to another control.
+        selectionEditor = nil
+        savedForeground = nil
+      }
+    }
+
+    private func updateSelection(_ editor: NSTextView) {
+      guard inheritSelectionForeground else {
+        restoreSelection(editor)
+        return
+      }
+      guard let foreground = editor.selectedTextAttributes[.foregroundColor] else { return }
+      selectionEditor = editor
+      savedForeground = foreground
+      editor.selectedTextAttributes[.foregroundColor] = nil
+    }
+
+    private func restoreSelection(_ editor: NSText) {
+      guard let active = selectionEditor, active === editor else { return }
+      if active.selectedTextAttributes[.foregroundColor] == nil, let savedForeground {
+        active.selectedTextAttributes[.foregroundColor] = savedForeground
+      }
+      selectionEditor = nil
+      savedForeground = nil
+    }
+
+    override func endEditing(_ editor: NSText) {
+      restoreSelection(editor)
+      super.endEditing(editor)
+    }
 
     override func drawingRect(forBounds bounds: NSRect) -> NSRect {
       guard let inset = plainInsets else { return super.drawingRect(forBounds: bounds) }
@@ -246,6 +285,9 @@ struct NativeHelp {
                        delegate: Any?, event: NSEvent?) {
       let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
       super.edit(withFrame: frame, in: view, editor: editor, delegate: delegate, event: event)
+      if let editor = editor as? NSTextView, (view as? NativeInput)?.currentEditor() === editor {
+        updateSelection(editor)
+      }
     }
 
     override func select(withFrame rect: NSRect, in view: NSView, editor: NSText,
@@ -253,6 +295,9 @@ struct NativeHelp {
       let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
       super.select(withFrame: frame, in: view, editor: editor, delegate: delegate,
                    start: start, length: length)
+      if let editor = editor as? NSTextView, (view as? NativeInput)?.currentEditor() === editor {
+        updateSelection(editor)
+      }
     }
   }
 #else

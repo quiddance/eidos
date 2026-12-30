@@ -194,6 +194,17 @@ Use `inset_free_text: true` on `ui.text` or `ui.decorative_text` when you want a
 
 `character_ellipsis` keeps a text label on one line and trims its end when the available width is too small. Give it a width constraint such as `max_width` or let the parent constrain it. The signal and spoken label keep their full strings. The native control decides how many characters fit and restores the text when the available width grows.
 
+On macOS, `ui.input` uses AppKit’s selected text color by default. Set `macos_inherit_selection_foreground: true` to keep the field’s text color when the user selects a range. For example, use both settings below to keep the system label color during selection.
+
+```rust
+field.style(|| style! {
+    macos_label_foreground: true,
+    macos_inherit_selection_foreground: true
+});
+```
+
+The selection background still follows AppKit. Check that the text remains legible against that background in both appearances and with increased contrast. Eidos restores the editor’s previous foreground setting when editing ends or you turn the option off. Other platforms ignore this setting.
+
 The native editor still handles selection, marked text and submission. Supply a visible keyboard focus indicator whenever you remove native chrome. Layout padding controls the container. Editing insets control the text inside the field. Search, password and code fields keep their platform presentation.
 
 `tabular_digits` asks the font for equal-width digits. Other characters keep their usual widths. A font without tabular figures may ignore this request. Set `font_family` to a monospaced family if the entire label should use fixed-width characters.

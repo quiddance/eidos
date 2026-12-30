@@ -130,6 +130,7 @@ enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EI
  * 27 paint layout container backgrounds inside the WinUI border,
  * 28 preserve disabled CONTENT_BUTTON content opacity on Apple platforms,
  * 29 use macOS labelColor for INPUT, ICON or CONTENT_BUTTON unless foreground is explicit.
+ * 30 keep the normal text foreground for selected ranges in macOS INPUT.
  * Bit 26 clips unless bit 24 requests ellipsis. Clear to restore defaults.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {

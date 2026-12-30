@@ -211,5 +211,46 @@ for (mode, alpha) in [("preserve", CGFloat(1)), ("default", 0.5), ("preserve", 1
   precondition(!action.isEnabled && !action.isAccessibilityEnabled())
   precondition(imageView(in: action) === glyph && glyph.superview?.alphaValue == alpha)
 }
-hidden.contentView = nil
-fields.close()
+// AppKit shares one field editor across both controls in this hidden window.
+MainActor.assumeIsolated {
+  let ordinary = input("ordinary", in: fields.root)!
+  let aligned = retained!
+  precondition(hidden.makeFirstResponder(ordinary))
+  let editor = ordinary.currentEditor() as! NSTextView
+  let defaultInk = editor.selectedTextAttributes[.foregroundColor] as? NSColor
+  let selectionFill = editor.selectedTextAttributes[.backgroundColor] as? NSColor
+  func checkSelectionInk(_ expected: NSColor?) {
+    precondition(editor.selectedTextAttributes[.foregroundColor] as? NSColor == expected)
+    precondition(editor.selectedTextAttributes[.backgroundColor] as? NSColor == selectionFill)
+    precondition(!hidden.isVisible)
+  }
+  precondition(hidden.makeFirstResponder(aligned) && aligned.currentEditor() === editor)
+  checkSelectionInk(nil)
+  editor.setMarkedText("に", selectedRange: NSRange(location: 0, length: 1),
+                       replacementRange: NSRange(location: 1, length: 2))
+  precondition(editor.hasMarkedText())
+  let marked = editor.markedRange()
+  let selection = editor.selectedRange()
+  let composing = editor.string
+  for mode in ["default", "preserve"] {
+    precondition(fields.updateSnapshot(Data(mode.utf8)))
+    _ = fields.sizeThatFits(width: 360)
+    settle()
+    precondition(aligned.currentEditor() === editor && editor.hasMarkedText())
+    precondition(editor.markedRange() == marked && editor.selectedRange() == selection)
+    precondition(editor.string == composing)
+    checkSelectionInk(mode == "default" ? defaultInk : nil)
+  }
+  editor.unmarkText()
+  precondition(hidden.makeFirstResponder(ordinary) && ordinary.currentEditor() === editor)
+  checkSelectionInk(defaultInk)
+  precondition(hidden.makeFirstResponder(aligned))
+  checkSelectionInk(nil)
+  precondition(hidden.makeFirstResponder(nil))
+  checkSelectionInk(defaultInk)
+  precondition(hidden.makeFirstResponder(aligned))
+  checkSelectionInk(nil)
+  fields.close()
+  checkSelectionInk(defaultInk)
+  hidden.contentView = nil
+}

@@ -788,6 +788,9 @@ public final class EidosHost: NSObject {
       #endif
     }
     #if os(macOS)
+      if let field = view as? NativeInput {
+        (field.cell as? NativeInputCell)?.setInheritedSelection(false, for: field)
+      }
       if let field = view as? NSTextField { field.delegate = nil }
       if let control = view as? NSControl {
         control.target = nil
@@ -1537,16 +1540,27 @@ public final class EidosHost: NSObject {
         editor.appearance(font: styledFont(.systemFont(ofSize: 14), scale: false), foreground: has(1) ? color(style.foreground_rgba) : nil)
       }
       if let control = view as? NSControl, let base = defaultFonts[id] {
-        control.font = styledFont(base)
+        let font = styledFont(base)
+        if !(control is NativeInput) || control.font != font { control.font = font }
       }
       let tint: NSColor? = has(1) ? color(style.foreground_rgba) : has(29) ? .labelColor : nil
       if let field = view as? NSTextField {
-        field.textColor = tint ??
-          (field.isEditable ? .textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
+        // Avoid reconfiguring a live input editor on selection-only changes.
+        let input = field is NativeInput
+        let ink = tint ??
+          (field.isEditable ? NSColor.textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
+        if !input || field.textColor != ink { field.textColor = ink }
         let plain = (field as? NativeInput)?.plainInsets != nil
-        field.isBezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
-        field.drawsBackground = field.isEditable && !plain && !has(0)
-        if field.isEditable && !plain { field.backgroundColor = .textBackgroundColor }
+        let bezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
+        if !input || field.isBezeled != bezeled { field.isBezeled = bezeled }
+        let draws = field.isEditable && !plain && !has(0)
+        if !input || field.drawsBackground != draws { field.drawsBackground = draws }
+        if field.isEditable && !plain && (!input || field.backgroundColor != .textBackgroundColor) {
+          field.backgroundColor = .textBackgroundColor
+        }
+      }
+      if kinds[id] == 4, let field = view as? NativeInput {
+        (field.cell as? NativeInputCell)?.setInheritedSelection(has(30), for: field)
       }
       if kinds[id] == 16 { (view as? NSImageView)?.contentTintColor = tint }
       if let button = view as? NSButton {

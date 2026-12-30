@@ -2037,6 +2037,7 @@ macro_rules! style {
     (@assign $style:ident,windows_inner_border_background,$value:expr) => {$style.windows_inner_border_background=$value};
     (@assign $style:ident,apple_preserve_disabled_content,$value:expr) => {$style.apple_preserve_disabled_content=$value};
     (@assign $style:ident,macos_label_foreground,$value:expr) => {$style.macos_label_foreground=$value};
+    (@assign $style:ident,macos_inherit_selection_foreground,$value:expr) => {$style.macos_inherit_selection_foreground=$value};
     (@assign $style:ident,inset_free_text,$value:expr) => {$style.inset_free_text=$value};
     (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
     (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};

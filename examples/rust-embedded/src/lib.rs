@@ -79,7 +79,10 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
             let aligned = ui.input("Subtitle", signal("Sample".to_owned()));
             aligned.plain_input_content_bounds(0, 0);
             aligned.automation_id("aligned");
-            aligned.style(|| style! {macos_label_foreground:true});
+            let inherit = preserve.clone();
+            aligned.style(move || {
+                style! {macos_label_foreground:true, macos_inherit_selection_foreground:inherit.get()}
+            });
             let magnifier = ui.template_icon("inspect", eidos::Icon::Search);
             magnifier.automation_id("decorative.search");
             magnifier
