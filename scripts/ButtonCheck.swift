@@ -1,6 +1,63 @@
 import Foundation
 #if os(macOS)
 import AppKit
+
+// Sample the model layer while NSButton is inside its modal tracking loop.
+// All events stay in this fixture's queue and target an unordered window.
+@MainActor private final class ButtonTrackingProbe: NSObject {
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 96, height: 64),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  let button = NativeButton(frame: NSRect(x: 16, y: 16, width: 24, height: 24))
+  private var samples: [CGColor?] = []
+  private var activations = 0
+  private var reenter = false
+
+  @objc private func activate(_ sender: NSButton) { activations += 1 }
+
+  private func event(_ type: NSEvent.EventType, inside: Bool) -> NSEvent {
+    let point = NSPoint(x: inside ? 12 : 48, y: 12)
+    return NSEvent.mouseEvent(with: type, location: button.convert(point, to: nil),
+      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, eventNumber: samples.count + 1,
+      clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+  }
+
+  @objc private func sample(_ timer: Timer) {
+    samples.append(button.layer?.backgroundColor)
+    let release = samples.count == (reenter ? 3 : 2)
+    if release { timer.invalidate() }
+    NSApp.postEvent(event(release ? .leftMouseUp : .leftMouseDragged,
+      inside: samples.count > 1 && reenter), atStart: true)
+  }
+
+  func run(reenter: Bool) -> Bool {
+    self.reenter = reenter
+    samples.removeAll()
+    activations = 0
+    button.installContent("Action")
+    button.isBordered = false
+    button.target = self
+    button.action = #selector(activate(_:))
+    window.contentView!.addSubview(button)
+    button.setFeedback(hover: .red, pressed: .blue, duration: 0)
+    button.updatePointer(NSPoint(x: 12, y: 12))
+    let timer = Timer(timeInterval: 0.03, target: self, selector: #selector(sample(_:)),
+      userInfo: nil, repeats: true)
+    RunLoop.main.add(timer, forMode: .eventTracking)
+    // A broken tracking loop must also fail if it stops servicing timers.
+    let timeout = DispatchWorkItem {
+      FileHandle.standardError.write(Data("FAIL: button tracking timeout\n".utf8))
+      exit(1)
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: timeout)
+    defer { timeout.cancel(); timer.invalidate() }
+    button.mouseDown(with: event(.leftMouseDown, inside: true))
+    let blue = NSColor.blue.cgColor
+    let expected: [CGColor?] = reenter ? [blue, nil, blue] : [blue, nil]
+    return samples == expected && activations == (reenter ? 1 : 0)
+      && !button.isHighlighted && button.layer?.backgroundColor != blue
+  }
+}
 #else
 import UIKit
 #endif
@@ -99,6 +156,8 @@ import UIKit
   plain.setFeedback(hover: nil, pressed: nil, duration: 0)
   plain.refreshState(pressed: true)
   require(plain.layer?.backgroundColor == nil && plain.decoration?.alphaValue == 0.7)
+  require(ButtonTrackingProbe().run(reenter: false))
+  require(ButtonTrackingProbe().run(reenter: true))
   button.highlight(true)
   #else
   require(button.accessibilityTraits.contains(.button))

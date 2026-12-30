@@ -6,6 +6,14 @@ import Foundation
     override var isHighlighted: Bool {
       didSet { (controlView as? NativeButton)?.refreshState(pressed: isHighlighted) }
     }
+    // AppKit can change the highlight during native tracking without going
+    // through the public isHighlighted setter (including drag-out and reentry).
+    override func highlight(_ flag: Bool, withFrame frame: NSRect, in view: NSView) {
+      super.highlight(flag, withFrame: frame, in: view)
+      if let button = view as? NativeButton, button.hasFeedback {
+        button.refreshState(pressed: flag)
+      }
+    }
     // AppKit normally tracks only the title and image of a borderless button.
     override func hitTest(for event: NSEvent, in frame: NSRect, of view: NSView) -> NSCell.HitResult {
       guard !isBordered, isEnabled else { return super.hitTest(for: event, in: frame, of: view) }
@@ -112,13 +120,22 @@ import Foundation
       refreshState(pressed: isHighlighted)
     }
     override func mouseDown(with event: NSEvent) {
-      trackingPress = feedback != nil
-      super.mouseDown(with: event)
-      trackingPress = false
-      if feedback != nil, let window {
-        inside = containsFeedbackPoint(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+      // Paint before AppKit enters its synchronous tracking loop. The cell
+      // still owns tracking, cancellation and delivery of the native action.
+      trackingPress = hasFeedback && isEnabled && event.type == .leftMouseDown
+        && containsFeedbackPoint(convert(event.locationInWindow, from: nil))
+      if trackingPress {
+        inside = true
+        refreshState(pressed: true)
       }
-      refreshState(pressed: isHighlighted)
+      defer {
+        trackingPress = false
+        if hasFeedback {
+          inside = window.map { containsFeedbackPoint(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        }
+        refreshState(pressed: hasFeedback ? false : isHighlighted)
+      }
+      super.mouseDown(with: event)
     }
     private func updateFill() {
       refreshState(pressed: isHighlighted)
