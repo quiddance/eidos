@@ -19,6 +19,14 @@ private final class ButtonContent: NSView {
   override func accessibilityChildren() -> [Any]? { [] }
 }
 typealias NativeSymbol = NSImageView
+
+private func hideDecorativeSymbol(_ view: NSImageView) {
+  // AppKit may expose the image cell directly in the window's AX children.
+  view.setAccessibilityElement(false)
+  view.setAccessibilityChildren([])
+  view.cell?.setAccessibilityElement(false)
+  view.refusesFirstResponder = true
+}
 #else
 import UIKit
 typealias NativeSymbol = UIImageView
@@ -56,8 +64,13 @@ func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = 
     view.image = template ?? NSImage(
       systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown
-    view.setAccessibilityElement(!label.isEmpty)
-    if !label.isEmpty { view.setAccessibilityLabel(label) }
+    if label.isEmpty {
+      hideDecorativeSymbol(view)
+    } else {
+      view.setAccessibilityElement(true)
+      view.setAccessibilityLabel(label)
+      view.cell?.setAccessibilityLabel(label)
+    }
   #else
     let view = UIImageView(image: template ?? UIImage(systemName: symbol))
     view.contentMode = .scaleAspectFit
@@ -111,7 +124,11 @@ extension EidosHost {
     decorationOwners[id] = owner
     if kinds[id] == 2 { hideDecorativeText(id) }
     #if os(macOS)
-      views[id]?.setAccessibilityElement(false)
+      if kinds[id] == 16, let symbol = views[id] as? NSImageView {
+        hideDecorativeSymbol(symbol)
+      } else {
+        views[id]?.setAccessibilityElement(false)
+      }
       if let content = (views[owner] as? NativeButton)?.decoration as? ButtonContent,
         content.updateForeground == nil {
         content.updateForeground = { [weak self] in

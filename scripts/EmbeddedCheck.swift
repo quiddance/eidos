@@ -153,10 +153,12 @@ for width: CGFloat in [360, 276, 360] {
   precondition(aligned.hitTest(NSPoint(x: plain.frame.midX, y: aligned.frame.midY)) != nil)
   precondition(aligned.isEditable && aligned.stringValue == "Sample")
 }
-func imageView(in view: NSView) -> NSImageView? {
-  if let image = view as? NSImageView { return image }
+func imageView(_ id: String? = nil, in view: NSView) -> NSImageView? {
+  if let image = view as? NSImageView, id == nil || image.accessibilityIdentifier() == id {
+    return image
+  }
   for child in view.subviews {
-    if let image = imageView(in: child) { return image }
+    if let image = imageView(id, in: child) { return image }
   }
   return nil
 }
@@ -165,10 +167,49 @@ let glyph = imageView(in: action)!
 precondition(glyph.image?.isTemplate == true && glyph.image?.size == artwork.size)
 precondition(!glyph.isAccessibilityElement() && action.accessibilityLabel() == "Inspect")
 precondition(retained?.textColor == NSColor.labelColor && glyph.contentTintColor == NSColor.labelColor)
+// A window can expose a control's cell directly, bypassing its view.
+@MainActor func checkImagePeers(_ window: NSWindow, _ decorative: [NSImageView],
+                               _ named: NSImageView, _ button: NSButton) {
+  var seen = Set<ObjectIdentifier>()
+  var labels = Set<String>()
+  func visit(_ node: AnyObject) {
+    guard seen.insert(ObjectIdentifier(node)).inserted else { return }
+    for image in decorative {
+      precondition(node !== image && node !== image.cell, "Decorative image exposed to accessibility")
+    }
+    guard let peer = node as? NSAccessibilityProtocol else { return }
+    if let label = peer.accessibilityLabel() { labels.insert(label) }
+    for child in NSAccessibility.unignoredChildren(from: peer.accessibilityChildren() ?? []) {
+      visit(child as AnyObject)
+    }
+  }
+  visit(window)
+  for image in decorative {
+    precondition(image.cell is NSImageCell && !image.isAccessibilityElement())
+    precondition(!image.acceptsFirstResponder && !image.canBecomeKeyView)
+  }
+  for control: NSControl in [named, button] {
+    precondition(seen.contains(ObjectIdentifier(control)) || seen.contains(ObjectIdentifier(control.cell!)))
+  }
+  precondition(labels.contains("Search tools") && labels.contains("Inspect"))
+}
+let boundsSize = fields.sizeThatFits(width: 360)
+let hidden = NSWindow(contentRect: NSRect(origin: .zero, size: boundsSize),
+                      styleMask: [.titled], backing: .buffered, defer: false)
+hidden.contentView = fields.root
+fields.root.setFrameSize(boundsSize)
+let magnifier = imageView("decorative.search", in: fields.root)!
+let named = imageView("named.search", in: fields.root)!
+precondition(magnifier.image?.isTemplate == true && magnifier.frame.size == artwork.size)
+precondition(abs(magnifier.alphaValue - 0.8) < 0.001 && magnifier.contentTintColor == NSColor.labelColor)
 for (mode, alpha) in [("preserve", CGFloat(1)), ("default", 0.5), ("preserve", 1)] {
   precondition(fields.updateSnapshot(Data(mode.utf8)))
   _ = fields.sizeThatFits(width: 360)
+  settle()
+  precondition(!hidden.isVisible)
+  MainActor.assumeIsolated { checkImagePeers(hidden, [magnifier, glyph], named, action) }
   precondition(!action.isEnabled && !action.isAccessibilityEnabled())
   precondition(imageView(in: action) === glyph && glyph.superview?.alphaValue == alpha)
 }
+hidden.contentView = nil
 fields.close()

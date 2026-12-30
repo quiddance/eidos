@@ -80,6 +80,13 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
             aligned.plain_input_content_bounds(0, 0);
             aligned.automation_id("aligned");
             aligned.style(|| style! {macos_label_foreground:true});
+            let magnifier = ui.template_icon("inspect", eidos::Icon::Search);
+            magnifier.automation_id("decorative.search");
+            magnifier
+                .style(|| style! {width:16, height:16, opacity:0.8, macos_label_foreground:true});
+            let named = ui.labeled_icon(eidos::Icon::Search, "Search tools");
+            named.automation_id("named.search");
+            named.style(|| style! {width:16, height:16});
             let action = ui.button_content(
                 "Inspect",
                 || {},
