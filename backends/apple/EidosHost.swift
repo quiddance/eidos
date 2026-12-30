@@ -1343,6 +1343,7 @@ public final class EidosHost: NSObject {
   func hideDecorativeText(_ id: UInt32) {
     guard kinds[id] == 2, let view = views[id] else { return }
     #if os(macOS)
+      (view as? NativeTextLabel)?.decorative = true
       // AppKit may expose the text cell directly in the window's AX children.
       view.setAccessibilityElement(false)
       view.setAccessibilityChildren([])

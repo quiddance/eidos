@@ -14,6 +14,14 @@
       }
     }
 
+    var decorative = false {
+      didSet {
+        guard decorative != oldValue, insetFree else { return }
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+      }
+    }
+
     private struct Line {
       let text: String
       let font: NSFont
@@ -48,8 +56,13 @@
       return result
     }
 
-    override var intrinsicContentSize: NSSize { insetFree ? line().size : super.intrinsicContentSize }
-    override var fittingSize: NSSize { insetFree ? line().size : super.fittingSize }
+    override var intrinsicContentSize: NSSize {
+      guard insetFree else { return super.intrinsicContentSize }
+      var size = line().size
+      if !decorative { size.height = super.intrinsicContentSize.height }
+      return size
+    }
+    override var fittingSize: NSSize { insetFree ? intrinsicContentSize : super.fittingSize }
 
     override func draw(_ dirtyRect: NSRect) {
       guard insetFree else { return super.draw(dirtyRect) }
@@ -72,7 +85,9 @@
       context.setFillColor((isEnabled ? textColor ?? .labelColor : .disabledControlTextColor).cgColor)
       let flush = userInterfaceLayoutDirection == .rightToLeft ? 1.0 : 0.0
       let offset = CTLineGetPenOffsetForFlush(shaped, flush, bounds.width)
-      context.textPosition = CGPoint(x: bounds.minX + offset, y: bounds.midY - value.baseline)
+      // Decorative glyphs center in their slot. Text follows the native cell baseline.
+      let baseline = decorative ? bounds.midY - value.baseline : bounds.maxY - firstBaselineOffsetFromTop
+      context.textPosition = CGPoint(x: bounds.minX + offset, y: baseline)
       CTLineDraw(shaped, context)
     }
   }

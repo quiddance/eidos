@@ -48,6 +48,13 @@ func checkLabelAdvance(_ field: NSTextField) {
   let line = CTLineCreateWithAttributedString(
     NSAttributedString(string: field.stringValue, attributes: [.font: field.font!]))
   let advance = ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
+  let reference = NSTextField(labelWithString: field.stringValue)
+  reference.font = field.font
+  reference.maximumNumberOfLines = 1
+  reference.lineBreakMode = field.lineBreakMode
+  reference.frame.size = reference.fittingSize
+  precondition(field.fittingSize.height == reference.intrinsicContentSize.height)
+  precondition(abs(field.firstBaselineOffsetFromTop - reference.firstBaselineOffsetFromTop) < 0.01)
   precondition(abs(field.frame.width - CGFloat(advance)) < 0.01,
                "label width includes space outside the typographic advance")
 }

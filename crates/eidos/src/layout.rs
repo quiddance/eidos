@@ -678,6 +678,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn max_content_grid_tracks_keep_measured_labels_when_fraction_collapses() {
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        for (width, cap, remaining, label_width) in [(360., 96., 184., 50.), (144., 40., 0., 40.)] {
+            let mut ui = fixture();
+            let mut ids = Vec::new();
+            ui.grid(
+                style! {
+                    width:width, gap_x:4,
+                    grid_columns:vec![intrinsic, GridTrack::fraction(1.), intrinsic, GridTrack::points(64.)]
+                },
+                |ui| {
+                    ids.push(ui.text(|| "Leading".into()).id);
+                    ids.push(ui.row(style! {min_width:0, justify_self:Align::Stretch}, |_| {}).id);
+                    let label = ui.text(|| "Status".into());
+                    label.style(move || style! {character_ellipsis:true, max_width:cap});
+                    ids.push(label.id);
+                    ids.push(ui.text(|| "Actions".into()).id);
+                },
+            );
+            let f = frames(&mut ui, width, 46.);
+            near(f[&ids[0]].width, 50.);
+            near(f[&ids[1]].width, remaining);
+            near(f[&ids[2]].width, label_width);
+            near(f[&ids[3]].x, 50. + remaining + label_width + 12.);
+        }
+    }
+    #[test]
     fn short_native_actions_respect_touch_minimums_and_explicit_constraints() {
         for target in [44., 48.] {
             let mut layout = taffy::Style::default();

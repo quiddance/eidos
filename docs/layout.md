@@ -46,6 +46,17 @@ fn summary(ui: &mut Ui) {
 
 `GridTrack::points(n)` fixes a track's size. `GridTrack::fraction(n)` shares remaining space according to its weight, with a zero minimum so intrinsic content cannot force the track wider. `GridTrack::default()` uses automatic sizing. `GridTrack::minmax(min, max)` accepts `TrackSize::Auto`, `MinContent`, `MaxContent` or `Points`. `Fraction` is also allowed as the maximum. A fractional minimum is invalid.
 
+For a toolbar with a flexible editor between two single-line labels, give both labels a max-content track. This reserves each label’s measured width up to its `max_width` before the editor takes the remaining space.
+
+```rust
+use eidos::{GridTrack, TrackSize};
+
+let label = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+let columns = vec![label, GridTrack::fraction(1.), label];
+```
+
+Pass `columns` as `grid_columns`. The middle track can shrink to zero. If the labels, gaps and padding alone exceed the available width, the grid overflows. At narrow widths, reduce the label cap or hide optional content.
+
 `GridPlacement::span(n)` lets auto placement choose the starting line. `GridPlacement::at(start, span)` selects a one-based line. Apply placements through `grid_column` and `grid_row` on the child. Spans must be positive and fit within Taffy's signed 16-bit grid-line range, as must explicit track counts.
 
 `grid_flow` selects `GridFlow::Row`, `Column`, `RowDense` or `ColumnDense`. Dense placement fills earlier gaps and can change visual order. Declaration and accessibility order remain unchanged. `grid_auto_column` and `grid_auto_row` size implicit tracks. Grid children use `align` and `align_self` vertically, and `justify_items` and `justify_self` horizontally.
