@@ -33,7 +33,8 @@ enum Property : uint32_t {
   SecondaryText = 1u << 22,
   FocusBorder = 1u << 23,
   CharacterEllipsis = 1u << 24,
-  SecondaryPlaceholder = 1u << 25
+  SecondaryPlaceholder = 1u << 25,
+  InsetFreeText = 1u << 26
 };
 inline winrt::Windows::UI::Color unpackColor(uint32_t rgba) {
   return {uint8_t(rgba), uint8_t(rgba >> 24), uint8_t(rgba >> 16),
@@ -465,11 +466,19 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   if (node.kind == EIDOS_UI_INPUT && !node.placeholderOverride &&
       (changed & SecondaryPlaceholder))
     secondaryPlaceholder(node, value.mask & SecondaryPlaceholder);
-  if (node.kind == EIDOS_UI_TEXT && (changed & CharacterEllipsis)) {
+  if (node.kind == EIDOS_UI_TEXT && (changed & (CharacterEllipsis | InsetFreeText))) {
     auto label = node.view.as<controls::TextBlock>();
-    if (value.mask & CharacterEllipsis) {
+    if (changed & InsetFreeText) {
+      if (value.mask & InsetFreeText)
+        label.Padding(xaml::Thickness{});
+      else
+        label.ClearValue(controls::TextBlock::PaddingProperty());
+    }
+    if (value.mask & (CharacterEllipsis | InsetFreeText)) {
       label.TextWrapping(xaml::TextWrapping::NoWrap);
-      label.TextTrimming(xaml::TextTrimming::CharacterEllipsis);
+      label.TextTrimming(value.mask & CharacterEllipsis
+                             ? xaml::TextTrimming::CharacterEllipsis
+                             : xaml::TextTrimming::Clip);
       label.MaxLines(1);
     } else {
       label.TextWrapping(xaml::TextWrapping::Wrap);

@@ -69,6 +69,7 @@ let glyph = ui.decorative_text(|| "\u{e721}".into());
 glyph.style(|| eidos::style! {
     font_family: "ms-appx:///Icons.ttf#Example Icons",
     font_size: 14,
+    inset_free_text: true,
     secondary_text: true
 });
 ```
@@ -121,7 +122,7 @@ fn query_bar(ui: &mut Ui) {
     let count = ui.text(move || format!("{} / 30", visible.get()));
     count.style(|| style! {
         font_size: 12, font_weight: 500, tabular_digits: true,
-        secondary_text: true, character_ellipsis: true, max_width: 80
+        secondary_text: true, inset_free_text: true, character_ellipsis: true, max_width: 80
     });
     count.text_accessible_label(move || format!("Match {} of 30", matches.get()));
 }
@@ -147,6 +148,8 @@ field.style(move || eidos::Style {
 ```
 
 Set `tint` to `None` to return to the secondary color in this example. Without `secondary_placeholder`, clearing the override restores the native default. A zero alpha makes the hint transparent. It does not clear the override. In high contrast, Apple and WinUI use the system foreground. Android listens for contrast changes on Android 14 and later. GTK detects common high-contrast theme names. If a GTK theme or version does not expose the placeholder child, the native hint keeps its theme color.
+
+Use `inset_free_text: true` on `ui.text` or `ui.decorative_text` when you want a single line without native label padding. On macOS, the natural width is the font’s typographic advance rounded up to a whole point. The font’s side bearings and your layout gaps still apply. Leave room for glyphs that extend beyond their advance, since the label clips at its bounds. The setting preserves the label’s accessibility behavior.
 
 `character_ellipsis` keeps a text label on one line and trims its end when the available width is too small. Give it a width constraint such as `max_width` or let the parent constrain it. The signal and spoken label keep their full strings. The native control decides how many characters fit and restores the text when the available width grows.
 

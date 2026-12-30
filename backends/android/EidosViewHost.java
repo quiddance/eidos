@@ -371,6 +371,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   private static final class Node {
     View view;
     NativeButton owner;
+    boolean insetFree, defaultFontPadding;
     boolean explicitTint, semanticTint, focusBorder, textProbed, ellipsis, secondaryPlaceholder;
     ColorStateList defaultHints;
     Integer placeholderColor;
@@ -877,6 +878,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       node.right = node.view.getPaddingRight();
       node.bottom = node.view.getPaddingBottom();
       if (node.view instanceof TextView) {
+        node.defaultFontPadding = ((TextView)node.view).getIncludeFontPadding();
         node.textColors = ((TextView)node.view).getTextColors();
         node.defaultTypeface = ((TextView)node.view).getTypeface();
         if (kind == 2) node.defaultFontFeatures = ((TextView)node.view).getFontFeatureSettings();
@@ -1139,7 +1141,10 @@ public final class EidosViewHost extends MutableContextWrapper {
     if (n.kind == 3)
       ((Button)n.view).setGravity(leading || trailing
           ? (trailing ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL : n.defaultGravity);
-    if (n.plainInsets != null)
+    boolean insetFree = n.kind == 2 && (mask & (1 << 26)) != 0;
+    if (insetFree)
+      n.view.setPadding(0, 0, 0, 0);
+    else if (n.plainInsets != null)
       n.applyInsets();
     else if (trailing)
       n.view.setPaddingRelative(n.left, n.top, Math.round(12 * density), n.bottom);
@@ -1194,8 +1199,10 @@ public final class EidosViewHost extends MutableContextWrapper {
       }
       if (n.kind == 2) {
         boolean ellipsis = (mask & (1 << 24)) != 0;
-        if (n.ellipsis != ellipsis) {
-          field.setMaxLines(ellipsis ? 1 : Integer.MAX_VALUE);
+        if (n.ellipsis != ellipsis || n.insetFree != insetFree) {
+          field.setIncludeFontPadding(!insetFree && n.defaultFontPadding);
+          field.setMaxLines(ellipsis || insetFree ? 1 : Integer.MAX_VALUE);
+          n.insetFree = insetFree;
           field.setEllipsize(ellipsis ? TextUtils.TruncateAt.END : null);
           n.ellipsis = ellipsis;
         }

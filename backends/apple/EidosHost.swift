@@ -520,7 +520,7 @@ public final class EidosHost: NSObject {
       case 16: view = makeSymbol(text, label: label)
       case 9: view = makeExtension(command)
       case 2:
-        let field = NSTextField(labelWithString: text)
+        let field = NativeTextLabel(labelWithString: text)
         field.lineBreakMode = .byWordWrapping
         field.maximumNumberOfLines = 0
         view = field
@@ -1414,17 +1414,18 @@ public final class EidosHost: NSObject {
     else if let previous, previous.mask & (1 << 23) != 0 { focusBorders.remove(id) }
     let secondary = has(22) && kinds[id] == 2
     let changed = style.mask ^ (previous?.mask ?? 0)
-    if changed & (1 << 24) != 0, kinds[id] == 2 {
+    if changed & ((1 << 24) | (1 << 26)) != 0, kinds[id] == 2 {
       // Leave the complete string and any explicit accessibility name intact.
       #if os(macOS)
-        if let label = view as? NSTextField {
-          label.maximumNumberOfLines = has(24) ? 1 : 0
-          label.lineBreakMode = has(24) ? .byTruncatingTail : .byWordWrapping
+        if let label = view as? NativeTextLabel {
+          label.insetFree = has(26)
+          label.maximumNumberOfLines = has(24) || has(26) ? 1 : 0
+          label.lineBreakMode = has(24) ? .byTruncatingTail : (has(26) ? .byClipping : .byWordWrapping)
         }
       #else
         if let label = view as? UILabel {
-          label.numberOfLines = has(24) ? 1 : 0
-          label.lineBreakMode = .byTruncatingTail // UILabel default, including multiline labels.
+          label.numberOfLines = has(24) || has(26) ? 1 : 0
+          label.lineBreakMode = has(26) && !has(24) ? .byClipping : .byTruncatingTail
         }
       #endif
     }

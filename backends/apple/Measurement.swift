@@ -1,4 +1,82 @@
-#if !os(macOS)
+#if os(macOS)
+  import AppKit
+  import CoreText
+
+  // Keep the native label cell for accessibility. Only the opt-in single line
+  // bypasses the cell's horizontal padding, in both layout and drawing.
+  final class NativeTextLabel: NSTextField {
+    var insetFree = false {
+      didSet {
+        guard insetFree != oldValue else { return }
+        cached = nil
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+      }
+    }
+
+    private struct Line {
+      let text: String
+      let font: NSFont
+      let shaped: CTLine
+      let size: NSSize
+      let baseline: CGFloat
+    }
+    private var cached: Line?
+
+    private func shape(_ text: String, font: NSFont) -> CTLine {
+      CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+        .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+      ]))
+    }
+
+    private func line() -> Line {
+      let text = stringValue
+      let font = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+      if let cached, cached.font == font, cached.text == text { return cached }
+      let shaped = shape(text, font: font)
+      var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+      let width = CTLineGetTypographicBounds(shaped, &ascent, &descent, &leading)
+      if text.isEmpty {
+        ascent = font.ascender
+        descent = -font.descender
+        leading = font.leading
+      }
+      let result = Line(text: text, font: font, shaped: shaped,
+        size: NSSize(width: ceil(width), height: ceil(ascent + descent + leading)),
+        baseline: (ascent - descent) / 2)
+      cached = result
+      return result
+    }
+
+    override var intrinsicContentSize: NSSize { insetFree ? line().size : super.intrinsicContentSize }
+    override var fittingSize: NSSize { insetFree ? line().size : super.fittingSize }
+
+    override func draw(_ dirtyRect: NSRect) {
+      guard insetFree else { return super.draw(dirtyRect) }
+      guard let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
+      let value = line()
+      var shaped = value.shaped
+      if lineBreakMode == .byTruncatingTail, value.size.width > bounds.width {
+        let token = shape("…", font: value.font)
+        guard let truncated = CTLineCreateTruncatedLine(shaped, bounds.width, .end, token) else { return }
+        shaped = truncated
+      }
+      context.saveGState()
+      defer { context.restoreGState() }
+      context.clip(to: bounds)
+      if isFlipped {
+        context.translateBy(x: 0, y: bounds.minY + bounds.maxY)
+        context.scaleBy(x: 1, y: -1)
+      }
+      context.textMatrix = .identity
+      context.setFillColor((isEnabled ? textColor ?? .labelColor : .disabledControlTextColor).cgColor)
+      let flush = userInterfaceLayoutDirection == .rightToLeft ? 1.0 : 0.0
+      let offset = CTLineGetPenOffsetForFlush(shaped, flush, bounds.width)
+      context.textPosition = CGPoint(x: bounds.minX + offset, y: bounds.midY - value.baseline)
+      CTLineDraw(shaped, context)
+    }
+  }
+#else
   import UIKit
 
   struct LabelMeasurementKey: Hashable {

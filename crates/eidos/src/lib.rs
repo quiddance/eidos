@@ -1350,6 +1350,7 @@ impl Element {
                             | (1 << 21)
                             | (1 << 24)
                             | (1 << 25)
+                            | (1 << 26)
                             | (1 << 14)
                             | (0b1111 << 15)
                             | if cfg!(target_os = "macos") { 1 << 9 } else { 0 };
@@ -2016,6 +2017,7 @@ macro_rules! style {
     (@assign $style:ident,button_trailing,$value:expr) => {$style.button_trailing=$value};
     (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
     (@assign $style:ident,secondary_text,$value:expr) => {$style.secondary_text=$value};
+    (@assign $style:ident,inset_free_text,$value:expr) => {$style.inset_free_text=$value};
     (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
     (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};
     (@assign $style:ident,secondary_placeholder,$value:expr) => {$style.secondary_placeholder=$value};

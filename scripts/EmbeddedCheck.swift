@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import EidosHost
 
 @_silgen_name("details_create") func detailsCreate() -> OpaquePointer?
@@ -43,11 +44,20 @@ for root in [a.root, b.root] {
 }
 let heading = label("Overview", in: a.root)!
 let headingCell = heading.cell!
+func checkLabelAdvance(_ field: NSTextField) {
+  let line = CTLineCreateWithAttributedString(
+    NSAttributedString(string: field.stringValue, attributes: [.font: field.font!]))
+  let advance = ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
+  precondition(abs(field.frame.width - CGFloat(advance)) < 0.01,
+               "label width includes space outside the typographic advance")
+}
+checkLabelAdvance(heading)
 let defaultLabel = headingCell.accessibilityLabel()
 let text = Data(String(repeating: "A wrapping label with several words. ", count: 6).utf8)
 precondition(a.updateSnapshot(text))
 let wide = a.sizeThatFits(width: 480)
 // AppKit can expose the cell itself as the static text accessibility peer.
+checkLabelAdvance(heading)
 precondition(heading.stringValue == "Overview" && heading.cell === headingCell)
 precondition(heading.accessibilityLabel() == "Overview, message available")
 precondition(headingCell.accessibilityLabel() == "Overview, message available")

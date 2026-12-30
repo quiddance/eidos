@@ -122,7 +122,8 @@ enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EI
  * 22 secondary foreground for TEXT, 23 system focus border for layout
  * containers (column, row, stack). The caller supplies the border width.
  * 24 single-line trailing character ellipsis on TEXT (keep the full value),
- * 25 secondary placeholder on INPUT. Clearing a bit restores the default.
+ * 25 secondary placeholder on INPUT, 26 inset-free single-line TEXT.
+ * Bit 26 clips unless bit 24 requests ellipsis. Clear to restore defaults.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {
   uint32_t mask, background_rgba, foreground_rgba, border_rgba;

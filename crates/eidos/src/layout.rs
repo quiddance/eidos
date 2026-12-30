@@ -284,6 +284,9 @@ pub struct Style {
     pub focus_border: bool,
     /// Display text on one line, trimming the end with an ellipsis when constrained.
     pub character_ellipsis: bool,
+    /// Lay out one line of text without extra native label padding.
+    /// Use character_ellipsis to truncate instead of clipping.
+    pub inset_free_text: bool,
     /// Show the input label as a placeholder in the native secondary color.
     pub secondary_placeholder: bool,
     /// Override a regular input’s placeholder color in standard contrast.
@@ -416,6 +419,7 @@ impl Style {
             self.focus_border && self.border_color.is_none(),
             self.character_ellipsis,
             self.secondary_placeholder,
+            self.inset_free_text,
         ];
         let mask = values
             .into_iter()
@@ -869,6 +873,54 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn inset_free_labels_remeasure_on_mode_changes_and_keep_identity() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let mode = signal((false, false));
+        let label = ui.text(|| "1 of 20".into());
+        label.text_accessible_label(|| "First of twenty".into());
+        let read = mode.clone();
+        label.style(move || {
+            let (tight, tail) = read.get();
+            style! {inset_free_text:tight,character_ellipsis:tail,tabular_digits:true}
+        });
+        drain(&mut ui);
+        intrinsic(&mut ui, 200., &metrics);
+        for state in [(true, false), (true, true), (false, true), (false, false)] {
+            let before = metrics.calls.get();
+            mode.set(state);
+            drain(&mut ui);
+            intrinsic(&mut ui, 200., &metrics);
+            assert!(metrics.calls.get() > before);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.op, c.id), (5, label.id));
+            assert_eq!(
+                c.appearance.mask,
+                (1 << 21) | (u32::from(state.0) << 26) | (u32::from(state.1) << 24)
+            );
+            assert_eq!(inner.nodes[&label.id].text, "1 of 20");
+        }
+    }
+
+    #[test]
+    fn inset_free_decorations_are_noninteractive_and_keep_explicit_bounds() {
+        let mut ui = fixture();
+        let glyph = ui.decorative_text(|| "◆".into());
+        glyph.style(|| style! {inset_free_text:true,width:18,height:18,shrink:0});
+        glyph.request_focus();
+        let layout = frames(&mut ui, 120., 48.);
+        let frame = layout[&glyph.id];
+        assert_eq!((frame.width, frame.height), (18., 18.));
+        let inner = ui.inner.borrow();
+        assert!(inner.nodes[&glyph.id].decorative);
+        assert_eq!(inner.nodes[&glyph.id].appearance.mask, 1 << 26);
+        assert!(!inner.outgoing.iter().any(|c| c.op == 13));
     }
 
     #[test]

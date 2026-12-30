@@ -200,7 +200,7 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
                        NULL, NULL);
   }
   if (node->kind == EIDOS_UI_TEXT && width >= 0 &&
-      gtk_label_get_ellipsize(GTK_LABEL(widget)) == PANGO_ELLIPSIZE_END)
+      gtk_label_get_single_line_mode(GTK_LABEL(widget)))
     return (EidosUiSize){MIN(width, w), v};
   return (EidosUiSize){w, v};
 }
@@ -862,11 +862,14 @@ static void appearance(Node *n, const EidosAppearance *a) {
     n->secondary_placeholder = (a->mask & (1u << 25)) != 0;
     sync_placeholder(n);
   }
+  gboolean inset_free = n->kind == EIDOS_UI_TEXT && (a->mask & (1u << 26));
   if (n->kind == EIDOS_UI_TEXT) {
     GtkLabel *label = GTK_LABEL(n->widget);
     gboolean ellipsis = !!(a->mask & (1u << 24));
-    gtk_label_set_wrap(label, !ellipsis);
-    gtk_label_set_single_line_mode(label, ellipsis);
+    if (inset_free)
+      g_string_append(css, "padding:0;");
+    gtk_label_set_wrap(label, !(ellipsis || inset_free));
+    gtk_label_set_single_line_mode(label, ellipsis || inset_free);
     gtk_label_set_ellipsize(label, ellipsis ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
     if ((a->mask & (1u << 20)) && !(a->mask & 2))
       gtk_widget_add_css_class(n->widget, "error");
@@ -959,7 +962,7 @@ static void appearance(Node *n, const EidosAppearance *a) {
   n->disabled = (a->mask & 128) && !a->enabled;
   gtk_widget_set_sensitive(n->widget, !n->disabled && !n->blocked);
   gtk_widget_set_overflow(n->widget,
-                          a->mask & 32 ? GTK_OVERFLOW_HIDDEN : n->overflow);
+                          (a->mask & 32) || inset_free ? GTK_OVERFLOW_HIDDEN : n->overflow);
 }
 static void node_free(gpointer pointer) {
   Node *n = pointer;

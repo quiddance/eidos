@@ -1,4 +1,4 @@
-use eidos::{signal, ui, Ui};
+use eidos::{signal, style, ui, Align, Ui};
 
 fn details(title: &'static str) -> Ui {
     let mut ui = Ui::new(title, "dev.eidos.embedded", 360., 160.);
@@ -19,6 +19,9 @@ fn details(title: &'static str) -> Ui {
         column(padding: 12, gap: 8) {
             rust {
                 let heading = ui.text(move || title.to_owned());
+                heading.style(|| style! {
+                    inset_free_text:true, character_ellipsis:true, align_self:Align::Start
+                });
                 heading.text_accessible_label(move || {
                     if status.get().is_empty() {
                         String::new()
