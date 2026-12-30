@@ -274,6 +274,30 @@ const SECURE_INPUT: u32 = 12;
 const OTP_INPUT: u32 = 13;
 const OTP_DISPLAY: u32 = 14;
 
+/// Modifier keys held at submission. Software keyboards may supply none.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SubmitModifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+impl SubmitModifiers {
+    fn decode(bits: u8) -> Self {
+        Self {
+            shift: bits & 1 != 0,
+            control: bits & 2 != 0,
+            alt: bits & 4 != 0,
+            command: bits & 8 != 0,
+        }
+    }
+}
+type SubmitAction = Rc<RefCell<dyn FnMut(SubmitModifiers)>>;
+struct CommittedEdit {
+    before: Option<String>,
+    callback: Box<dyn FnMut(String)>,
+}
+
 type Action = Rc<RefCell<dyn FnMut()>>;
 #[derive(Clone)]
 enum ControlBinding {
@@ -284,7 +308,8 @@ enum ControlBinding {
     Number(Rc<number::NumberBinding>),
     Input {
         value: Signal<String>,
-        submit: Option<Action>,
+        submit: Option<SubmitAction>,
+        committed: Option<Rc<RefCell<CommittedEdit>>>,
         groups: u32,
     },
     Toggle(Rc<RefCell<dyn FnMut(bool)>>),
@@ -884,6 +909,7 @@ impl Ui {
                 ControlBinding::Input {
                     value: value.clone(),
                     submit: None,
+                    committed: None,
                     groups,
                 }
             }),
@@ -1120,7 +1146,63 @@ impl Element {
     ///
     /// Panics if the mounted element is not a single-line field.
     #[track_caller]
-    pub fn on_submit(&self, action: impl FnMut() + 'static) {
+    pub fn on_submit(&self, mut action: impl FnMut() + 'static) {
+        self.on_submit_with_modifiers(move |_| action());
+    }
+
+    /// Sets a stable identifier on the native automation peer. This leaves the spoken name intact.
+    pub fn automation_id(&self, identifier: impl Into<String>) {
+        let identifier = identifier.into();
+        assert!(
+            !identifier.trim().is_empty()
+                && identifier.len() <= 256
+                && !identifier.chars().any(char::is_control),
+            "invalid automation identifier"
+        );
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        let kind = node.kind;
+        inner.pending.push(OwnedCommand {
+            op: 45,
+            id: self.id,
+            kind,
+            text: identifier.into_bytes(),
+            ..Default::default()
+        });
+    }
+
+    /// Receives completed user edits on input and search fields. The bound signal
+    /// still follows marked text. Setting the signal does not invoke this callback.
+    pub fn on_committed_edit(&self, action: impl FnMut(String) + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get_mut(&self.id) else {
+            return;
+        };
+        assert!(
+            matches!(node.kind, 4 | 17),
+            "expected an input or search field"
+        );
+        let Some(ControlBinding::Input { committed, .. }) = &mut node.binding else {
+            unreachable!()
+        };
+        let previous = committed.replace(Rc::new(RefCell::new(CommittedEdit {
+            before: None,
+            callback: Box::new(action),
+        })));
+        drop(inner);
+        drop(previous);
+    }
+
+    /// Replaces any previous submit handler, including one set by `on_submit`.
+    pub fn on_submit_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
@@ -1432,7 +1514,7 @@ pub unsafe extern "C" fn eidos_ui_event(
         if matches!(kind, 5 | 6) {
             return overlay::event(ui, id, kind, text, checked);
         }
-        if ui.inner.borrow().blocked(id) {
+        if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
         }
         if kind == 7 {
@@ -1456,11 +1538,11 @@ pub unsafe extern "C" fn eidos_ui_event(
         };
         match (handler, kind) {
             (ControlBinding::Click(clicked, _), 0) => clicked.borrow_mut()(),
-            (ControlBinding::Number(binding), 3) if text.len == 0 && checked == 0 => {
+            (ControlBinding::Number(binding), 3) if text.len == 0 && checked <= 15 => {
                 (binding.commit)();
                 let submit = binding.submit.borrow().clone();
                 if let Some(action) = submit {
-                    action.borrow_mut()();
+                    action.borrow_mut()(SubmitModifiers::decode(checked));
                 }
             }
             (binding @ (ControlBinding::Input { .. } | ControlBinding::Number(_)), 1) => {
@@ -1478,11 +1560,39 @@ pub unsafe extern "C" fn eidos_ui_event(
                 let text = std::str::from_utf8(bytes).map_err(|_| "input is not UTF-8")?;
                 match binding {
                     ControlBinding::Number(binding) => (binding.edit)(text),
-                    ControlBinding::Input { value, groups, .. } => {
+                    ControlBinding::Input {
+                        value,
+                        groups,
+                        committed,
+                        ..
+                    } => {
                         if !otp::accepts(groups, bytes) {
                             return Err("invalid OTP edit".into());
                         }
-                        value.set(text.into())
+                        if checked > 2 {
+                            return Err("invalid edit phase".into());
+                        }
+                        if let Some(observer) = committed {
+                            let notify = {
+                                let mut edit = observer.borrow_mut();
+                                if checked == 1 {
+                                    edit.before.get_or_insert_with(|| value.get());
+                                    false
+                                } else if let Some(before) = edit.before.take() {
+                                    before != text
+                                } else if checked == 2 {
+                                    return Ok(());
+                                } else {
+                                    value.with(|old| old != text)
+                                }
+                            };
+                            value.set(text.into());
+                            if notify && ui.inner.borrow().nodes.contains_key(&id) {
+                                (observer.borrow_mut().callback)(text.to_owned());
+                            }
+                        } else if checked != 2 {
+                            value.set(text.into());
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -1493,10 +1603,16 @@ pub unsafe extern "C" fn eidos_ui_event(
             (
                 ControlBinding::Input {
                     submit: Some(submit),
+                    committed,
                     ..
                 },
                 3,
-            ) if text.len == 0 && checked == 0 => submit.borrow_mut()(),
+            ) if text.len == 0 && checked <= 15 => {
+                if committed.is_some_and(|edit| edit.borrow().before.is_some()) {
+                    return Ok(());
+                }
+                submit.borrow_mut()(SubmitModifiers::decode(checked))
+            }
             _ => return Err("invalid event for control".into()),
         };
         Ok(())
@@ -2086,6 +2202,151 @@ mod tests {
             assert!(value.get().is_empty());
             field.style(|| style! { enabled: false });
             assert_eq!(submit(&mut ui), 0);
+        }
+    }
+
+    #[test]
+    fn committed_edits_separate_preedit_from_submit_and_snapshots() {
+        for search in [false, true] {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            let value = signal(String::new());
+            let field = if search {
+                ui.search_field("Search", value.clone())
+            } else {
+                ui.input("Search", value.clone())
+            };
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let edits = commits.clone();
+            field.on_committed_edit(move |text| edits.borrow_mut().push(text));
+            let submissions = Rc::new(RefCell::new(Vec::new()));
+            let log = submissions.clone();
+            field.on_submit(|| panic!("stale submit"));
+            field.on_submit_with_modifiers(move |m| log.borrow_mut().push(m));
+            let mut edit = |text: &str, phase| unsafe {
+                assert_eq!(
+                    eidos_ui_event(&mut ui, field.id, 1, Bytes::of(text), phase),
+                    1
+                );
+            };
+            edit("ni", 1);
+            edit("に", 1);
+            assert_eq!(value.get(), "に");
+            value.set("external".into());
+            assert!(commits.borrow().is_empty());
+            edit("日本", 0);
+            edit("日本", 2);
+            edit("中文", 1);
+            edit("中文", 2);
+            edit("中文", 0);
+            edit("new", 1);
+            edit("中文", 0);
+            edit("", 0);
+            assert_eq!(&*commits.borrow(), &["日本", "中文", ""]);
+            for bits in [0, 1, 14] {
+                assert_eq!(
+                    unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), bits) },
+                    1
+                );
+            }
+            assert_eq!(
+                &*submissions.borrow(),
+                &[
+                    SubmitModifiers::default(),
+                    SubmitModifiers {
+                        shift: true,
+                        ..Default::default()
+                    },
+                    SubmitModifiers {
+                        control: true,
+                        alt: true,
+                        command: true,
+                        shift: false
+                    }
+                ]
+            );
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 16) },
+                0
+            );
+            assert_eq!(unsafe { dispatch::eidos_ui_lifecycle(&mut ui, 5) }, 1);
+            unsafe {
+                eidos_ui_event(&mut ui, field.id, 1, Bytes::of("late"), 0);
+            }
+            assert_eq!(commits.borrow().len(), 3);
+        }
+    }
+
+    #[test]
+    fn marked_submission_and_teardown_are_host_local() {
+        fn mounted(events: Rc<RefCell<Vec<String>>>) -> (Ui, u32) {
+            let mut ui = Ui::new("Library", "dev.eidos.library", 340., 200.);
+            let field = ui.search_field("Library", signal(String::new()));
+            field.automation_id("library.query");
+            let edits = events.clone();
+            field.on_committed_edit(move |text| edits.borrow_mut().push(text));
+            field.on_submit_with_modifiers(move |_| events.borrow_mut().push("submit".into()));
+            (ui, field.id)
+        }
+        let a = Rc::new(RefCell::new(vec![]));
+        let b = Rc::new(RefCell::new(vec![]));
+        let (mut one, id) = mounted(a.clone());
+        let (mut two, other) = mounted(b.clone());
+        assert_eq!(id, other);
+        unsafe {
+            assert_eq!(eidos_ui_event(&mut one, id, 1, Bytes::of("日"), 1), 1);
+            assert_eq!(eidos_ui_event(&mut one, id, 3, Bytes::default(), 1), 1);
+            assert!(a.borrow().is_empty());
+            assert_eq!(dispatch::eidos_ui_lifecycle(&mut one, 5), 1);
+            eidos_ui_event(&mut one, id, 1, Bytes::of("日本"), 2);
+            drop(one);
+            assert_eq!(Rc::strong_count(&a), 1);
+            assert!(a.borrow().is_empty());
+            assert_eq!(eidos_ui_event(&mut two, id, 1, Bytes::of("東京"), 0), 1);
+            assert_eq!(eidos_ui_event(&mut two, id, 3, Bytes::default(), 1), 1);
+            assert_eq!(&*b.borrow(), &["東京", "submit"]);
+        }
+    }
+
+    #[test]
+    fn automation_identity_survives_updates_and_remounts_without_changing_names() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let visible = signal(true);
+        let show = visible.clone();
+        let value = signal(String::new());
+        let query = value.clone();
+        let current = Rc::new(Cell::new(0));
+        let mounted = current.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let field = ui.search_field("Search documents", query.clone());
+                field.automation_id("library.query");
+                field.on_committed_edit(|_| panic!("stale edit"));
+                mounted.set(field.id);
+            },
+        );
+        let first = current.get();
+        value.set("title".into());
+        assert_eq!(current.get(), first);
+        for _ in 0..2 {
+            let id = current.get();
+            assert_eq!(
+                ui.inspect().into_iter().find(|n| n.id == id).unwrap().label,
+                "Search documents"
+            );
+            assert!(ui
+                .inner
+                .borrow()
+                .pending
+                .iter()
+                .any(|c| c.op == 45 && c.id == id && c.text == b"library.query"));
+            visible.set(false);
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, id, 1, Bytes::of("gone"), 0) },
+                0
+            );
+            visible.set(true);
+            assert_ne!(current.get(), id);
         }
     }
 

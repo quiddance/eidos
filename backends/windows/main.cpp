@@ -164,13 +164,22 @@ void EidosHost::close() {
   root.Children().Clear();
 }
 
+static uint8_t submitModifiers() {
+  BYTE keys[256]{};
+  if (!GetKeyboardState(keys)) return 0;
+  return ((keys[VK_SHIFT] & 128) ? 1 : 0) | ((keys[VK_CONTROL] & 128) ? 2 : 0) |
+         ((keys[VK_MENU] & 128) ? 4 : 0) | (((keys[VK_LWIN] | keys[VK_RWIN]) & 128) ? 8 : 0);
+}
+
 static void sendControl(std::weak_ptr<EidosHost> weak, uint32_t id,
                         uint32_t kind, std::string text = {},
-                        bool checked = false) {
+                        uint8_t checked = 0) {
   auto h = weak.lock();
   if (!h || h->stopped || h->applying || !h->nodes.contains(id))
     return;
   try {
+    if (kind == EIDOS_TEXT_EDIT && h->input->shortcuts->composing.count(id))
+      checked = 1;
     h->check(eidos_ui_event(
         h->app, id, kind,
         {reinterpret_cast<const uint8_t *>(text.data()), text.size()},
@@ -307,7 +316,8 @@ void EidosHost::create(EidosCommand const &c) {
     v.QuerySubmitted([weak, id](auto const &, auto const &) {
       auto h = weak.lock();
       if (!h || h->stopped || h->applying || !h->nodes.contains(id)) return;
-      if (h->nodes.at(id).submitEnabled) sendControl(weak, id, EIDOS_SUBMIT);
+      if (h->nodes.at(id).submitEnabled && !h->input->shortcuts->composing.count(id))
+        sendControl(weak, id, EIDOS_SUBMIT, {}, submitModifiers());
     });
     n.view = v;
     break;
@@ -575,7 +585,16 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_SET_AUTOMATION_ID: {
+    auto &node = nodes.at(c.id);
+    auto peer = node.kind == EIDOS_UI_OTP_DISPLAY
+                    ? node.otp->cells.front().glyph.as<xaml::FrameworkElement>()
+                    : node.view;
+    xaml::Automation::AutomationProperties::SetAutomationId(peer, wide(c.text));
+    break;
+  }
   case EIDOS_SET_TEXT: {
+    if (input->shortcuts->composing.count(c.id)) break;
     auto &node = nodes.at(c.id);
     node.measuredEpoch = 0;
     auto &v = node.view;
@@ -699,7 +718,7 @@ void EidosHost::apply(EidosCommand const &c) {
             return;
           args.Handled(true);
           if (!args.KeyStatus().WasKeyDown)
-            sendControl(weak, id, EIDOS_SUBMIT);
+            sendControl(weak, id, EIDOS_SUBMIT, {}, submitModifiers());
         });
     node.submitEnabled = true;
     break;

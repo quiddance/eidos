@@ -32,6 +32,21 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
           if (auto self = weak.lock()) {
             self->composing.erase(id);
             ++self->epoch;
+            // A commit can remove the marked range without changing the text.
+            if (self->host) self->host->defer([weak, id](EidosHost &h) {
+              auto owner = weak.lock();
+              if (!owner || owner->composing.count(id)) return;
+              auto it = h.nodes.find(id);
+              if (it == h.nodes.end()) return;
+              auto &node = it->second;
+              if (node.kind != EIDOS_UI_INPUT && node.kind != EIDOS_UI_SEARCH_FIELD) return;
+              auto text = winrt::to_string(node.kind == EIDOS_UI_INPUT
+                  ? node.view.as<controls::TextBox>().Text()
+                  : node.view.as<controls::AutoSuggestBox>().Text());
+              h.check(eidos_ui_event(h.app, id, EIDOS_TEXT_EDIT,
+                       {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, 2));
+              h.flush();
+            });
           }
         });
     subscriptions[id] = [editor, start, end] {

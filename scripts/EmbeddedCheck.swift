@@ -37,6 +37,10 @@ b.lifecycle(0)
 let empty = a.sizeThatFits(width: 180)
 let original = b.sizeThatFits(width: 180)
 precondition(empty.height > 0)
+for root in [a.root, b.root] {
+  let refresh = button(in: root)!
+  precondition(refresh.accessibilityIdentifier() == "details.refresh" && refresh.title == "Refresh")
+}
 let text = Data(String(repeating: "A wrapping label with several words. ", count: 6).utf8)
 precondition(a.updateSnapshot(text))
 let wide = a.sizeThatFits(width: 480)
@@ -66,6 +70,7 @@ precondition(sizes.count == 2 && actions.count == 1 && !a.updateSnapshot(text))
 precondition(b.updateSnapshot(text))
 precondition(b.sizeThatFits(width: 180) == narrow)
 let message = label(String(decoding: text, as: UTF8.self), in: b.root)!
+precondition(message.accessibilityIdentifier() == "details.message")
 checkWrapping(message)
 precondition(b.sizeThatFits(width: 480) == wide)
 checkWrapping(message)

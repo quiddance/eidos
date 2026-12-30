@@ -339,12 +339,16 @@ static void switch_changed(GObject *object, GParamSpec *property, gpointer data)
   (void)property;
   changed(GTK_WIDGET(object), data);
 }
+static uint32_t modifiers(GdkModifierType value);
 static void submitted(GtkWidget *widget, gpointer data) {
   Node *n = data;
   EidosHost *h = n->host;
   if (h->applying || !gtk_widget_is_sensitive(widget))
     return;
-  check(h, eidos_ui_event(h->app, n->id, EIDOS_SUBMIT, (EidosBytes){0}, 0));
+  GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(widget));
+  GdkDevice *keyboard = seat ? gdk_seat_get_keyboard(seat) : NULL;
+  uint8_t bits = keyboard ? modifiers(gdk_device_get_modifier_state(keyboard)) : 0;
+  check(h, eidos_ui_event(h->app, n->id, EIDOS_SUBMIT, (EidosBytes){0}, bits));
   flush(h);
 }
 static void canvas_draw(GtkDrawingArea *area, cairo_t *cr, int width,
@@ -980,6 +984,12 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SET_AUTOMATION_ID) {
+        char *identifier = text(c->text);
+        gtk_widget_set_name(n->widget, identifier);
+        g_free(identifier);
+        continue;
+      }
       if (c->op == EIDOS_PRESENT_OVERLAY) { overlay_present(n, c); continue; }
       if (c->op == EIDOS_BIND_CONTEXT_MENU) { overlay_bind(n); continue; }
       if (c->op == EIDOS_SET_VISIBLE) {

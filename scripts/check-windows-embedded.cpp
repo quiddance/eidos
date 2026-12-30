@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string_view>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
@@ -198,6 +199,13 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(one.measure(180) == empty, "hidden row still contributes height");
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
+    for (auto const &root : {one.root, two.root}) {
+      auto refresh = findButton(root);
+      expect(refresh && xaml::Automation::AutomationProperties::GetAutomationId(refresh) ==
+                 L"details.refresh", "lost host-scoped button identity");
+      expect(xaml::Automation::Peers::ButtonAutomationPeer(refresh).GetName() == L"Refresh",
+             "automation identifier replaced the spoken label");
+    }
     trace("Invoking Refresh through its automation peer");
     xaml::Automation::Peers::ButtonAutomationPeer(button).Invoke();
     expect(!one.intents, "intent delivered synchronously");

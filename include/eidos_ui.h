@@ -57,7 +57,9 @@ int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, Eido
  * automatically on reaching capacity. OTP_DISPLAY shares the group mask and
  * text updates, but has only a static accessibility value and no editor.
  * ENABLE_SUBMIT opts a single-line field into Return/Done events. Deliver
- * its final TEXT_EDIT first, then SUBMIT with empty text and checked=0. */
+ * its final TEXT_EDIT first, then SUBMIT with empty text and checked bits
+ * Shift=1 Control=2 Alt=4 Command=8. TEXT_EDIT checked is 0 for an ordinary
+ * edit, 1 for preedit and 2 to finish a pending preedit without another change. */
 /* CONTENT_BUTTON uses label as its accessible name. Its children are visual
  * only and share the native button's hit area. ICON text is a semantic name
  * (add, remove, close, search, settings, back, forward, check, delete, more).
@@ -94,7 +96,7 @@ enum { EIDOS_PRESENT_OVERLAY=38, EIDOS_BIND_CONTEXT_MENU=39 };
  * 0 choice, 1 leaf, 2 branch or 3 table row. checked is branch expansion. */
 enum { EIDOS_BIND_NAVIGATION_KEYS=40, EIDOS_SET_ITEM_INFO=41, EIDOS_SET_MARK=42, EIDOS_SET_ACTION_STATE=43 };
 /* Root appearance. kind 0 follows the host, 1 selects light, 2 selects dark. */
-enum { EIDOS_SET_COLOR_SCHEME=44 };
+enum { EIDOS_SET_COLOR_SCHEME=44, EIDOS_SET_AUTOMATION_ID=45 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.

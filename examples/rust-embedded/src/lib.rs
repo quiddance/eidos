@@ -19,9 +19,12 @@ fn details(title: &'static str) -> Ui {
             text(move || title.to_owned());
             show_when(move || !visible.get().is_empty(), move |ui: &mut Ui| {
                 let message = message.clone();
-                ui.text(move || message.get());
+                ui.text(move || message.get()).automation_id("details.message");
             });
-            button("Refresh", move || { intents.send(b"refresh"); });
+            rust {
+                ui.button("Refresh", move || { intents.send(b"refresh"); })
+                    .automation_id("details.refresh");
+            }
         }
     }
     ui

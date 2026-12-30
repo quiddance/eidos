@@ -123,6 +123,32 @@ fn search(ui: &mut Ui) {
 }
 ```
 
+### Search after composition
+
+Use `on_committed_edit` on `input` or `search_field` when a search should wait for the user to confirm an input method candidate. The signal still tracks live edits. Programmatic signal updates do not trigger the callback. During marked text entry on macOS and Windows, the native editor keeps its draft when a snapshot changes the signal. The final user edit takes precedence.
+
+```rust
+use eidos::{signal, Ui};
+
+fn library(ui: &mut Ui) {
+    let query = signal(String::new());
+    let confirmed = signal(String::new());
+    let direction = signal(1);
+    let field = ui.search_field("Search library", query);
+    field.automation_id("library.query");
+    field.on_committed_edit(move |text| confirmed.set(text));
+    field.on_submit_with_modifiers(move |keys| direction.set(if keys.shift { -1 } else { 1 }));
+}
+```
+
+`on_submit` and `on_submit_with_modifiers` share a single handler. The last registration wins. `SubmitModifiers` exposes `shift`, `control`, `alt` and `command`. Software keyboards and UIKit's Return delegate can report all four as false.
+
+### Give controls stable automation identifiers
+
+Call `element.automation_id("library.next")` when building a control. Reuse the identifier when rebuilding that control. Choose distinct names within a surface and scope lookups to the host when two windows show the same view. Identifiers must be nonblank, contain no control characters and fit in 256 UTF-8 bytes.
+
+Apple uses the accessibility identifier, WinUI uses AutomationId, GTK uses the widget name and Android uses the view tag. Spoken labels stay separate. Controls without a custom identifier keep their generated defaults.
+
 ## Icon buttons and tooltips
 
 Give an icon button an accessible action name even when it also has a tooltip. Bind `tooltip` to any element and return an empty string to remove the hint. The platform handles timing, placement and dismissal. On iPhone and iPad, the tooltip uses pointer interaction. A touch-only user needs a visible cue for essential information.

@@ -883,7 +883,9 @@ public final class EidosViewHost extends MutableContextWrapper {
                                         int after) {}
           public void onTextChanged(CharSequence s, int start, int before,
                                     int count) {
-            send(id, 1, s.toString(), false);
+            boolean marked = s instanceof Spannable &&
+                android.view.inputmethod.BaseInputConnection.getComposingSpanStart((Spannable)s) >= 0;
+            send(id, 1, s.toString(), marked);
           }
           public void afterTextChanged(Editable e) {}
         };
@@ -896,7 +898,9 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 43) {
+      if (op == 45) {
+        node.view.setTag(text);
+      } else if (op == 43) {
         ((NativeButton)node.view).actionState(index, checked);
       } else if (op == 42) {
         CompoundButton mark = (CompoundButton)node.view;
@@ -955,7 +959,14 @@ public final class EidosViewHost extends MutableContextWrapper {
             if (key.getAction() != KeyEvent.ACTION_DOWN || key.getRepeatCount() != 0)
               return true;
           }
-          if (!closed && nodes.get(id) == node) send(id, 3, "", false);
+          if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(input.getText()) >= 0)
+            return false;
+          if (!closed && !applying && app != 0 && nodes.get(id) == node && input.isEnabled()) {
+            int bits = key == null ? 0 : (key.isShiftPressed() ? 1 : 0) |
+                (key.isCtrlPressed() ? 2 : 0) | (key.isAltPressed() ? 4 : 0) | (key.isMetaPressed() ? 8 : 0);
+            event(app, id, 3, new byte[0], bits);
+            flush();
+          }
           return true;
         });
       } else if (op == 4) {
@@ -977,6 +988,9 @@ public final class EidosViewHost extends MutableContextWrapper {
         ((NativeOtpDisplay)node.view).update(text);
       } else if (op == 2 && node.view instanceof TextView) {
         TextView field = (TextView)node.view;
+        if (field instanceof EditText &&
+            android.view.inputmethod.BaseInputConnection.getComposingSpanStart(((EditText)field).getText()) >= 0)
+          return;
         if (!field.getText().toString().equals(text))
           field.setText(text);
       } else if (op == 3)

@@ -35,7 +35,11 @@ Appearance commands contain a complete property snapshot and presence mask. A cl
 
 Apply the complete batch before calling another mutating bridge function. The returned arrays and strings belong to Rust and are valid until the next mutating call. Copy only data the native toolkit needs to retain. Empty slices can have a null data pointer, and strings are not NUL-terminated. Control text cannot contain a NUL character.
 
+`EIDOS_SET_AUTOMATION_ID` (45) carries an application identifier in `text`. Apply it to the native automation peer and leave the spoken label intact. Rebuild the native host with the Rust library when using this command.
+
 ## Events and layout
+
+For `EIDOS_TEXT_EDIT`, send the complete UTF-8 value. Set `checked` to 1 while the input method marks text and 0 for a regular or final edit. If composition ends without a text change, send 2 with the final value to complete a pending edit. Keep the native marked range intact when applying text updates.
 
 Native button, text-edit, and toggle events call `eidos_ui_event`. Rust validates the view and event type, updates the relevant state, and queues any resulting property changes. The host drains those changes and asks for layout.
 
@@ -67,7 +71,7 @@ For `EIDOS_UI_OTP_INPUT`, use a single editor. Each set bit in the unsigned 32-b
 
 `EIDOS_UI_OTP_DISPLAY` uses the same group mask and accepts `EIDOS_SET_TEXT`. Render the cells at full contrast. Expose one static accessibility value with spaces between groups. Do not install an editor, keyboard focus, selection or clipboard actions.
 
-`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text and a zero checked flag. Keep ordinary editing behavior on fields that have no registration.
+`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text. Its `checked` byte holds Shift (1), Control (2), Alt or Option (4) and Command or Meta (8). Send zero when the keyboard supplies no modifiers. Do not submit while an input method is composing text. Keep ordinary editing behavior on fields that have no registration.
 
 `eidos_ui_layout` uses Taffy and a native measurement callback. It returns changed frames in logical pixels, relative to the application's root. A native view nested under another native view subtracts its parent's origin when applying its frame. Scroll hosts also account for their current offset.
 

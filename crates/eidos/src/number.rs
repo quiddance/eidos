@@ -207,7 +207,7 @@ pub(super) struct NumberBinding {
     pub step_enabled: Option<Signal<bool>>,
     pub edit: Box<dyn Fn(&str)>,
     pub commit: Box<dyn Fn()>,
-    pub submit: RefCell<Option<Action>>,
+    pub submit: RefCell<Option<SubmitAction>>,
 }
 
 impl Ui {
