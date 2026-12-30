@@ -102,6 +102,22 @@ import Foundation
       set {}
     }
     var plainInsets: CGSize? { (cell as? NativeInputCell)?.plainInsets }
+    // AppKit leaves two points on each side of the field editor. Keep its
+    // native padding and extend only the control, never the layout or hit area.
+    var editorOutset: CGFloat = 0 {
+      didSet {
+        // Changing presentation need not produce a new Taffy frame.
+        guard oldValue != editorOutset else { return }
+        if frame.width > 0 { frame = frame.insetBy(dx: oldValue - editorOutset, dy: 0) }
+        invalidateIntrinsicContentSize()
+      }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      if editorOutset > 0, !frame.insetBy(dx: editorOutset, dy: 0).contains(point) { return nil }
+      return super.hitTest(point)
+    }
+
     func makePlain(_ insets: CGSize) {
       (cell as? NativeInputCell)?.plainInsets = insets
       isBezeled = false
@@ -114,7 +130,7 @@ import Foundation
     override var intrinsicContentSize: NSSize {
       var fit = super.intrinsicContentSize
       if let inset = plainInsets {
-        if fit.width >= 0 { fit.width += 2 * inset.width }
+        if fit.width >= 0 { fit.width = max(0, fit.width + 2 * (inset.width - editorOutset)) }
         if fit.height >= 0 { fit.height += 2 * inset.height }
       }
       return fit
@@ -941,6 +957,9 @@ public final class EidosHost: NSObject {
         case 46:
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
           field.makePlain(CGSize(width: CGFloat(command.index & 0xffff), height: CGFloat(command.index >> 16)))
+          #if os(macOS)
+            field.editorOutset = command.checked != 0 ? 2 : 0
+          #endif
         case 48: hideDecorativeText(command.id)
         case 49:
           guard kinds[command.id] == 4 else { break }
@@ -1288,6 +1307,9 @@ public final class EidosHost: NSObject {
             views[frame.id]?.frame = rect
           }
         #else
+          if let field = views[frame.id] as? NativeInput, field.editorOutset > 0, rect.width > 0 {
+            rect = rect.insetBy(dx: -field.editorOutset, dy: 0)
+          }
           views[frame.id]?.frame = rect
         #endif
         #if !os(macOS)

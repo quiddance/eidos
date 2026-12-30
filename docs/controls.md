@@ -102,7 +102,9 @@ The label and help use the system font. The optional [design tokens](design-syst
 
 ## Plain inputs and changing counts
 
-When a toolbar draws its own field background and focus outline, use `plain_input` on a regular `ui.input`. Call it once when building the field. The two arguments set the horizontal and vertical insets on each edge, in logical units. Use `plain_input(0, 0)` if the surrounding view supplies all the spacing.
+When a toolbar draws its own field background and focus outline, use `plain_input` on a regular `ui.input`. Call it once when building the field. The two arguments set the horizontal and vertical insets on each edge, in logical units. Use `plain_input(0, 0)` if the surrounding view supplies all the spacing. AppKit still leaves space inside its field editor.
+
+To align the caret with a nearby label on macOS, call `field.plain_input_content_bounds(0, 0)` instead. The layout reserves the text area. The native field extends 2 points into the space on each side to accommodate AppKit’s editor padding. Leave that space free of other controls and clipping edges. Any horizontal and vertical insets you pass still apply inside the text area. Other platforms treat this call like `plain_input`.
 
 ```rust
 use eidos::{signal, style, Ui};

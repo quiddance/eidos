@@ -99,6 +99,8 @@ enum { EIDOS_BIND_NAVIGATION_KEYS=40, EIDOS_SET_ITEM_INFO=41, EIDOS_SET_MARK=42,
 enum { EIDOS_SET_COLOR_SCHEME=44, EIDOS_SET_AUTOMATION_ID=45 };
 /* PLAIN_INPUT applies to INPUT only. index packs logical insets per edge:
  * low 16 bits horizontal, high 16 bits vertical. Keep the native editor.
+ * When checked, AppKit extends the field horizontally to compensate for
+ * native editor padding. Other hosts ignore checked.
  * SET_TEXT_LABEL overrides the spoken name of TEXT with borrowed UTF-8 text.
  * Empty text restores the native name. Neither command changes the value. */
 enum { EIDOS_PLAIN_INPUT=46, EIDOS_SET_TEXT_LABEL=47 };

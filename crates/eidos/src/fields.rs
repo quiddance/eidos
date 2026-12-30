@@ -180,6 +180,18 @@ impl Element {
     /// text insets per edge in logical units. Draw a focus indicator in the
     /// surrounding view using [Element::focused].
     pub fn plain_input(&self, horizontal: u16, vertical: u16) {
+        self.configure_plain_input(horizontal, vertical, false);
+    }
+
+    /// Align the text of a plain [Ui::input] with its layout bounds, plus the
+    /// supplied insets. On macOS the native field extends past the horizontal
+    /// edges to accommodate AppKit's editor padding. Other platforms use
+    /// [Element::plain_input]. Call that method to restore native padding.
+    pub fn plain_input_content_bounds(&self, horizontal: u16, vertical: u16) {
+        self.configure_plain_input(horizontal, vertical, true);
+    }
+
+    fn configure_plain_input(&self, horizontal: u16, vertical: u16, content_bounds: bool) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
@@ -194,6 +206,7 @@ impl Element {
             op: 46,
             id: self.id,
             kind: 4,
+            checked: content_bounds,
             index: u32::from(horizontal) | (u32::from(vertical) << 16),
             ..Default::default()
         });
@@ -373,6 +386,34 @@ mod tests {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         ui.secure_input("Password", signal(String::new()))
             .plain_input(0, 0);
+    }
+
+    #[test]
+    fn plain_input_content_bounds_is_opt_in_and_preserves_insets() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let input = ui.input("Search", signal(String::new()));
+        input.plain_input(8, 4);
+        input.plain_input_content_bounds(8, 4);
+        input.plain_input(8, 4);
+        let inner = ui.inner.borrow();
+        let commands: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 46 && c.id == input.id)
+            .map(|c| (c.checked, c.index))
+            .collect();
+        assert_eq!(
+            commands,
+            [(false, 0x40008), (true, 0x40008), (false, 0x40008)]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "plain_input requires ui.input")]
+    fn plain_input_content_bounds_rejects_secure_editors() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.secure_input("Password", signal(String::new()))
+            .plain_input_content_bounds(0, 0);
     }
 
     #[test]

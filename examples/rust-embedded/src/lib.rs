@@ -51,3 +51,20 @@ eidos::app!(app);
 pub extern "C" fn details_create() -> *mut Ui {
     eidos::create_app(|| details("Details"))
 }
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn input_bounds_create() -> *mut Ui {
+    eidos::create_app(|| {
+        let mut ui = Ui::new("Field alignment", "dev.eidos.fields", 360., 96.);
+        ui.column(style! {padding: 12, gap: 8, align: Align::Stretch}, |ui| {
+            let ordinary = ui.input("Title", signal("Sample".to_owned()));
+            ordinary.plain_input(0, 0);
+            ordinary.automation_id("ordinary");
+            let aligned = ui.input("Subtitle", signal("Sample".to_owned()));
+            aligned.plain_input_content_bounds(0, 0);
+            aligned.automation_id("aligned");
+        });
+        ui
+    })
+}

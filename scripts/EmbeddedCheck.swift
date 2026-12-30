@@ -111,3 +111,31 @@ precondition(b.root.intrinsicContentSize.height == changes[1].height)
 checkWrapping(message)
 precondition(b.close() == nil)
 print("PASS embedded surfaces. Empty, wide and narrow heights", empty.height, wide.height, narrow.height)
+
+@_silgen_name("input_bounds_create") func inputBoundsCreate() -> OpaquePointer?
+func input(_ id: String, in view: NSView) -> NSTextField? {
+  if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+  for child in view.subviews {
+    if let field = input(id, in: child) { return field }
+  }
+  return nil
+}
+let fields = EidosHost(application: inputBoundsCreate()!, registry: EidosNativeRegistry())
+fields.lifecycle(0)
+var retained: NSTextField?
+for width: CGFloat in [360, 276, 360] {
+  _ = fields.sizeThatFits(width: width)
+  let plain = input("ordinary", in: fields.root)!
+  let aligned = input("aligned", in: fields.root)!
+  precondition(retained == nil || retained === aligned)
+  retained = aligned
+  precondition(plain.frame.minX == 12 && plain.frame.width == width - 24)
+  precondition(aligned.frame.minX == plain.frame.minX - 2)
+  precondition(aligned.frame.maxX == plain.frame.maxX + 2 && aligned.frame.height == plain.frame.height)
+  for x in [plain.frame.minX - 1, plain.frame.maxX + 1] {
+    precondition(aligned.hitTest(NSPoint(x: x, y: aligned.frame.midY)) == nil)
+  }
+  precondition(aligned.hitTest(NSPoint(x: plain.frame.midX, y: aligned.frame.midY)) != nil)
+  precondition(aligned.isEditable && aligned.stringValue == "Sample")
+}
+fields.close()
