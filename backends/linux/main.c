@@ -48,6 +48,7 @@ typedef struct {
   EidosHost *host;
   GtkCssProvider *css;
   char *spoken_label;
+  gboolean secondary_placeholder, custom_placeholder;
   GtkOverflow overflow;
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
@@ -467,18 +468,24 @@ static GtkWidget *action_button(Node *n, guint role, const char *value) {
   gtk_button_set_child(GTK_BUTTON(button), row);
   return button;
 }
-static void update_overshoot(GtkSettings *settings, GParamSpec *property,
-                             GtkCssProvider *provider) {
-  (void)property;
+static char *current_theme_name(GtkSettings *settings) {
   const char *theme = g_getenv("GTK_THEME");
   g_autofree char *name = NULL;
   if (!theme || !*theme) {
     g_object_get(settings, "gtk-theme-name", &name, NULL);
     theme = name ? name : "";
   }
-  g_autofree char *base = g_ascii_strdown(theme, -1);
-  gboolean contrast = strstr(base, "highcontrast") || strstr(base, "high-contrast") ||
-                      strstr(base, "-hc") || strstr(base, ":hc");
+  return g_ascii_strdown(theme, -1);
+}
+static gboolean high_contrast_theme(const char *base) {
+  return strstr(base, "highcontrast") || strstr(base, "high-contrast") ||
+         strstr(base, "-hc") || strstr(base, ":hc");
+}
+static void update_overshoot(GtkSettings *settings, GParamSpec *property,
+                             GtkCssProvider *provider) {
+  (void)property;
+  g_autofree char *base = current_theme_name(settings);
+  gboolean contrast = high_contrast_theme(base);
   base[strcspn(base, "-:")] = '\0';
   gboolean supported = !contrast && (g_str_equal(base, "yaru") ||
                                       g_str_equal(base, "adwaita") ||
@@ -753,6 +760,58 @@ static void append_color(GString *css, const char *property, uint32_t rgba) {
                          (rgba >> 24) & 255, (rgba >> 16) & 255,
                          (rgba >> 8) & 255, alpha);
 }
+static void sync_placeholder(Node *n) {
+  const char *hint = n->secondary_placeholder || n->custom_placeholder
+      ? g_object_get_data(G_OBJECT(n->widget), "eidos-input-label") : NULL;
+  if (g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(n->widget)), hint))
+    gtk_entry_set_placeholder_text(GTK_ENTRY(n->widget), hint);
+}
+static void placeholder_theme(GtkSettings *settings, GParamSpec *property,
+                              GtkCssProvider *provider) {
+  (void)property;
+  g_autofree char *name = current_theme_name(settings);
+  GString *css = g_string_new("placeholder {opacity:1;");
+  if (high_contrast_theme(name))
+    g_string_append(css, "color:@theme_fg_color;");
+  else
+    append_color(css, "color", GPOINTER_TO_UINT(
+        g_object_get_data(G_OBJECT(provider), "eidos-rgba")));
+  g_string_append_c(css, '}');
+  gtk_css_provider_load_from_data(provider, css->str, css->len);
+  g_string_free(css, TRUE);
+}
+static void placeholder_color(Node *n, gboolean enabled, uint32_t rgba) {
+  n->custom_placeholder = enabled;
+  if (enabled) sync_placeholder(n);
+  // Scope the provider to GtkText's placeholder child. Leave the editor,
+  // its selection and all other entries on the display untouched.
+  GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(n->widget));
+  for (GtkWidget *child = delegate ? gtk_widget_get_first_child(GTK_WIDGET(delegate)) : NULL;
+       child; child = gtk_widget_get_next_sibling(child)) {
+    if (!g_str_equal(gtk_widget_get_css_name(child), "placeholder")) continue;
+    const char *key = "eidos-placeholder-css";
+    GtkCssProvider *provider = g_object_get_data(G_OBJECT(child), key);
+    GtkStyleContext *context = gtk_widget_get_style_context(child);
+    if (enabled) {
+      GtkSettings *settings = gtk_widget_get_settings(child);
+      if (!provider) {
+        provider = gtk_css_provider_new();
+        g_object_set_data_full(G_OBJECT(child), key, provider, g_object_unref);
+        gtk_style_context_add_provider(context, GTK_STYLE_PROVIDER(provider),
+                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_signal_connect_object(settings, "notify::gtk-theme-name",
+                                G_CALLBACK(placeholder_theme), provider, 0);
+      }
+      g_object_set_data(G_OBJECT(provider), "eidos-rgba", GUINT_TO_POINTER(rgba));
+      placeholder_theme(settings, NULL, provider);
+    } else if (provider) {
+      gtk_style_context_remove_provider(context, GTK_STYLE_PROVIDER(provider));
+      g_object_set_data(G_OBJECT(child), key, NULL);
+    }
+    break;
+  }
+  if (!enabled) sync_placeholder(n);
+}
 static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
   if (GTK_IS_LABEL(widget))
     gtk_label_set_attributes(GTK_LABEL(widget), attributes);
@@ -800,11 +859,8 @@ static void appearance(Node *n, const EidosAppearance *a) {
   if (a->mask & 2)
     append_color(css, "color", a->foreground_rgba);
   if (n->kind == EIDOS_UI_INPUT) {
-    // GtkEntry gives its placeholder a dedicated, theme-aware CSS node.
-    const char *hint = (a->mask & (1u << 25))
-        ? g_object_get_data(G_OBJECT(n->widget), "eidos-input-label") : NULL;
-    if (g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(n->widget)), hint))
-      gtk_entry_set_placeholder_text(GTK_ENTRY(n->widget), hint);
+    n->secondary_placeholder = (a->mask & (1u << 25)) != 0;
+    sync_placeholder(n);
   }
   if (n->kind == EIDOS_UI_TEXT) {
     GtkLabel *label = GTK_LABEL(n->widget);
@@ -1028,6 +1084,10 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SET_PLACEHOLDER_COLOR) {
+        placeholder_color(n, c->checked, c->index);
+        continue;
+      }
       if (c->op == EIDOS_DECORATIVE_TEXT) {
         gtk_widget_set_focusable(n->widget, FALSE);
         gtk_widget_set_can_target(n->widget, FALSE);

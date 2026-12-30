@@ -310,6 +310,7 @@ enum ControlBinding {
         value: Signal<String>,
         submit: Option<(SubmitAction, bool)>,
         committed: Option<Rc<RefCell<CommittedEdit>>>,
+        placeholder_color: Option<Color>,
         groups: u32,
     },
     Toggle(Rc<RefCell<dyn FnMut(bool)>>),
@@ -931,6 +932,7 @@ impl Ui {
                     value: value.clone(),
                     submit: None,
                     committed: None,
+                    placeholder_color: None,
                     groups,
                 }
             }),
@@ -1309,6 +1311,34 @@ impl Element {
                     let family_changed = node.font_family != style.font_family;
                     if inner.tree.style(layout).unwrap() != &layout_style {
                         inner.tree.set_style(layout, layout_style).unwrap();
+                    }
+                    // Keep this input-only property out of every native appearance record.
+                    if kind == 4 {
+                        if let Some(ControlBinding::Input {
+                            placeholder_color, ..
+                        }) = inner.nodes.get_mut(&id).unwrap().binding.as_mut()
+                        {
+                            let next = style.placeholder_color;
+                            if *placeholder_color != next {
+                                let presence_changed =
+                                    placeholder_color.is_some() != next.is_some();
+                                *placeholder_color = next;
+                                if presence_changed
+                                    && cfg!(any(target_os = "ios", target_os = "linux"))
+                                {
+                                    // These hosts may add/remove the hint when opting in.
+                                    inner.tree.mark_dirty(layout).unwrap();
+                                }
+                                inner.pending.push(OwnedCommand {
+                                    op: 49,
+                                    id,
+                                    kind,
+                                    checked: next.is_some(),
+                                    index: next.map_or(0, |color| color.0),
+                                    ..Default::default()
+                                });
+                            }
+                        }
                     }
                     if appearance != old || family_changed {
                         let node = inner.nodes.get_mut(&id).unwrap();
@@ -1743,8 +1773,11 @@ unsafe fn layout_root(
         viewport.set(available);
         let mut inner = ui.inner.borrow_mut();
         // Native measurement must see viewport-driven creations and property updates first.
-        inner.layout_awaiting_updates |=
-            viewport_changed && inner.pending.iter().any(|c| c.op <= 8 || c.op == 46);
+        inner.layout_awaiting_updates |= viewport_changed
+            && inner
+                .pending
+                .iter()
+                .any(|c| c.op <= 8 || matches!(c.op, 46 | 49));
         if inner.layout_awaiting_updates {
             if let RootHeight::Intrinsic(preferred) = mode {
                 *preferred = UiSize { width, height: -1. };
@@ -1984,6 +2017,7 @@ macro_rules! style {
     (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
     (@assign $style:ident,secondary_text,$value:expr) => {$style.secondary_text=$value};
     (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
+    (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};
     (@assign $style:ident,secondary_placeholder,$value:expr) => {$style.secondary_placeholder=$value};
     (@assign $style:ident,focus_border,$value:expr) => {$style.focus_border=$value};
     (@assign $style:ident,error_text,$value:expr) => {$style.error_text=$value};

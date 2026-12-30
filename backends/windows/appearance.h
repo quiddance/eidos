@@ -35,10 +35,12 @@ enum Property : uint32_t {
   CharacterEllipsis = 1u << 24,
   SecondaryPlaceholder = 1u << 25
 };
+inline winrt::Windows::UI::Color unpackColor(uint32_t rgba) {
+  return {uint8_t(rgba), uint8_t(rgba >> 24), uint8_t(rgba >> 16),
+          uint8_t(rgba >> 8)};
+}
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
-  return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
-                                       uint8_t(rgba >> 16),
-                                       uint8_t(rgba >> 8)});
+  return xaml::Media::SolidColorBrush(unpackColor(rgba));
 }
 constexpr uint32_t Text = Foreground | FontSize | Family | Weight | Italic;
 constexpr uint32_t Stroke = Border | BorderWidth | Radius | FocusBorder;
@@ -69,6 +71,8 @@ inline void secondaryPlaceholder(EidosHost::Node &node, bool enabled) {
     node.placeholderResources = nullptr;
     return;
   }
+  if (node.placeholderResources)
+    return;
   node.placeholderResources = xaml::Markup::XamlReader::Load(
       LR"(<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -87,6 +91,32 @@ inline void secondaryPlaceholder(EidosHost::Node &node, bool enabled) {
           </ResourceDictionary>)")
                                   .as<xaml::ResourceDictionary>();
   dictionaries.Append(node.placeholderResources);
+}
+
+inline void placeholderColor(EidosHost::Node &node, bool enabled, uint32_t rgba) {
+  if (!enabled) {
+    if (!node.placeholderOverride)
+      return;
+    node.placeholderOverride = false;
+    // Restore the theme expressions replaced by the explicit local colors.
+    secondaryPlaceholder(node, false);
+    if (node.appearance.mask & SecondaryPlaceholder)
+      secondaryPlaceholder(node, true);
+    return;
+  }
+  secondaryPlaceholder(node, true);
+  node.placeholderOverride = true;
+  // Mutate the brushes already held by the live template, including hover and
+  // focus. Leave the separate high-contrast brushes bound to system colors.
+  auto normal = node.placeholderResources.ThemeDictionaries()
+                    .Lookup(winrt::box_value(L"Default"))
+                    .as<xaml::ResourceDictionary>();
+  auto color = unpackColor(rgba);
+  for (auto key : {L"TextControlPlaceholderForeground",
+                   L"TextControlPlaceholderForegroundPointerOver",
+                   L"TextControlPlaceholderForegroundFocused"})
+    normal.Lookup(winrt::box_value(key))
+        .as<xaml::Media::SolidColorBrush>().Color(color);
 }
 
 inline uint32_t changes(EidosAppearance const &before,
@@ -432,7 +462,8 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
     else
       button.ClearValue(controls::Control::ForegroundProperty());
   }
-  if (node.kind == EIDOS_UI_INPUT && (changed & SecondaryPlaceholder))
+  if (node.kind == EIDOS_UI_INPUT && !node.placeholderOverride &&
+      (changed & SecondaryPlaceholder))
     secondaryPlaceholder(node, value.mask & SecondaryPlaceholder);
   if (node.kind == EIDOS_UI_TEXT && (changed & CharacterEllipsis)) {
     auto label = node.view.as<controls::TextBlock>();

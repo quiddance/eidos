@@ -286,6 +286,8 @@ pub struct Style {
     pub character_ellipsis: bool,
     /// Show the input label as a placeholder in the native secondary color.
     pub secondary_placeholder: bool,
+    /// Override a regular input’s placeholder color in standard contrast.
+    pub placeholder_color: Option<Color>,
     pub button_variant: ButtonVariant,
     pub apple_glass: bool,
     pub foreground: Option<Color>,

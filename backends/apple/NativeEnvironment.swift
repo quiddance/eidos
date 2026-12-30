@@ -64,7 +64,7 @@ final class NativeEnvironment {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false
     // Contrast and accent changes need not alter the Rust environment snapshot.
-    host.refreshFocusColors()
+    host.refreshNativeColors()
     let value = snapshot()
     guard last != value else { return }
     last = value

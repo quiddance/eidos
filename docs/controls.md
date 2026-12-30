@@ -133,6 +133,21 @@ The hosts resolve these colors from the active native theme. Apple and WinUI use
 
 Use `secondary_placeholder` on `ui.input` to show its label as a hint in an empty field. WinUI uses the secondary text brush in the normal, pointer-over and focused states. GTK uses the theme’s entry placeholder. Omit this setting to keep the platform default.
 
+If your app supplies its own palette, set `placeholder_color` on `ui.input`. Pass an `eidos::Color` or a packed `0xRRGGBBAA` value. The last byte sets opacity. Only the hint changes color. Typed text still uses `foreground`.
+
+```rust
+let field = ui.input("Search documents", eidos::signal(String::new()));
+let tint = eidos::signal(Some(eidos::Color(0x374151cc)));
+let read = tint.clone();
+field.style(move || eidos::Style {
+    placeholder_color: read.get(),
+    secondary_placeholder: true,
+    ..Default::default()
+});
+```
+
+Set `tint` to `None` to return to the secondary color in this example. Without `secondary_placeholder`, clearing the override restores the native default. A zero alpha makes the hint transparent. It does not clear the override. In high contrast, Apple and WinUI use the system foreground. Android listens for contrast changes on Android 14 and later. GTK detects common high-contrast theme names. If a GTK theme or version does not expose the placeholder child, the native hint keeps its theme color.
+
 `character_ellipsis` keeps a text label on one line and trims its end when the available width is too small. Give it a width constraint such as `max_width` or let the parent constrain it. The signal and spoken label keep their full strings. The native control decides how many characters fit and restores the text when the available width grows.
 
 The native editor still handles selection, marked text and submission. Supply a visible keyboard focus indicator whenever you remove native chrome. Layout padding controls the container. Editing insets control the text inside the field. Search, password and code fields keep their platform presentation.

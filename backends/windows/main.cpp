@@ -585,6 +585,9 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_SET_PLACEHOLDER_COLOR:
+    eidos_appearance::placeholderColor(nodes.at(c.id), c.checked != 0, c.index);
+    break;
   case EIDOS_PLAIN_INPUT:
     eidos_appearance::plainInput(nodes.at(c.id), c.index);
     break;

@@ -105,6 +105,10 @@ enum { EIDOS_PLAIN_INPUT=46, EIDOS_SET_TEXT_LABEL=47 };
 /* Keep a standalone TEXT visible but exclude it from native accessibility,
  * input and keyboard traversal for its entire mounted lifetime. */
 enum { EIDOS_DECORATIVE_TEXT=48 };
+/* INPUT only. checked=1 overrides the placeholder with 0xRRGGBBAA in index,
+ * including fully transparent colors. checked=0 restores the current style.
+ * High contrast takes precedence over the explicit override. */
+enum { EIDOS_SET_PLACEHOLDER_COLOR=49 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.

@@ -255,6 +255,7 @@ public final class EidosHost: NSObject {
   private var fontFamilies: [UInt32: String] = [:]
   var appearances: [UInt32: EidosAppearance] = [:]
   private var focusBorders = Set<UInt32>()
+  private var placeholderColors: [UInt32: UInt32] = [:]
   #if os(macOS)
     var defaultFonts: [UInt32: NSFont] = [:]
     var defaultBorders: [UInt32: Bool] = [:]
@@ -794,6 +795,7 @@ public final class EidosHost: NSObject {
     frames.removeValue(forKey: id)
     appearances.removeValue(forKey: id)
     if !focusBorders.isEmpty { focusBorders.remove(id) }
+    if !placeholderColors.isEmpty { placeholderColors.removeValue(forKey: id) }
     fontFamilies.removeValue(forKey: id)
     defaultFonts.removeValue(forKey: id)
     #if os(macOS)
@@ -940,6 +942,10 @@ public final class EidosHost: NSObject {
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
           field.makePlain(CGSize(width: CGFloat(command.index & 0xffff), height: CGFloat(command.index >> 16)))
         case 48: hideDecorativeText(command.id)
+        case 49:
+          guard kinds[command.id] == 4 else { break }
+          placeholderColors[command.id] = command.checked != 0 ? command.index : nil
+          applyPlaceholder(command.id)
         case 47:
           guard kinds[command.id] == 2, let view = views[command.id] else { break }
           let spoken = string(command.text)
@@ -1339,11 +1345,53 @@ public final class EidosHost: NSObject {
     #endif
   }
 
-  // CALayer stores a resolved CGColor, unlike a label's dynamic foreground.
-  func refreshFocusColors() {
+  #if os(macOS)
+    private func color(_ rgba: UInt32) -> NSColor {
+      NSColor(
+        srgbRed: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+        blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
+    }
+  #else
+    private func color(_ rgba: UInt32) -> UIColor {
+      UIColor(
+        red: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+        blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
+    }
+  #endif
+
+  private func applyPlaceholder(_ id: UInt32) {
+    guard let field = views[id] as? NativeInput else { return }
+    let secondary = (appearances[id]?.mask ?? 0) & (1 << 25) != 0
+    #if os(macOS)
+      let text = field.placeholderAttributedString?.string ?? field.placeholderString ?? ""
+      let tint = placeholderColors[id].map { rgba in
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+          ? NSColor.labelColor.withAlphaComponent(1) : color(rgba)
+      } ?? (secondary ? NSColor.secondaryLabelColor : nil)
+      if let tint {
+        field.placeholderAttributedString = NSAttributedString(
+          string: text, attributes: [.foregroundColor: tint])
+      } else {
+        field.placeholderString = text
+      }
+    #else
+      let tint = placeholderColors[id].map { rgba in
+        field.traitCollection.accessibilityContrast == .high
+          ? UIColor.label.withAlphaComponent(1) : color(rgba)
+      } ?? (secondary ? UIColor.secondaryLabel : nil)
+      // UIKit inputs normally use the label only for accessibility.
+      field.attributedPlaceholder = tint.map {
+        NSAttributedString(string: field.placeholderLabel, attributes: [.foregroundColor: $0])
+      }
+    #endif
+  }
+
+  // Layer colors and explicit placeholder overrides depend on native contrast.
+  func refreshNativeColors() {
     for id in focusBorders {
       if let view = views[id] { applyFocusColor(view) }
     }
+    for id in placeholderColors.keys { applyPlaceholder(id) }
   }
 
   func applyAppearance(_ id: UInt32, _ style: EidosAppearance) {
@@ -1380,20 +1428,8 @@ public final class EidosHost: NSObject {
         }
       #endif
     }
-    if changed & (1 << 25) != 0, kinds[id] == 4, let field = view as? NativeInput {
-      #if os(macOS)
-        let text = field.placeholderAttributedString?.string ?? field.placeholderString ?? ""
-        if has(25) {
-          field.placeholderAttributedString = NSAttributedString(
-            string: text, attributes: [.foregroundColor: NSColor.secondaryLabelColor])
-        } else {
-          field.placeholderString = text
-        }
-      #else
-        // UIKit inputs normally use the label only for accessibility.
-        field.attributedPlaceholder = has(25) ? NSAttributedString(
-          string: field.placeholderLabel, attributes: [.foregroundColor: UIColor.secondaryLabel]) : nil
-      #endif
+    if changed & (1 << 25) != 0, kinds[id] == 4, placeholderColors[id] == nil {
+      applyPlaceholder(id)
     }
     func styledFont(_ base: EditorFont, scale: Bool = true) -> EditorFont {
       let tabular = kinds[id] == 2 && has(21)
@@ -1452,11 +1488,6 @@ public final class EidosHost: NSObject {
       #endif
     }
     #if os(macOS)
-      func color(_ rgba: UInt32) -> NSColor {
-        NSColor(
-          srgbRed: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
-          blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
-      }
       view.wantsLayer = true
       view.layer?.backgroundColor = has(0) ? color(style.background_rgba).cgColor : nil
       if focusBorder { applyFocusColor(view) }
@@ -1529,11 +1560,6 @@ public final class EidosHost: NSObject {
         }
       }
     #else
-      func color(_ rgba: UInt32) -> UIColor {
-        UIColor(
-          red: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
-          blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
-      }
       view.backgroundColor = has(0) ? color(style.background_rgba) : nil
       if focusBorder { applyFocusColor(view) }
       else { view.layer.borderColor = has(2) ? color(style.border_rgba).cgColor : UIColor.clear.cgColor }

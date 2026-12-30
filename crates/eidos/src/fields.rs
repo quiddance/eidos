@@ -262,6 +262,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn placeholder_tint_preserves_alpha_and_resets_independently_of_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let query = signal(String::from("draft"));
+        let input = ui.input("Search", query.clone());
+        let tint = signal(None::<Color>);
+        let read = tint.clone();
+        input.style(move || Style {
+            secondary_placeholder: true,
+            placeholder_color: read.get(),
+            ..Default::default()
+        });
+        let mut drain = || {
+            assert_eq!(
+                unsafe { eidos_ui_updates(&mut ui, &mut Commands::default()) },
+                1
+            );
+            ui.inner
+                .borrow()
+                .outgoing
+                .iter()
+                .filter(|c| c.op == 49)
+                .map(|c| {
+                    assert_eq!((c.id, c.kind), (input.id, 4));
+                    assert!(c.text.is_empty());
+                    (c.checked, c.index)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(drain().is_empty());
+        for rgba in [0x90abcdef, 0x122334b8, 0] {
+            tint.set(Some(Color(rgba)));
+            assert_eq!(drain(), [(true, rgba)]);
+            tint.set(Some(Color(rgba)));
+            assert!(drain().is_empty());
+        }
+        tint.set(None);
+        assert_eq!(drain(), [(false, 0)]);
+        assert_eq!(query.get(), "draft");
+        assert_eq!(ui.inner.borrow().nodes[&input.id].appearance.mask, 1 << 25);
+    }
+
+    #[test]
+    fn placeholder_tint_is_scoped_to_ordinary_inputs() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let ordinary = ui.input("Search", signal(String::new()));
+        for element in [
+            &ordinary,
+            &ui.secure_input("Private", signal(String::new())),
+            &ui.text(|| "Label".into()),
+        ] {
+            element.style(|| style! {placeholder_color:0xfedcba98u32});
+        }
+        let inner = ui.inner.borrow();
+        let ids: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 49)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, [ordinary.id]);
+    }
+
+    #[test]
     fn presentation_preserves_values_and_automation_identity() {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         let query = signal(String::from("東京"));
