@@ -229,9 +229,15 @@ MainActor.assumeIsolated {
   editor.setMarkedText("に", selectedRange: NSRange(location: 0, length: 1),
                        replacementRange: NSRange(location: 1, length: 2))
   precondition(editor.hasMarkedText())
+  var submits: [String] = []
+  fields.onIntent = { submits.append(String(decoding: $0, as: UTF8.self)) }
+  @MainActor func submit(_ field: NSTextField) -> Bool {
+    fields.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+  }
   let marked = editor.markedRange()
   let selection = editor.selectedRange()
   let composing = editor.string
+  precondition(!submit(aligned))
   for mode in ["default", "preserve"] {
     precondition(fields.updateSnapshot(Data(mode.utf8)))
     _ = fields.sizeThatFits(width: 360)
@@ -241,9 +247,39 @@ MainActor.assumeIsolated {
     precondition(editor.string == composing)
     checkSelectionInk(mode == "default" ? defaultInk : nil)
   }
+  precondition(submits.isEmpty)
   editor.unmarkText()
+  let query = "文🌐かな"
+  editor.insertText(query, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+  settle()
+  let caret = NSRange(location: 1, length: 0)
+  for count in 1...2 {
+    editor.setSelectedRange(caret)
+    precondition(submit(aligned))
+    settle()
+    precondition(submits == Array(repeating: "aligned", count: count))
+    precondition(editor.string == query && editor.selectedRange() == NSRange(location: 0, length: query.utf16.count))
+  }
+  editor.setSelectedRange(caret)
+  precondition(submit(aligned))
   precondition(hidden.makeFirstResponder(ordinary) && ordinary.currentEditor() === editor)
+  editor.setSelectedRange(caret)
+  settle()
+  precondition(ordinary.currentEditor() === editor && editor.selectedRange() == caret)
+  precondition(submit(ordinary))
+  settle()
+  precondition(editor.selectedRange() == caret)
+  precondition(submits == ["aligned", "aligned", "aligned", "ordinary"])
   checkSelectionInk(defaultInk)
+  precondition(hidden.makeFirstResponder(aligned))
+  precondition(fields.updateSnapshot(Data("hide-on-submit".utf8)))
+  settle()
+  precondition(submit(aligned))
+  settle()
+  precondition(aligned.isHiddenOrHasHiddenAncestor && aligned.currentEditor() == nil)
+  precondition(submits == ["aligned", "aligned", "aligned", "ordinary", "aligned"])
+  precondition(fields.updateSnapshot(Data("preserve".utf8)))
+  settle()
   precondition(hidden.makeFirstResponder(aligned))
   checkSelectionInk(nil)
   precondition(hidden.makeFirstResponder(nil))

@@ -301,6 +301,8 @@ pub struct Style {
     pub macos_label_foreground: bool,
     /// Keep selected text in a regular macOS input the same color as unselected text.
     pub macos_inherit_selection_foreground: bool,
+    /// Select all text when a regular macOS input handles Return through a submit handler.
+    pub macos_select_all_on_submit: bool,
     pub foreground: Option<Color>,
     pub border_color: Option<Color>,
     pub font_size: Option<f32>,
@@ -432,6 +434,7 @@ impl Style {
             self.apple_preserve_disabled_content,
             self.macos_label_foreground && self.foreground.is_none(),
             self.macos_inherit_selection_foreground,
+            self.macos_select_all_on_submit,
         ];
         let mask = values
             .into_iter()
@@ -1018,6 +1021,41 @@ mod tests {
             assert_eq!(command.appearance.mask, 2 | (u32::from(enabled) << 30));
             assert_eq!(command.appearance.foreground_rgba, 0x123456ff);
             assert_eq!(inner.nodes[&field.id].text, "draft");
+        }
+    }
+
+    #[test]
+    fn macos_select_all_on_submit_only_updates_appearance() {
+        let mut ui = fixture();
+        let select = signal(false);
+        let read = select.clone();
+        let field = ui.input("Query", signal("draft".into()));
+        field.style(move || {
+            style! {foreground:0x123456ffu32,macos_inherit_selection_foreground:true,macos_select_all_on_submit:read.get()}
+        });
+        let calls = signal(0);
+        let count = calls.clone();
+        field.on_submit_with_modifiers(move |_| count.update(|n| *n += 1));
+        drain(&mut ui);
+        let base = 2 | (1 << 30);
+        assert_eq!(ui.inner.borrow().nodes[&field.id].appearance.mask, base);
+        for (expected, enabled) in [(1, true), (2, false)] {
+            select.set(enabled);
+            drain(&mut ui);
+            {
+                let inner = ui.inner.borrow();
+                assert_eq!(inner.outgoing.len(), 1);
+                let command = &inner.outgoing[0];
+                assert_eq!((command.id, command.op), (field.id, 5));
+                assert_eq!(command.appearance.mask, base | (u32::from(enabled) << 31));
+            }
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 1) },
+                1
+            );
+            assert_eq!(calls.get(), expected);
+            drain(&mut ui);
+            assert!(ui.inner.borrow().outgoing.is_empty());
         }
     }
 

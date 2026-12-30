@@ -1789,7 +1789,27 @@ public final class EidosHost: NSObject {
         control.isEnabled, !textView.hasMarkedText() else { return false }
       let bits: UInt8 = (flags.contains(.shift) ? 1 : 0) | (flags.contains(.control) ? 2 : 0)
         | (flags.contains(.option) ? 4 : 0) | (flags.contains(.command) ? 8 : 0)
-      return submit(UInt32(control.tag), modifiers: bits)
+      let id = UInt32(control.tag)
+      func canSelect(_ field: NativeInput, in window: NSWindow) -> Bool {
+        !closed && !markedInputs.contains(id) && kinds[id] == 4 && views[id] === field
+          && (appearances[id]?.mask ?? 0) & (1 << 31) != 0
+          && field.window === window && field.isDescendant(of: root)
+          && !field.isHiddenOrHasHiddenAncestor && field.isEnabled && field.isEditable
+          && window.firstResponder === textView && field.currentEditor() === textView
+          && textView.isEditable && !textView.hasMarkedText()
+      }
+      guard let field = control as? NativeInput, let window = field.window,
+        canSelect(field, in: window) else { return submit(id, modifiers: bits) }
+
+      // Submission can synchronously replace the field, move focus or change the query.
+      let original = textView.string
+      let wasKey = window.isKeyWindow
+      guard submit(id, modifiers: bits) else { return false }
+      if canSelect(field, in: window), !wasKey || window.isKeyWindow,
+        original.utf16.elementsEqual(textView.string.utf16) {
+        textView.setSelectedRange(NSRange(location: 0, length: original.utf16.count))
+      }
+      return true
     }
     public func controlTextDidEndEditing(_ notification: Notification) {
       if let field = notification.object as? NSTextField { finishMarked(UInt32(field.tag)) }

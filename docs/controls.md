@@ -268,6 +268,22 @@ fn library(ui: &mut Ui) {
 
 `on_submit` and `on_submit_with_modifiers` share a single handler. The last registration wins. `SubmitModifiers` exposes `shift`, `control`, `alt` and `command`. Software keyboards and UIKit's Return delegate can report all four as false.
 
+### Select text after submitting on macOS
+
+Use `macos_select_all_on_submit` with a regular `ui.input` when the next keystroke should replace the submitted text. Register a submit handler as usual.
+
+```rust
+use eidos::{signal, style, Ui};
+
+fn search(ui: &mut Ui, mut navigate: impl FnMut(bool) + 'static) {
+    let field = ui.input("Search", signal(String::new()));
+    field.style(|| style! { macos_select_all_on_submit: true });
+    field.on_submit_with_modifiers(move |keys| navigate(!keys.shift));
+}
+```
+
+The selection applies only while the same editor still owns focus and contains the submitted text. It skips marked text, hidden fields and disabled controls. It never requests focus. Use [`focus_and_select_all()`](focus.md) for a separate command that should move focus to the field.
+
 ### Give controls stable automation identifiers
 
 Call `element.automation_id("library.next")` when building a control. Reuse the identifier when rebuilding that control. Choose distinct names within a surface and scope lookups to the host when two windows show the same view. Identifiers must be nonblank, contain no control characters and fit in 256 UTF-8 bytes.

@@ -68,20 +68,42 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
         let mut ui = Ui::new("Field alignment", "dev.eidos.fields", 360., 96.);
         let preserve = signal(true);
         let update = preserve.clone();
+        let hide_on_submit = signal(false);
+        let hide = hide_on_submit.clone();
+        let visible = signal(true);
+        let show = visible.clone();
+        let show_on_submit = visible.clone();
         ui.on_snapshot(move |bytes| {
             update.set(bytes == b"preserve");
+            hide.set(bytes == b"hide-on-submit");
+            show.set(true);
             Ok(())
         });
         ui.column(style! {padding: 12, gap: 8, align: Align::Stretch}, |ui| {
             let ordinary = ui.input("Title", signal("Sample".to_owned()));
             ordinary.plain_input(0, 0);
             ordinary.automation_id("ordinary");
+            let ordinary_intents = ui.host_intents();
+            ordinary.on_submit_with_modifiers(move |_| {
+                ordinary_intents.send(b"ordinary");
+            });
             let aligned = ui.input("Subtitle", signal("Sample".to_owned()));
             aligned.plain_input_content_bounds(0, 0);
             aligned.automation_id("aligned");
+            let intents = ui.host_intents();
+            aligned.visible(move || visible.get());
+            aligned.on_submit_with_modifiers(move |_| {
+                intents.send(b"aligned");
+                if hide_on_submit.get() {
+                    show_on_submit.set(false);
+                }
+            });
             let inherit = preserve.clone();
             aligned.style(move || {
-                style! {macos_label_foreground:true, macos_inherit_selection_foreground:inherit.get()}
+                style! {
+                    macos_label_foreground:true, macos_inherit_selection_foreground:inherit.get(),
+                    macos_select_all_on_submit:true
+                }
             });
             let magnifier = ui.template_icon("inspect", eidos::Icon::Search);
             magnifier.automation_id("decorative.search");
