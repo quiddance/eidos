@@ -306,6 +306,30 @@ fn basket(ui: &mut Ui) {
 }
 ```
 
+### Pointer feedback on plain content buttons
+
+On macOS and Windows, bind the hover and pressed fills to the button. Keep the shortcut in the localized tooltip. The tooltip does not register the shortcut.
+
+```rust
+use eidos::{style, ButtonFeedback, ButtonVariant, Color, Icon, Ui};
+
+fn back_button(ui: &mut Ui, go_back: impl Fn() + 'static, hint: String) {
+    let button = ui.button_content("Back", go_back, |ui| {
+        ui.icon(Icon::Back);
+    });
+    button.style(|| style! {button_variant: ButtonVariant::Plain, radius: 6});
+    button.tooltip(move || hint.clone());
+    button.button_feedback(|| Some(ButtonFeedback {
+        hover: Color(0x33558814),
+        pressed: Color(0x33558824),
+        macos_label_foreground: true,
+        macos_hover_ms: 140,
+    }));
+}
+```
+
+AppKit uses the system label color with the supplied alpha when `macos_label_foreground` is true. Hover eases out unless Reduce Motion is on. Pressing changes the fill immediately and keeps the icon at full opacity. WinUI uses both RGBA colors with native button transitions. Disabled buttons show neither fill. Return `None` to restore ordinary button feedback. Other hosts keep their existing behavior.
+
 ## Segmented controls
 
 Use a segmented control for a small set of mutually exclusive options. It shares [ChoiceState](#single-choice) with `ui.choice`. Selection follows an item's key if the items move. Start with `selected: None` to leave the selection empty. Use `ui.choice` if the labels won't fit side by side at large text sizes.

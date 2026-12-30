@@ -14,6 +14,7 @@
 #include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
+#include <winrt/Windows.UI.h>
 
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace controls = xaml::Controls;
@@ -49,6 +50,28 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
     if (auto button = findButton(Tree::GetChild(root, i)))
       return button;
   return nullptr;
+}
+
+static void checkFeedback(controls::Button const &button, bool enabled) {
+  auto resources = button.Resources();
+  auto check = [&](wchar_t const *name, uint32_t rgba) {
+    auto key = winrt::box_value(name);
+    expect(resources.HasKey(key) == enabled, "unexpected feedback resource");
+    if (enabled) {
+      auto color = resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color();
+      expect(color.R == (rgba >> 24) && color.G == ((rgba >> 16) & 255) &&
+                 color.B == ((rgba >> 8) & 255) && color.A == (rgba & 255),
+             "incorrect button feedback color");
+    }
+  };
+  for (auto key : {L"ButtonBackgroundPointerOver", L"SubtleButtonBackgroundPointerOver"})
+    check(key, 0x10203040);
+  for (auto key : {L"ButtonBackgroundPressed", L"SubtleButtonBackgroundPressed"})
+    check(key, 0x50607080);
+  for (auto key : {L"ButtonBackgroundDisabled", L"SubtleButtonBackgroundDisabled"})
+    check(key, 0);
+  expect(winrt::unbox_value<winrt::hstring>(controls::ToolTipService::GetToolTip(button)) ==
+             L"Reload", "button tooltip changed");
 }
 
 static void checkFill(xaml::FrameworkElement const &root, bool inside) {
@@ -207,10 +230,15 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     one.sizes = 0;
     expect(two.measure(180) == empty, "different initial heights");
     checkFill(one.root, true);
+    auto button = findButton(one.root);
+    checkFeedback(button, true);
     one.snapshot(message);
     float wide = one.measure(480);
     wrapped = one.measure(180);
     checkFill(one.root, false);
+    expect(findButton(one.root) == button, "feedback replaced native button");
+    checkFeedback(button, false);
+    checkFeedback(findButton(two.root), true);
     expect(wrapped > wide && wide > empty, "conditional text did not wrap");
     expect(two.measure(180) == empty, "snapshot leaked to sibling");
     later(&Smoke::activate);
@@ -223,6 +251,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     checkFill(one.root, true);
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
+    checkFeedback(button, true);
     for (auto const &root : {one.root, two.root}) {
       auto refresh = findButton(root);
       expect(refresh && xaml::Automation::AutomationProperties::GetAutomationId(refresh) ==

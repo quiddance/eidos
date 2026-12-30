@@ -12,6 +12,8 @@ fn details(title: &'static str) -> Ui {
         incoming.set(text.to_owned());
         Ok(())
     });
+    #[cfg(target_os = "windows")]
+    let feedback = message.clone();
     let visible = message.clone();
     let status = message.clone();
     let intents = ui.host_intents();
@@ -44,8 +46,26 @@ fn details(title: &'static str) -> Ui {
                 ui.text(move || message.get()).automation_id("details.message");
             });
             rust {
-                ui.button("Refresh", move || { intents.send(b"refresh"); })
-                    .automation_id("details.refresh");
+                let refresh = move || { intents.send(b"refresh"); };
+                #[cfg(not(target_os = "windows"))]
+                let button = ui.button("Refresh", refresh);
+                #[cfg(target_os = "windows")]
+                let button = {
+                    let button = ui.button_content("Refresh", refresh, |ui| {
+                        ui.text(|| "Refresh".into());
+                    });
+                    button.style(|| style! {button_variant:eidos::ButtonVariant::Plain});
+                    button.button_feedback(move || feedback.with(|text| text.is_empty()).then_some(
+                        eidos::ButtonFeedback {
+                            hover: eidos::Color(0x10203040),
+                            pressed: eidos::Color(0x50607080),
+                            ..Default::default()
+                        }
+                    ));
+                    button.tooltip(|| "Reload".into());
+                    button
+                };
+                button.automation_id("details.refresh");
             }
         }
     }

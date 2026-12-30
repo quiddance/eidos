@@ -10,6 +10,9 @@ import Foundation
     override func hitTest(for event: NSEvent, in frame: NSRect, of view: NSView) -> NSCell.HitResult {
       guard !isBordered, isEnabled else { return super.hitTest(for: event, in: frame, of: view) }
       let point = view.convert(event.locationInWindow, from: nil)
+      if let button = view as? NativeButton, button.hasFeedback && !button.containsFeedbackPoint(point) {
+        return []
+      }
       return frame.contains(point) ? [.contentArea, .trackableArea] : []
     }
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in view: NSView) -> NSRect {
@@ -36,16 +39,70 @@ import Foundation
     private var resting: CGColor?
     private var hover: CGColor?
     private var inside = false
+    private var feedback: (hover: NSColor, pressed: NSColor, duration: TimeInterval)?
+    var hasFeedback: Bool { feedback != nil }
+    private var trackingPress = false
+    private let fillAnimation = "eidos.buttonHover"
     var actionRole: UInt32 = 0
     var actionChecked = false
     var rowSelected: Bool?
     var decoration: NativeView?
     var preserveDisabledContent = false
     var reported: UInt8?
-    var observe: ((UInt8) -> Void)? { didSet { configure(leading: leading, trailing: trailing, hover: hover) } }
+    var observe: ((UInt8) -> Void)? { didSet { updateTracking() } }
     override var isEnabled: Bool { didSet { updateFill() } }
-    func refreshState(pressed: Bool) {
-      decoration?.alphaValue = isEnabled ? (pressed ? 0.7 : 1) : (preserveDisabledContent ? 1 : 0.5)
+    func setFeedback(hover: NSColor?, pressed: NSColor?, duration: TimeInterval) {
+      let wasCustom = hasFeedback
+      if let hover, let pressed {
+        wantsLayer = true
+        feedback = (hover, pressed, duration)
+      } else {
+        feedback = nil
+        layer?.removeAnimation(forKey: fillAnimation)
+        layer?.backgroundColor = resting
+      }
+      if wasCustom != hasFeedback, let area {
+        removeTrackingArea(area)
+        self.area = nil
+        if feedback == nil && self.hover == nil && observe == nil { inside = false }
+      }
+      updateTracking()
+    }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      if feedback != nil { updateFill() }
+    }
+    func containsFeedbackPoint(_ point: NSPoint) -> Bool {
+      guard bounds.contains(point) else { return false }
+      let radius = min(layer?.cornerRadius ?? 0, bounds.width / 2, bounds.height / 2)
+      let dx = max(0, abs(point.x - bounds.midX) - (bounds.width / 2 - radius))
+      let dy = max(0, abs(point.y - bounds.midY) - (bounds.height / 2 - radius))
+      return dx * dx + dy * dy <= radius * radius
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      if feedback != nil && !containsFeedbackPoint(convert(point, from: superview)) { return nil }
+      return super.hitTest(point)
+    }
+    func refreshState(pressed: Bool, animate: Bool = false) {
+      decoration?.alphaValue = isEnabled ? (pressed && feedback == nil ? 0.7 : 1) : (preserveDisabledContent ? 1 : 0.5)
+      if let feedback, let layer {
+        let fill: NSColor? = !isEnabled ? nil : pressed ? feedback.pressed :
+          inside && !trackingPress ? feedback.hover : nil
+        let old = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+          layer.backgroundColor = fill?.cgColor ?? resting
+        }
+        layer.removeAnimation(forKey: fillAnimation)
+        if animate && isEnabled && !pressed && !trackingPress && feedback.duration > 0
+          && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          let transition = CABasicAnimation(keyPath: "backgroundColor")
+          transition.fromValue = old ?? NSColor.clear.cgColor
+          transition.toValue = layer.backgroundColor ?? NSColor.clear.cgColor
+          transition.duration = feedback.duration
+          transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          layer.add(transition, forKey: fillAnimation)
+        }
+      }
       observedState(inside: inside, pressed: pressed)
     }
     // The cell can complete keyboard or pointer tracking by resetting its
@@ -55,12 +112,17 @@ import Foundation
       refreshState(pressed: isHighlighted)
     }
     override func mouseDown(with event: NSEvent) {
+      trackingPress = feedback != nil
       super.mouseDown(with: event)
+      trackingPress = false
+      if feedback != nil, let window {
+        inside = containsFeedbackPoint(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+      }
       refreshState(pressed: isHighlighted)
     }
     private func updateFill() {
       refreshState(pressed: isHighlighted)
-      if let hover { layer?.backgroundColor = inside && isEnabled ? hover : resting }
+      if feedback == nil, let hover { layer?.backgroundColor = inside && isEnabled ? hover : resting }
     }
     func configure(leading: Bool, trailing: Bool, hover: CGColor?) {
       self.leading = leading
@@ -69,25 +131,41 @@ import Foundation
       alignment = leading || trailing ? (right ? .right : .left) : .center
       resting = layer?.backgroundColor
       self.hover = hover
-      if (hover != nil || observe != nil) && area == nil {
-        let tracking = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect,
-          .mouseEnteredAndExited], owner: self, userInfo: nil)
+      updateTracking()
+    }
+    private func updateTracking() {
+      if (hover != nil || observe != nil || feedback != nil) && area == nil {
+        var options: NSTrackingArea.Options = [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited]
+        if feedback != nil { options.formUnion([.mouseMoved, .enabledDuringMouseDrag]) }
+        let tracking = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
         area = tracking
         addTrackingArea(tracking)
-      } else if hover == nil, observe == nil, let area {
+      } else if hover == nil, observe == nil, feedback == nil, let area {
         removeTrackingArea(area)
         self.area = nil
         inside = false
       }
       updateFill()
     }
+    func updatePointer(_ point: NSPoint?) {
+      let next = point.map(containsFeedbackPoint) ?? false
+      guard next != inside else { return }
+      inside = next
+      refreshState(pressed: isHighlighted, animate: true)
+    }
+    override func mouseMoved(with event: NSEvent) {
+      guard feedback != nil else { super.mouseMoved(with: event); return }
+      updatePointer(convert(event.locationInWindow, from: nil))
+    }
     override func mouseEntered(with event: NSEvent) {
       guard area != nil && event.trackingArea === area else { super.mouseEntered(with: event); return }
+      if feedback != nil { updatePointer(convert(event.locationInWindow, from: nil)); return }
       inside = true
       updateFill()
     }
     override func mouseExited(with event: NSEvent) {
       guard area != nil && event.trackingArea === area else { super.mouseExited(with: event); return }
+      if feedback != nil { updatePointer(nil); return }
       inside = false
       updateFill()
     }
@@ -1074,6 +1152,18 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
+        case 50:
+          #if os(macOS)
+            if let button = views[command.id] as? NativeButton {
+              func ink(_ value: UInt32) -> NSColor? {
+                if command.checked == 0 { return nil }
+                return command.checked == 2
+                  ? NSColor.labelColor.withAlphaComponent(CGFloat(value & 255) / 255) : color(value)
+              }
+              button.setFeedback(hover: ink(command.kind), pressed: ink(command.index),
+                                 duration: TimeInterval(command.parent) / 1000)
+            }
+          #endif
         case 33, 34:
           if let view = views[command.id] {
             help[command.id, default: NativeHelp()].apply(command, to: view)

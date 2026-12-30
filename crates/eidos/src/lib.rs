@@ -114,7 +114,7 @@ use taffy::Overflow;
 pub use virtual_list::*;
 
 /// Packed RGBA color, with alpha in the least significant byte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Color(pub u32);
 impl From<u32> for Color {
     fn from(value: u32) -> Self {
@@ -220,6 +220,7 @@ struct OwnedCommand {
     text: Vec<u8>,
     label: String,
     checked: bool,
+    checked_code: Option<u8>,
     index: u32,
     appearance: Appearance,
     font_family: Option<Rc<str>>,
@@ -249,7 +250,7 @@ impl OwnedCommand {
                 },
             ),
             label: Bytes::of(&self.label),
-            checked: self.checked as u8,
+            checked: self.checked_code.unwrap_or(self.checked as u8),
             index: self.index,
             appearance: Appearance {
                 font_family: self

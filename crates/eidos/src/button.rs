@@ -60,6 +60,17 @@ pub struct ButtonState {
     pub disabled: bool,
 }
 
+/// Native pointer feedback for a plain content button on macOS and Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonFeedback {
+    pub hover: Color,
+    pub pressed: Color,
+    /// Use the current AppKit label color and the alpha from each fill.
+    pub macos_label_foreground: bool,
+    /// Hover transition duration in milliseconds. Reduce Motion disables it.
+    pub macos_hover_ms: u16,
+}
+
 impl Ui {
     /// Creates an icon with no separate accessibility stop.
     #[track_caller]
@@ -147,6 +158,41 @@ impl Ui {
 }
 
 impl Element {
+    /// Binds native hover and press fills to a content button. Return `None`
+    /// to restore normal feedback. Hosts other than AppKit and WinUI ignore it.
+    #[track_caller]
+    pub fn button_feedback(&self, read: impl Fn() -> Option<ButtonFeedback> + 'static) {
+        let weak = self.inner.clone();
+        let id = self.id;
+        let mut last = None;
+        self.retain(effect(move || {
+            let next = read();
+            let Some(inner) = weak.upgrade() else { return };
+            let mut inner = inner.borrow_mut();
+            let Some(node) = inner.nodes.get(&id) else {
+                return;
+            };
+            assert_eq!(
+                node.kind, CONTENT_BUTTON,
+                "button_feedback requires button_content"
+            );
+            if last == next {
+                return;
+            }
+            let feedback = next.unwrap_or_default();
+            inner.pending.push(OwnedCommand {
+                op: 50,
+                id,
+                checked_code: Some(next.map_or(0, |f| 1 + u8::from(f.macos_label_foreground))),
+                kind: feedback.hover.0,
+                index: feedback.pressed.0,
+                parent: feedback.macos_hover_ms.into(),
+                ..Default::default()
+            });
+            last = next;
+        }));
+    }
+
     /// Observes a native button for its mounted lifetime. Subscribe only when
     /// you need to render additional feedback. The host draws its own focus ring.
     #[track_caller]
@@ -221,6 +267,55 @@ pub(super) fn update(ui: &Ui, id: u32, text: Bytes, bits: u8) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_round_trips_through_the_native_batch_and_resets() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let button = ui.button_content("Action", || {}, |_| {});
+        let value = signal(None::<ButtonFeedback>);
+        let read = value.clone();
+        button.button_feedback(move || read.get());
+        let mut drain = || {
+            let mut batch = Commands::default();
+            assert_eq!(unsafe { eidos_ui_updates(&mut ui, &mut batch) }, 1);
+            if batch.len == 0 {
+                return vec![];
+            }
+            unsafe { std::slice::from_raw_parts(batch.data, batch.len) }
+                .iter()
+                .filter(|c| c.op == 50)
+                .map(|c| {
+                    assert_eq!(c.id, button.id);
+                    (c.checked, c.kind, c.index, c.parent)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(drain().is_empty());
+        for semantic in [false, true] {
+            let feedback = ButtonFeedback {
+                hover: Color(0xfedcba98),
+                pressed: Color(0x80000000),
+                macos_label_foreground: semantic,
+                macos_hover_ms: u16::MAX,
+            };
+            value.set(Some(feedback));
+            assert_eq!(
+                drain(),
+                [(if semantic { 2 } else { 1 }, 0xfedcba98, 0x80000000, 65535)]
+            );
+            value.set(Some(feedback));
+            assert!(drain().is_empty());
+        }
+        value.set(None);
+        assert_eq!(drain(), [(0, 0, 0, 0)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "button_feedback requires button_content")]
+    fn feedback_rejects_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.text(|| "Label".into()).button_feedback(|| None);
+    }
 
     #[test]
     fn template_icon_preserves_fallback_and_keeps_the_button_as_the_only_action() {

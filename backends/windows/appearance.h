@@ -121,6 +121,37 @@ inline void placeholderColor(EidosHost::Node &node, bool enabled, uint32_t rgba)
         .as<xaml::Media::SolidColorBrush>().Color(color);
 }
 
+// Keep WinUI in charge of capture, drag-out, reentry and keyboard activation.
+// Change live brushes in place so an active visual state sees palette updates.
+inline void buttonBrush(xaml::ResourceDictionary const &resources,
+                        wchar_t const *name, bool enabled, uint32_t rgba) {
+  auto key = winrt::box_value(name);
+  if (resources.HasKey(key)) {
+    if (enabled)
+      resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color(unpackColor(rgba));
+    else
+      resources.Remove(key);
+  } else if (enabled)
+    resources.Insert(key, brush(rgba));
+}
+
+inline void buttonFeedback(EidosHost::Node &node, bool enabled,
+                           uint32_t hover, uint32_t pressed) {
+  if (!enabled && !node.buttonFeedback)
+    return;
+  node.buttonFeedback = enabled;
+  auto resources = node.view.Resources();
+  // The regular and SubtleButtonStyle templates use separate resource keys.
+  buttonBrush(resources, L"ButtonBackgroundPointerOver",
+              enabled || (node.appearance.mask & HoverBackground),
+              enabled ? hover : node.appearance.hover_background_rgba);
+  buttonBrush(resources, L"SubtleButtonBackgroundPointerOver", enabled, hover);
+  for (auto key : {L"ButtonBackgroundPressed", L"SubtleButtonBackgroundPressed"})
+    buttonBrush(resources, key, enabled, pressed);
+  for (auto key : {L"ButtonBackgroundDisabled", L"SubtleButtonBackgroundDisabled"})
+    buttonBrush(resources, key, enabled, 0);
+}
+
 inline uint32_t changes(EidosAppearance const &before,
                         EidosAppearance const &value) {
   uint32_t changed = before.mask ^ value.mask;
@@ -374,20 +405,9 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   }
   if (buttonNode && (changed & (HoverBackground | ButtonLeading | ButtonTrailing))) {
     auto button = node.view.as<controls::Primitives::ButtonBase>();
-    if (changed & HoverBackground) {
-      // Keep WinUI's native pointer, pressed, disabled and focus states.
-      auto resources = button.Resources();
-      auto key = winrt::box_value(L"ButtonBackgroundPointerOver");
-      if (value.mask & HoverBackground) {
-        auto fill = brush(value.hover_background_rgba);
-        if (resources.HasKey(key))
-          resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color(fill.Color());
-        else
-          resources.Insert(key, fill);
-      } else if (resources.HasKey(key)) {
-        resources.Remove(key);
-      }
-    }
+    if ((changed & HoverBackground) && !node.buttonFeedback)
+      buttonBrush(button.Resources(), L"ButtonBackgroundPointerOver",
+                  value.mask & HoverBackground, value.hover_background_rgba);
     if (node.kind == EIDOS_UI_BUTTON && (changed & (ButtonLeading | ButtonTrailing))) {
       if (value.mask & (ButtonLeading | ButtonTrailing)) {
         button.HorizontalContentAlignment(value.mask & ButtonTrailing

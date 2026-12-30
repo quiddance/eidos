@@ -113,7 +113,7 @@ appearance! {
 }
 
 pub fn supported(c: &Command) -> bool {
-    (matches!(c.op, 0..=8 | 11..=20 | 24 | 25 | 31..=41 | 45..=49)
+    (matches!(c.op, 0..=8 | 11..=20 | 24 | 25 | 31..=41 | 45..=50)
         || (c.op == 42 && matches!(c.kind, 20 | 21))
         || (c.op == 43 && c.kind == 3)
         || (c.op == 44 && c.id == 0 && c.kind <= 2))

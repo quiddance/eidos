@@ -113,6 +113,10 @@ enum { EIDOS_DECORATIVE_TEXT=48 };
  * including fully transparent colors. checked=0 restores the current style.
  * High contrast takes precedence over the explicit override. */
 enum { EIDOS_SET_PLACEHOLDER_COLOR=49 };
+/* CONTENT_BUTTON only. checked=0 restores defaults, 1 uses explicit RGBA,
+ * 2 uses AppKit label color with the supplied alpha (WinUI uses explicit RGBA).
+ * kind=hover 0xRRGGBBAA, index=pressed 0xRRGGBBAA, parent=AppKit hover ms. */
+enum { EIDOS_SET_BUTTON_FEEDBACK=50 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.

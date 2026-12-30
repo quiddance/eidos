@@ -76,6 +76,29 @@ import UIKit
   #if compiler(>=6.2)
   if #available(macOS 26.0, *) { require(button.bezelStyle == .glass && button.tintProminence == .primary) }
   #endif
+  let plain = NativeButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+  plain.installContent("Action")
+  plain.isBordered = false
+  plain.wantsLayer = true
+  plain.layer?.cornerRadius = 8
+  plain.configure(leading: false, trailing: false, hover: nil)
+  plain.setFeedback(hover: .red, pressed: .blue, duration: 0.14)
+  plain.updatePointer(NSPoint(x: 1, y: 1))
+  require(plain.layer?.backgroundColor == nil)
+  plain.updatePointer(NSPoint(x: 12, y: 12))
+  require(plain.layer?.backgroundColor == NSColor.red.cgColor)
+  require((plain.layer?.animation(forKey: "eidos.buttonHover") != nil)
+    == !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  plain.refreshState(pressed: true)
+  require(plain.layer?.backgroundColor == NSColor.blue.cgColor && plain.decoration?.alphaValue == 1)
+  require(plain.layer?.animation(forKey: "eidos.buttonHover") == nil)
+  plain.isEnabled = false
+  require(plain.layer?.backgroundColor == nil && plain.decoration?.alphaValue == 0.5)
+  plain.isEnabled = true
+  require(plain.layer?.backgroundColor == NSColor.red.cgColor)
+  plain.setFeedback(hover: nil, pressed: nil, duration: 0)
+  plain.refreshState(pressed: true)
+  require(plain.layer?.backgroundColor == nil && plain.decoration?.alphaValue == 0.7)
   button.highlight(true)
   #else
   require(button.accessibilityTraits.contains(.button))
