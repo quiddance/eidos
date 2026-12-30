@@ -704,6 +704,81 @@ mod tests {
             near(f[&ids[3]].x, 50. + remaining + label_width + 12.);
         }
     }
+    unsafe extern "C" fn trimmed(_: *mut c_void, _: u32, width: f32, _: f32) -> UiSize {
+        // A native label can leave part of its proposal unused after trimming.
+        let width = match width {
+            40. => 37.,
+            96. => 91.,
+            w if w < 0. => 135.,
+            w => w.min(135.),
+        };
+        UiSize { width, height: 20. }
+    }
+
+    #[test]
+    fn max_content_grid_uses_native_trimmed_width_after_cap_changes() {
+        let mut ui = fixture();
+        let cap = signal(40.);
+        let read = cap.clone();
+        let mut ids = Vec::new();
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        const TEXT: &str = "123456789 of 987654321";
+        ui.grid(
+            style! {width:240,gap_x:4,grid_columns:vec![GridTrack::fraction(1.),intrinsic]},
+            |ui| {
+                ids.push(
+                    ui.row(style! {min_width:0,justify_self:Align::Stretch}, |_| {})
+                        .id,
+                );
+                let label = ui.text(|| TEXT.into());
+                label.style(move || style! {character_ellipsis:true,max_width:read.get()});
+                ids.push(label.id);
+            },
+        );
+        for (limit, expected) in [(40., 37.), (96., 91.), (40., 37.), (160., 135.)] {
+            cap.set(limit);
+            let f = measured_frames(&mut ui, 240., 46., trimmed);
+            near(f[&ids[1]].width, expected);
+            near(f[&ids[0]].width, 236. - expected);
+            near(f[&ids[1]].x, 240. - expected);
+            assert_eq!(ui.inner.borrow().nodes[&ids[1]].text, TEXT);
+        }
+    }
+
+    #[test]
+    fn capped_ellipsis_keeps_uncapped_wrapping_and_fixed_track_behavior() {
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        for (track, style, expected) in [
+            (intrinsic, style! {character_ellipsis:true}, 135.),
+            (intrinsic, style! {max_width:40}, 40.),
+            (
+                intrinsic,
+                style! {character_ellipsis:true,max_width:44,padding_x:2},
+                41.,
+            ),
+            (
+                intrinsic,
+                style! {character_ellipsis:true,width:40,max_width:96},
+                40.,
+            ),
+            (
+                GridTrack::points(24.),
+                style! {character_ellipsis:true,max_width:96,min_width:0,justify_self:Align::Stretch},
+                24.,
+            ),
+        ] {
+            let mut ui = fixture();
+            let mut id = None;
+            ui.grid(style! {width:240,grid_columns:vec![track]}, |ui| {
+                let label = ui.text(|| "123456789 of 987654321".into());
+                label.style(move || style.clone());
+                id = Some(label.id);
+            });
+            let f = measured_frames(&mut ui, 240., 46., trimmed);
+            near(f[&id.unwrap()].width, expected);
+        }
+    }
+
     #[test]
     fn short_native_actions_respect_touch_minimums_and_explicit_constraints() {
         for target in [44., 48.] {
@@ -797,6 +872,14 @@ mod tests {
         }
     }
     fn frames(ui: &mut Ui, width: f32, height: f32) -> BTreeMap<u32, Frame> {
+        measured_frames(ui, width, height, measure)
+    }
+    fn measured_frames(
+        ui: &mut Ui,
+        width: f32,
+        height: f32,
+        measure: Measure,
+    ) -> BTreeMap<u32, Frame> {
         let mut out = Frames::default();
         let mut commands = Commands::default();
         for _ in 0..8 {

@@ -1830,7 +1830,8 @@ unsafe fn layout_root(
             })
             .collect();
         let invalid_measurement = Cell::new(false);
-        inner
+        let state = &mut *inner;
+        state
             .tree
             .compute_layout_with_measure(
                 root,
@@ -1838,7 +1839,7 @@ unsafe fn layout_root(
                     width: AvailableSpace::Definite(width),
                     height: space,
                 },
-                |known, available, _, id, _| {
+                |known, available, _, id, style| {
                     let constraint = |known: Option<f32>, space: AvailableSpace| {
                         known.unwrap_or(match space {
                             AvailableSpace::Definite(v) => v,
@@ -1863,10 +1864,26 @@ unsafe fn layout_root(
                                     | BADGE
                             ) =>
                         {
+                            // A trimmed line can occupy less than its cap. Measure the
+                            // content box before Taffy allocates the intrinsic track.
+                            let mut width = constraint(known.width, available.width);
+                            if node.1 == 2
+                                && known.width.is_none()
+                                && available.width == AvailableSpace::MaxContent
+                                && style.size.width.is_auto()
+                            {
+                                if let Some(cap) = style.max_size.width.into_option() {
+                                    if state.nodes[&node.0].appearance.mask & (1 << 24) != 0 {
+                                        let padding = style.padding.left.into_raw().value()
+                                            + style.padding.right.into_raw().value();
+                                        width = (cap - padding).max(0.);
+                                    }
+                                }
+                            }
                             callback(
                                 context,
                                 node.0,
-                                constraint(known.width, available.width),
+                                width,
                                 constraint(known.height, available.height),
                             )
                         }

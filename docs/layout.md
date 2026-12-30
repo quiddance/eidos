@@ -55,7 +55,9 @@ let label = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
 let columns = vec![label, GridTrack::fraction(1.), label];
 ```
 
-Pass `columns` as `grid_columns`. The middle track can shrink to zero. If the labels, gaps and padding alone exceed the available width, the grid overflows. At narrow widths, reduce the label cap or hide optional content.
+Pass `columns` as `grid_columns`. To let the editor use space left over after truncation, give the label `character_ellipsis: true` and a `max_width`. Eidos asks the native label how much space it needs within that limit. Some platforms report a smaller width when another whole character won’t fit. An explicit `width` reserves that space even when the text is shorter.
+
+The middle track can shrink to zero. If the labels, gaps and padding alone exceed the available width, the grid overflows. At narrow widths, reduce the label cap or hide optional content.
 
 `GridPlacement::span(n)` lets auto placement choose the starting line. `GridPlacement::at(start, span)` selects a one-based line. Apply placements through `grid_column` and `grid_row` on the child. Spans must be positive and fit within Taffy's signed 16-bit grid-line range, as must explicit track counts.
 
