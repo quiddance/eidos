@@ -34,7 +34,8 @@ enum Property : uint32_t {
   FocusBorder = 1u << 23,
   CharacterEllipsis = 1u << 24,
   SecondaryPlaceholder = 1u << 25,
-  InsetFreeText = 1u << 26
+  InsetFreeText = 1u << 26,
+  InnerBorderBackground = 1u << 27
 };
 inline winrt::Windows::UI::Color unpackColor(uint32_t rgba) {
   return {uint8_t(rgba), uint8_t(rgba >> 24), uint8_t(rgba >> 16),
@@ -316,6 +317,32 @@ inline void overlayAppearance(EidosHost::Node &node,
   else
     node.decoration.ClearValue(controls::Panel::BackgroundProperty());
 }
+// Keep the Canvas and its live controls in place. The optional fill stretches
+// behind it, leaving the existing outline above content and out of layout.
+inline void innerBackground(EidosHost::Node &node, EidosAppearance const &value,
+                            uint32_t changed) {
+  auto children = node.decoration.Children();
+  const bool hasFill = children.Size() == 3;
+  if (!(value.mask & InnerBorderBackground) || !(value.mask & Background)) {
+    if (hasFill)
+      children.RemoveAt(0);
+    background(node.content.as<controls::Panel>(), value);
+    return;
+  }
+  auto fill = hasFill ? children.GetAt(0).as<controls::Border>() : controls::Border();
+  if (!hasFill) {
+    fill.IsHitTestVisible(false);
+    fill.BackgroundSizing(controls::BackgroundSizing::InnerBorderEdge);
+    fill.BorderBrush(brush(0));
+    // Keep the panel's hit area without painting its color twice.
+    node.content.Background(brush(0));
+    children.InsertAt(0, fill);
+    changed |= Background | BorderWidth | Radius;
+  }
+  if (changed & Background)
+    background(fill, value);
+  stroke(fill, changed & (BorderWidth | Radius), value);
+}
 inline void badgeDefaults(controls::ContentControl const &badge, uint32_t mask) {
   if (!(mask & Radius)) badge.CornerRadius({64, 64, 64, 64});
   if (!(mask & FontSize)) badge.FontSize(12);
@@ -384,7 +411,7 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   } else
     node.fontFamily.clear();
   // Independent opacity animation needs only the mounted element.
-  if (changed & (Text | Stroke | Background)) {
+  if (changed & (Text | Stroke | Background | InnerBorderBackground)) {
     if (auto control = node.view.try_as<controls::Control>()) {
       text(control, changed, value);
       if (changed & Background) {
@@ -416,6 +443,12 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       }
       if (node.overlayKind)
         overlayAppearance(node, value, changed);
+      else if (node.decoration &&
+               (node.kind == EIDOS_UI_COLUMN || node.kind == EIDOS_UI_ROW ||
+                node.kind == EIDOS_UI_STACK) &&
+               ((node.appearance.mask | value.mask) & InnerBorderBackground) &&
+               (changed & (Background | BorderWidth | Radius | InnerBorderBackground)))
+        innerBackground(node, value, changed);
       else if (changed & Background) {
         if (!panel)
           background(node.decoration.as<controls::Panel>(), value);
@@ -425,8 +458,8 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
           background(panel, value);
       }
       if (node.decoration && (changed & Stroke)) {
-        auto outline =
-            node.decoration.Children().GetAt(1).as<controls::Border>();
+        auto children = node.decoration.Children();
+        auto outline = children.GetAt(children.Size() - 1).as<controls::Border>();
         stroke(outline, changed, value);
         if ((changed & FocusBorder) &&
             (node.kind == EIDOS_UI_COLUMN || node.kind == EIDOS_UI_ROW ||

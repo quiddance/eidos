@@ -51,6 +51,27 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
   return nullptr;
 }
 
+static void checkFill(xaml::FrameworkElement const &root, bool inside) {
+  using Tree = xaml::Media::VisualTreeHelper;
+  auto canvas = Tree::GetParent(findButton(root)).as<controls::Canvas>();
+  auto grid = Tree::GetParent(canvas).as<controls::Grid>();
+  auto layers = grid.Children();
+  expect(layers.Size() == (inside ? 3u : 2u), "unexpected surface layers");
+  auto alpha = [](auto const &panel) {
+    return panel.Background().template as<xaml::Media::SolidColorBrush>().Color().A;
+  };
+  expect(alpha(canvas) == (inside ? 0 : 0x1a), "incorrect canvas fill");
+  auto outline = layers.GetAt(layers.Size() - 1).as<controls::Border>();
+  expect(outline.BorderThickness().Left == 1, "missing outline");
+  if (inside) {
+    auto fill = layers.GetAt(0).as<controls::Border>();
+    expect(!fill.IsHitTestVisible() && alpha(fill) == 0x1a &&
+               fill.BackgroundSizing() == controls::BackgroundSizing::InnerBorderEdge &&
+               fill.BorderThickness().Left == 1 && fill.CornerRadius().TopLeft == 6,
+           "incorrect inner border fill");
+  }
+}
+
 struct Surface {
   EidosWindowsHost *host{};
   xaml::FrameworkElement root{nullptr};
@@ -185,9 +206,11 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(one.last.height == empty, "Loaded did not notify the attached size");
     one.sizes = 0;
     expect(two.measure(180) == empty, "different initial heights");
+    checkFill(one.root, true);
     one.snapshot(message);
     float wide = one.measure(480);
     wrapped = one.measure(180);
+    checkFill(one.root, false);
     expect(wrapped > wide && wide > empty, "conditional text did not wrap");
     expect(two.measure(180) == empty, "snapshot leaked to sibling");
     later(&Smoke::activate);
@@ -197,6 +220,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
            "preferred size did not coalesce");
     one.snapshot({});
     expect(one.measure(180) == empty, "hidden row still contributes height");
+    checkFill(one.root, true);
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
     for (auto const &root : {one.root, two.root}) {

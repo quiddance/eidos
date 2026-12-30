@@ -18,6 +18,15 @@ fn details(title: &'static str) -> Ui {
     ui! { ui,
         column(padding: 12, gap: 8) {
             rust {
+                #[cfg(target_os = "windows")]
+                {
+                    let empty = message.clone();
+                    ui.style(move || style! {
+                        padding: 12, gap: 8, radius: 6, border_width: 1,
+                        border_color: 0x00000000u32, background: 0x4772b51au32,
+                        windows_inner_border_background: empty.with(|text| text.is_empty())
+                    });
+                }
                 let heading = ui.text(move || title.to_owned());
                 heading.style(|| style! {
                     inset_free_text:true, character_ellipsis:true, align_self:Align::Start

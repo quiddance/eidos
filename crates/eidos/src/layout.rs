@@ -287,6 +287,8 @@ pub struct Style {
     /// Lay out one line of text without extra native label padding.
     /// Use character_ellipsis to truncate instead of clipping.
     pub inset_free_text: bool,
+    /// On Windows, paint a layout container’s background up to the inner edge of its border.
+    pub windows_inner_border_background: bool,
     /// Show the input label as a placeholder in the native secondary color.
     pub secondary_placeholder: bool,
     /// Override a regular input’s placeholder color in standard contrast.
@@ -420,6 +422,7 @@ impl Style {
             self.character_ellipsis,
             self.secondary_placeholder,
             self.inset_free_text,
+            self.windows_inner_border_background,
         ];
         let mask = values
             .into_iter()
@@ -983,6 +986,69 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn windows_inner_border_background_updates_in_place_and_resets() {
+        let mut ui = fixture();
+        let inside = signal(false);
+        let read = inside.clone();
+        let row = ui.row(Style::default(), |_| {});
+        row.style(move || style! {background:0x12345678u32,border_width:1,windows_inner_border_background:read.get()});
+        drain(&mut ui);
+        let base = 1 | (1 << 4);
+        assert_eq!(ui.inner.borrow().nodes[&row.id].appearance.mask, base);
+        for active in [true, false] {
+            inside.set(active);
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.op, c.id), (5, row.id));
+            assert_eq!(c.appearance.mask, base | (u32::from(active) << 27));
+        }
+    }
+
+    #[test]
+    fn content_button_centers_an_inherited_glyph_across_enabled_changes() {
+        let mut ui = fixture();
+        let enabled = signal(true);
+        let read = enabled.clone();
+        let mut glyph = 0;
+        let button = ui.button_content(
+            "Open",
+            || {},
+            |ui| {
+                let text = ui.decorative_text(|| "↗".into());
+                text.style(|| style! {width:12,height:12,font_size:12});
+                glyph = text.id;
+            },
+        );
+        button.style(move || {
+            style! {
+                width:24, height:24, min_width:24, min_height:24,
+                button_variant:ButtonVariant::Plain, padding_x:0, padding_y:0,
+                border_width:0, foreground:0x123456ffu32, enabled:read.get()
+            }
+        });
+        for active in [true, false, true] {
+            enabled.set(active);
+            let layout = frames(&mut ui, 120., 48.);
+            let b = layout[&button.id];
+            let g = layout[&glyph];
+            assert_eq!((b.width, b.height), (24., 24.));
+            assert_eq!(
+                (g.x - b.x, g.y - b.y, g.width, g.height),
+                (6., 6., 12., 12.)
+            );
+            let inner = ui.inner.borrow();
+            let parent = &inner.nodes[&button.id].appearance;
+            assert_eq!(parent.enabled, u8::from(active));
+            assert_eq!(parent.foreground_rgba, 0x123456ff);
+            assert_ne!(parent.mask & (1 << 4), 0);
+            assert_eq!(parent.border_width, 0.);
+            assert_eq!(inner.nodes[&glyph].appearance.mask & (1 << 1), 0);
+        }
     }
 
     #[test]

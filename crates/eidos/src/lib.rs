@@ -2034,6 +2034,7 @@ macro_rules! style {
     (@assign $style:ident,button_trailing,$value:expr) => {$style.button_trailing=$value};
     (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
     (@assign $style:ident,secondary_text,$value:expr) => {$style.secondary_text=$value};
+    (@assign $style:ident,windows_inner_border_background,$value:expr) => {$style.windows_inner_border_background=$value};
     (@assign $style:ident,inset_free_text,$value:expr) => {$style.inset_free_text=$value};
     (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
     (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};

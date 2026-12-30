@@ -62,6 +62,8 @@ Content buttons start at a minimum of 44 logical points on iOS and iPadOS, 48 dp
 
 Use `ui.icon(Icon::Search)` next to a title. For a standalone symbol with meaning, use `ui.labeled_icon(Icon::Search, "Search")`. Icons start at 18 × 18 logical units. Set `width`, `height` and `foreground` to change their size and tint. The available names are `Add`, `Remove`, `Close`, `Search`, `Settings`, `Back`, `Forward`, `Check`, `Delete` and `More`. Each host maps the names to SF Symbols, Fluent glyphs, GTK symbolic icons or Android vector paths.
 
+On WinUI, set `border_width: 0` on the button to remove the native border around a centered glyph. Set `foreground` on the button and leave the child text color unset so it can inherit the button’s disabled color. An explicit foreground on the child takes precedence.
+
 Use `ui.decorative_text` for an icon-font glyph next to a control that already explains its purpose. The glyph stays visible and follows its signal. It has no keyboard stop or spoken name. On Windows it remains in the raw automation tree.
 
 ```rust
@@ -103,6 +105,8 @@ The label and help use the system font. The optional [design tokens](design-syst
 ## Plain inputs and changing counts
 
 When a toolbar draws its own field background and focus outline, use `plain_input` on a regular `ui.input`. Call it once when building the field. The two arguments set the horizontal and vertical insets on each edge, in logical units. Use `plain_input(0, 0)` if the surrounding view supplies all the spacing. AppKit still leaves space inside its field editor.
+
+For a rounded WinUI container with a translucent fill, set `windows_inner_border_background: true` on the surrounding row, column, grid or stack. The fill starts at the inside edge of the border, even when the border is transparent. The border takes no space in layout. Set padding separately to keep the editor clear of it. Other platforms ignore this setting.
 
 To align the caret with a nearby label on macOS, call `field.plain_input_content_bounds(0, 0)` instead. The layout reserves the text area. The native field extends 2 points into the space on each side to accommodate AppKit’s editor padding. Leave that space free of other controls and clipping edges. Any horizontal and vertical insets you pass still apply inside the text area. Other platforms treat this call like `plain_input`.
 
