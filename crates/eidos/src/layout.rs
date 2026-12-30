@@ -282,6 +282,10 @@ pub struct Style {
     pub secondary_text: bool,
     /// Use the native focus color for a row, column or stack border.
     pub focus_border: bool,
+    /// Display text on one line, trimming the end with an ellipsis when constrained.
+    pub character_ellipsis: bool,
+    /// Show the input label as a placeholder in the native secondary color.
+    pub secondary_placeholder: bool,
     pub button_variant: ButtonVariant,
     pub apple_glass: bool,
     pub foreground: Option<Color>,
@@ -408,6 +412,8 @@ impl Style {
             self.tabular_digits,
             self.secondary_text && !self.error_text && self.foreground.is_none(),
             self.focus_border && self.border_color.is_none(),
+            self.character_ellipsis,
+            self.secondary_placeholder,
         ];
         let mask = values
             .into_iter()
@@ -861,6 +867,69 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn constrained_text_preserves_the_full_value_and_spoken_name() {
+        let mut ui = fixture();
+        let compact = signal(true);
+        let narrow = compact.clone();
+        let label = ui.text(|| "１２３４５ / １２３４５６７８".into());
+        label.text_accessible_label(|| "Result twelve thousand three hundred forty-five".into());
+        label.style(move || style! {character_ellipsis:true,max_width:if narrow.get(){32}else{90}});
+        for (state, width) in [(true, 32.), (false, 90.), (true, 32.)] {
+            compact.set(state);
+            let all = frames(&mut ui, 300., 200.);
+            near(all[&label.id].width, width);
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&label.id];
+            assert_eq!(node.text, "１２３４５ / １２３４５６７８");
+            assert_eq!(node.appearance.mask, 1 << 24);
+            if state && inner.outgoing.iter().any(|c| c.op == 0) {
+                assert!(inner
+                    .outgoing
+                    .iter()
+                    .any(|c| c.op == 47
+                        && c.text == b"Result twelve thousand three hundred forty-five"));
+            } else {
+                assert!(inner.outgoing.iter().all(|c| !matches!(c.op, 0 | 47)));
+            }
+        }
+    }
+
+    #[test]
+    fn overflow_and_placeholder_reset_refresh_metrics_without_replacing_controls() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let field = ui.input("Query", signal("draft".into()));
+        field.plain_input(8, 4);
+        let count = ui.text(|| "A changing count".into());
+        let trim = signal(false);
+        let tint = signal(false);
+        let read = trim.clone();
+        count.style(move || style! {character_ellipsis:read.get()});
+        let read = tint.clone();
+        field.style(move || style! {secondary_placeholder:read.get()});
+        drain(&mut ui);
+        intrinsic(&mut ui, 200., &metrics);
+        for (read, id, bit) in [(trim, count.id, 24), (tint, field.id, 25)] {
+            for enabled in [true, false] {
+                let before = metrics.calls.get();
+                read.set(enabled);
+                drain(&mut ui);
+                intrinsic(&mut ui, 200., &metrics);
+                assert!(metrics.calls.get() > before);
+                let inner = ui.inner.borrow();
+                assert_eq!(inner.outgoing.len(), 1);
+                let command = &inner.outgoing[0];
+                assert_eq!(
+                    (command.id, command.op, command.appearance.mask),
+                    (id, 5, u32::from(enabled) << bit)
+                );
+                assert_eq!(inner.nodes[&field.id].text, "draft");
+            }
+        }
     }
 
     #[test]

@@ -31,7 +31,9 @@ enum Property : uint32_t {
   ErrorText = 1u << 20,
   TabularDigits = 1u << 21,
   SecondaryText = 1u << 22,
-  FocusBorder = 1u << 23
+  FocusBorder = 1u << 23,
+  CharacterEllipsis = 1u << 24,
+  SecondaryPlaceholder = 1u << 25
 };
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
   return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
@@ -52,6 +54,39 @@ inline void semanticStyle(xaml::FrameworkElement const &view, xaml::Style &style
   if (!style)
     style = xaml::Markup::XamlReader::Load(markup).as<xaml::Style>();
   view.Style(style);
+}
+
+// Keep the native template and override only its placeholder resources.
+// WinUI uses a sentinel color for TextFillColorSecondary in contrast themes.
+// Match the secondary text brush there with the system window text color.
+inline void secondaryPlaceholder(EidosHost::Node &node, bool enabled) {
+  auto dictionaries = node.view.Resources().MergedDictionaries();
+  if (!enabled) {
+    uint32_t index;
+    if (node.placeholderResources &&
+        dictionaries.IndexOf(node.placeholderResources, index))
+      dictionaries.RemoveAt(index);
+    node.placeholderResources = nullptr;
+    return;
+  }
+  node.placeholderResources = xaml::Markup::XamlReader::Load(
+      LR"(<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+            <ResourceDictionary.ThemeDictionaries>
+              <ResourceDictionary x:Key="Default">
+                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{ThemeResource TextFillColorSecondary}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{ThemeResource TextFillColorSecondary}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{ThemeResource TextFillColorSecondary}"/>
+              </ResourceDictionary>
+              <ResourceDictionary x:Key="HighContrast">
+                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{ThemeResource SystemColorWindowTextColor}"/>
+              </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+          </ResourceDictionary>)")
+                                  .as<xaml::ResourceDictionary>();
+  dictionaries.Append(node.placeholderResources);
 }
 
 inline uint32_t changes(EidosAppearance const &before,
@@ -396,6 +431,22 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       button.Foreground(resources.Lookup(key).as<xaml::Media::Brush>());
     else
       button.ClearValue(controls::Control::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_INPUT && (changed & SecondaryPlaceholder))
+    secondaryPlaceholder(node, value.mask & SecondaryPlaceholder);
+  if (node.kind == EIDOS_UI_TEXT && (changed & CharacterEllipsis)) {
+    auto label = node.view.as<controls::TextBlock>();
+    if (value.mask & CharacterEllipsis) {
+      label.TextWrapping(xaml::TextWrapping::NoWrap);
+      label.TextTrimming(xaml::TextTrimming::CharacterEllipsis);
+      label.MaxLines(1);
+    } else {
+      label.TextWrapping(xaml::TextWrapping::Wrap);
+      label.ClearValue(controls::TextBlock::TextTrimmingProperty());
+      label.ClearValue(controls::TextBlock::MaxLinesProperty());
+    }
+    // The original string stays on the peer for accessibility and reflow.
+    node.measuredEpoch = 0;
   }
   if (node.kind == EIDOS_UI_TEXT && (changed & SecondaryText))
     semanticStyle(node.view, host.secondaryTextStyle, value.mask & SecondaryText,

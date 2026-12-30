@@ -165,6 +165,7 @@ public final class EidosViewHost extends MutableContextWrapper {
           defaults = sample;
         } else if (view instanceof EditText) {
           defaults = new EditText(this);
+          if (n.kind == 4) n.defaultHints = defaults.getHintTextColors();
           field.setHintTextColor(defaults.getHintTextColors());
           field.setHighlightColor(defaults.getHighlightColor());
           if (view instanceof NativeFields.Search) {
@@ -367,7 +368,8 @@ public final class EidosViewHost extends MutableContextWrapper {
   private static final class Node {
     View view;
     NativeButton owner;
-    boolean explicitTint, semanticTint, focusBorder, textProbed;
+    boolean explicitTint, semanticTint, focusBorder, textProbed, ellipsis, secondaryPlaceholder;
+    ColorStateList defaultHints;
     Runnable restoreAppearance;
     View overlaySlot;
     View mounted() { return overlaySlot != null ? overlaySlot : kind == 17 ? ((NativeFields.Search)view).mount : kind == 15 ? ((NativeButton)view).mount : view; }
@@ -791,6 +793,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         EditText input = kind == 17 ? new NativeFields.Search(this) : kind == 12 ? new PrivateInput(this, true) : new EditText(this);
         input.setSingleLine(true);
         input.setHint(label);
+        if (kind == 4) node.defaultHints = input.getHintTextColors();
         if (kind == 18)
           input.setRawInputType(InputType.TYPE_CLASS_NUMBER
               | ((index & 1) != 0 ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0)
@@ -1050,9 +1053,17 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   void refreshSemanticColors() {
     if (closed || activityDetached) return;
-    for (Node n : nodes.values())
-      if ((n.semanticTint || n.focusBorder) && n.restoreAppearance != null)
+    for (Node n : nodes.values()) {
+      if (n.secondaryPlaceholder) applySecondaryHint(n);
+      else if ((n.semanticTint || n.focusBorder) && n.restoreAppearance != null)
         n.restoreAppearance.run();
+    }
+  }
+  private void applySecondaryHint(Node n) {
+    boolean contrast = environment != null && environment.increasedContrast();
+    ((EditText)n.view).setHintTextColor(NativeFields.color(this, contrast
+        ? android.R.attr.textColorPrimary : android.R.attr.textColorSecondary,
+        n.textColors.getDefaultColor()));
   }
   private static int argb(int rgba) { return (rgba >>> 8) | (rgba << 24); }
   public void appearance(int id, int mask, int background, int foreground,
@@ -1160,7 +1171,19 @@ public final class EidosViewHost extends MutableContextWrapper {
                                                | (italic ? Typeface.ITALIC : 0));
       }
       field.setTypeface(face);
+      if (n.kind == 4) {
+        boolean secondaryHint = (mask & (1 << 25)) != 0;
+        if (secondaryHint) applySecondaryHint(n);
+        else if (n.secondaryPlaceholder) field.setHintTextColor(n.defaultHints);
+        n.secondaryPlaceholder = secondaryHint;
+      }
       if (n.kind == 2) {
+        boolean ellipsis = (mask & (1 << 24)) != 0;
+        if (n.ellipsis != ellipsis) {
+          field.setMaxLines(ellipsis ? 1 : Integer.MAX_VALUE);
+          field.setEllipsize(ellipsis ? TextUtils.TruncateAt.END : null);
+          n.ellipsis = ellipsis;
+        }
         String features = n.defaultFontFeatures;
         if ((mask & (1 << 21)) != 0)
           features = (features == null || features.isEmpty() ? "" : features + ", ") + "'tnum' 1";

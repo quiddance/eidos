@@ -32,6 +32,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     int32_t parent = -1;
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
+    xaml::ResourceDictionary placeholderResources{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
     bool plainInput = false, decorativeText = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;

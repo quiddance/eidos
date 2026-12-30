@@ -41,9 +41,16 @@ for root in [a.root, b.root] {
   let refresh = button(in: root)!
   precondition(refresh.accessibilityIdentifier() == "details.refresh" && refresh.title == "Refresh")
 }
+let heading = label("Overview", in: a.root)!
+let headingCell = heading.cell!
+let defaultLabel = headingCell.accessibilityLabel()
 let text = Data(String(repeating: "A wrapping label with several words. ", count: 6).utf8)
 precondition(a.updateSnapshot(text))
 let wide = a.sizeThatFits(width: 480)
+// AppKit can expose the cell itself as the static text accessibility peer.
+precondition(heading.stringValue == "Overview" && heading.cell === headingCell)
+precondition(heading.accessibilityLabel() == "Overview, message available")
+precondition(headingCell.accessibilityLabel() == "Overview, message available")
 let narrow = a.sizeThatFits(width: 180)
 precondition(narrow.height > wide.height && wide.height > empty.height)
 precondition(b.sizeThatFits(width: 180) == original)
@@ -58,6 +65,7 @@ precondition(!a.updateSnapshot(Data([0])))
 precondition(a.updateSnapshot(Data()))
 settle()
 precondition(sizes == [narrow, empty])
+precondition(heading.cell === headingCell && headingCell.accessibilityLabel() == defaultLabel)
 a.resize(CGSize(width: 250, height: 70))
 precondition(a.updateSnapshot(text))
 settle()

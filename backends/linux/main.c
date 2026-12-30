@@ -198,6 +198,9 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
                        width < 0 ? -1 : MAX((int)width, minimum), &minimum, &v,
                        NULL, NULL);
   }
+  if (node->kind == EIDOS_UI_TEXT && width >= 0 &&
+      gtk_label_get_ellipsize(GTK_LABEL(widget)) == PANGO_ELLIPSIZE_END)
+    return (EidosUiSize){MIN(width, w), v};
   return (EidosUiSize){w, v};
 }
 static void schedule(EidosHost *h);
@@ -602,6 +605,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
       gtk_entry_set_input_purpose(GTK_ENTRY(n->widget), c->index ? GTK_INPUT_PURPOSE_NUMBER : GTK_INPUT_PURPOSE_DIGITS);
     if (c->kind == EIDOS_UI_SEARCH_FIELD)
       g_object_set(n->widget, "placeholder-text", label, NULL);
+    if (c->kind == EIDOS_UI_INPUT)
+      g_object_set_data_full(G_OBJECT(n->widget), "eidos-input-label", g_strdup(label), g_free);
     gtk_editable_set_text(GTK_EDITABLE(n->widget), value);
     if (c->kind == EIDOS_UI_OTP_INPUT)
       gtk_editable_set_position(GTK_EDITABLE(n->widget), -1);
@@ -794,7 +799,19 @@ static void appearance(Node *n, const EidosAppearance *a) {
   }
   if (a->mask & 2)
     append_color(css, "color", a->foreground_rgba);
+  if (n->kind == EIDOS_UI_INPUT) {
+    // GtkEntry gives its placeholder a dedicated, theme-aware CSS node.
+    const char *hint = (a->mask & (1u << 25))
+        ? g_object_get_data(G_OBJECT(n->widget), "eidos-input-label") : NULL;
+    if (g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(n->widget)), hint))
+      gtk_entry_set_placeholder_text(GTK_ENTRY(n->widget), hint);
+  }
   if (n->kind == EIDOS_UI_TEXT) {
+    GtkLabel *label = GTK_LABEL(n->widget);
+    gboolean ellipsis = !!(a->mask & (1u << 24));
+    gtk_label_set_wrap(label, !ellipsis);
+    gtk_label_set_single_line_mode(label, ellipsis);
+    gtk_label_set_ellipsize(label, ellipsis ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
     if ((a->mask & (1u << 20)) && !(a->mask & 2))
       gtk_widget_add_css_class(n->widget, "error");
     else

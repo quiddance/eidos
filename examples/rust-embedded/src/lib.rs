@@ -13,10 +13,20 @@ fn details(title: &'static str) -> Ui {
         Ok(())
     });
     let visible = message.clone();
+    let status = message.clone();
     let intents = ui.host_intents();
     ui! { ui,
         column(padding: 12, gap: 8) {
-            text(move || title.to_owned());
+            rust {
+                let heading = ui.text(move || title.to_owned());
+                heading.text_accessible_label(move || {
+                    if status.get().is_empty() {
+                        String::new()
+                    } else {
+                        format!("{title}, message available")
+                    }
+                });
+            }
             show_when(move || !visible.get().is_empty(), move |ui: &mut Ui| {
                 let message = message.clone();
                 ui.text(move || message.get()).automation_id("details.message");

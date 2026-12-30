@@ -111,7 +111,7 @@ fn query_bar(ui: &mut Ui) {
     ui.row(style! {}, |ui| {
         let field = ui.input("Search documents", query);
         field.plain_input(8, 4);
-        field.style(|| style! {font_size: 13, min_height: 28});
+        field.style(|| style! {font_size: 13, min_height: 28, secondary_placeholder: true});
         let focused = field.focused();
         ui.style(move || style! {border_width: 1, focus_border: focused.get()});
     });
@@ -119,7 +119,10 @@ fn query_bar(ui: &mut Ui) {
     let matches = signal(12);
     let visible = matches.clone();
     let count = ui.text(move || format!("{} / 30", visible.get()));
-    count.style(|| style! {font_size: 12, font_weight: 500, tabular_digits: true, secondary_text: true});
+    count.style(|| style! {
+        font_size: 12, font_weight: 500, tabular_digits: true,
+        secondary_text: true, character_ellipsis: true, max_width: 80
+    });
     count.text_accessible_label(move || format!("Match {} of 30", matches.get()));
 }
 ```
@@ -127,6 +130,10 @@ fn query_bar(ui: &mut Ui) {
 Keep the border width constant so focus changes leave the editor in place. `focus_border` uses the platform focus color on rows, columns and stacks. `secondary_text` uses the platform secondary foreground for text. An explicit `border_color` or `foreground` takes precedence. Error text takes precedence over secondary text.
 
 The hosts resolve these colors from the active native theme. Apple and WinUI use dynamic system colors or theme resources. GTK uses the theme’s dim label and selected background. Android uses theme attributes and switches to primary text color for increased contrast on Android 14 and later. Check the result with your actual background and contrast settings.
+
+Use `secondary_placeholder` on `ui.input` to show its label as a hint in an empty field. WinUI uses the secondary text brush in the normal, pointer-over and focused states. GTK uses the theme’s entry placeholder. Omit this setting to keep the platform default.
+
+`character_ellipsis` keeps a text label on one line and trims its end when the available width is too small. Give it a width constraint such as `max_width` or let the parent constrain it. The signal and spoken label keep their full strings. The native control decides how many characters fit and restores the text when the available width grows.
 
 The native editor still handles selection, marked text and submission. Supply a visible keyboard focus indicator whenever you remove native chrome. Layout padding controls the container. Editing insets control the text inside the field. Search, password and code fields keep their platform presentation.
 

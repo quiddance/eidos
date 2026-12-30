@@ -248,6 +248,7 @@ public final class EidosHost: NSObject {
   private var markedInputs = Set<UInt32>()
   #if os(macOS)
     private var selectionObservers: [UInt32: NSObjectProtocol] = [:]
+    private var spokenTextLabels: [UInt32: String] = [:]
   #endif
   var parents: [UInt32: Int32] = [:]
   var frames: [UInt32: EidosFrame] = [:]
@@ -607,6 +608,7 @@ public final class EidosHost: NSObject {
       case 4, 12, 17, 18:
         let field: UITextField = command.kind == 17 ? NativeSearch(frame: .zero)
           : command.kind == 4 ? NativeInput(frame: .zero) : UITextField()
+        (field as? NativeInput)?.placeholderLabel = label
         if command.kind == 17 {
           field.placeholder = label
           field.returnKeyType = .search
@@ -795,6 +797,7 @@ public final class EidosHost: NSObject {
     fontFamilies.removeValue(forKey: id)
     defaultFonts.removeValue(forKey: id)
     #if os(macOS)
+      spokenTextLabels.removeValue(forKey: id)
       defaultBorders.removeValue(forKey: id)
       defaultBezels.removeValue(forKey: id)
     #else
@@ -941,7 +944,11 @@ public final class EidosHost: NSObject {
           guard kinds[command.id] == 2, let view = views[command.id] else { break }
           let spoken = string(command.text)
           #if os(macOS)
-            view.setAccessibilityLabel(spoken.isEmpty ? nil : spoken)
+            let name = spoken.isEmpty ? nil : spoken
+            spokenTextLabels[command.id] = name
+            view.setAccessibilityLabel(name)
+            // AppKit may expose the existing text cell directly under the window.
+            (view as? NSTextField)?.cell?.setAccessibilityLabel(name)
           #else
             view.accessibilityLabel = spoken.isEmpty ? nil : spoken
           #endif
@@ -1094,6 +1101,9 @@ public final class EidosHost: NSObject {
             if let field = views[command.id] as? NSTextField, field.stringValue != text,
               (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
               field.stringValue = text
+              if !spokenTextLabels.isEmpty, let name = spokenTextLabels[command.id] {
+                field.cell?.setAccessibilityLabel(name)
+              }
             }
             if let button = views[command.id] as? NSButton { button.title = text }
           #else
@@ -1190,9 +1200,16 @@ public final class EidosHost: NSObject {
           if isLabel, let previous = host.labelMeasurements[id], previous.width == width {
             size = previous.size
           } else {
-            let measured = field.cell!.cellSize(
-              forBounds: NSRect(
-                x: 0, y: 0, width: CGFloat(width), height: .greatestFiniteMagnitude))
+            let measured: NSSize
+            if isLabel && field.maximumNumberOfLines == 1 {
+              // Truncation must not request the full unwrapped width or another line.
+              let natural = field.fittingSize
+              measured = NSSize(width: min(CGFloat(width), natural.width), height: natural.height)
+            } else {
+              measured = field.cell!.cellSize(
+                forBounds: NSRect(
+                  x: 0, y: 0, width: CGFloat(width), height: .greatestFiniteMagnitude))
+            }
             // Taffy rounds frames to whole points. Rounding a label down can
             // move the final glyph onto an extra line outside its frame.
             size = isLabel ? NSSize(width: ceil(measured.width), height: ceil(measured.height)) : measured
@@ -1215,7 +1232,8 @@ public final class EidosHost: NSObject {
           // Taffy places views on whole points. Preserve the last glyph when
           // UIKit measures a line on a fractional point boundary.
           let fit = host.measurements.size(ofPlainLabel: label, fitting: proposal)
-          size = CGSize(width: ceil(fit.width), height: ceil(fit.height))
+          let measuredWidth = label.numberOfLines == 1 ? min(proposal.width, fit.width) : fit.width
+          size = CGSize(width: ceil(measuredWidth), height: ceil(fit.height))
         } else {
           if let button = view as? NativeButton, button.decoration == nil {
             var fit = button.intrinsicContentSize
@@ -1347,6 +1365,36 @@ public final class EidosHost: NSObject {
     if focusBorder { focusBorders.insert(id) }
     else if let previous, previous.mask & (1 << 23) != 0 { focusBorders.remove(id) }
     let secondary = has(22) && kinds[id] == 2
+    let changed = style.mask ^ (previous?.mask ?? 0)
+    if changed & (1 << 24) != 0, kinds[id] == 2 {
+      // Leave the complete string and any explicit accessibility name intact.
+      #if os(macOS)
+        if let label = view as? NSTextField {
+          label.maximumNumberOfLines = has(24) ? 1 : 0
+          label.lineBreakMode = has(24) ? .byTruncatingTail : .byWordWrapping
+        }
+      #else
+        if let label = view as? UILabel {
+          label.numberOfLines = has(24) ? 1 : 0
+          label.lineBreakMode = .byTruncatingTail // UILabel default, including multiline labels.
+        }
+      #endif
+    }
+    if changed & (1 << 25) != 0, kinds[id] == 4, let field = view as? NativeInput {
+      #if os(macOS)
+        let text = field.placeholderAttributedString?.string ?? field.placeholderString ?? ""
+        if has(25) {
+          field.placeholderAttributedString = NSAttributedString(
+            string: text, attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+        } else {
+          field.placeholderString = text
+        }
+      #else
+        // UIKit inputs normally use the label only for accessibility.
+        field.attributedPlaceholder = has(25) ? NSAttributedString(
+          string: field.placeholderLabel, attributes: [.foregroundColor: UIColor.secondaryLabel]) : nil
+      #endif
+    }
     func styledFont(_ base: EditorFont, scale: Bool = true) -> EditorFont {
       let tabular = kinds[id] == 2 && has(21)
       guard tabular || style.mask & (8 | 1024 | 2048 | 4096) != 0 else { return base }
