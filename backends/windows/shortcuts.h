@@ -1,5 +1,6 @@
 #pragma once
 #include "focus.h"
+#include "composition.h"
 #include <winrt/Windows.UI.Core.h>
 #include <unordered_set>
 namespace eidos_shortcuts {
@@ -14,7 +15,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   std::shared_ptr<eidos_focus::Observation> focus;
   std::map<uint32_t, Binding> bindings;
   std::unordered_map<uint32_t, std::function<void()>> subscriptions;
-  std::unordered_set<uint32_t> composing;
+  CompositionTracker composition;
   uint64_t epoch = 0;
   size_t pending = 0;
   Coordinator(EidosHost *h, std::shared_ptr<eidos_focus::Observation> f)
@@ -23,19 +24,19 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     auto start = editor.TextCompositionStarted(
         [weak = weak_from_this(), id](auto const &, auto const &) {
           if (auto self = weak.lock()) {
-            self->composing.insert(id);
+            self->composition.begin(id);
             ++self->epoch;
           }
         });
     auto end = editor.TextCompositionEnded(
         [weak = weak_from_this(), id](auto const &, auto const &) {
           if (auto self = weak.lock()) {
-            self->composing.erase(id);
+            auto ticket = self->composition.end(id, (GetKeyState(VK_RETURN) & 0x8000) != 0);
             ++self->epoch;
             // A commit can remove the marked range without changing the text.
-            if (self->host) self->host->defer([weak, id](EidosHost &h) {
+            if (self->host) self->host->defer([weak, id, ticket](EidosHost &h) {
               auto owner = weak.lock();
-              if (!owner || owner->composing.count(id)) return;
+              if (!owner || owner->host != &h || !owner->composition.settle(id, ticket)) return;
               auto it = h.nodes.find(id);
               if (it == h.nodes.end()) return;
               auto &node = it->second;
@@ -68,7 +69,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         if (auto box = args.OriginalSource().template try_as<controls::TextBox>()) {
           if (auto prior = self->subscriptions.find(id); prior != self->subscriptions.end())
             prior->second();
-          self->composing.erase(id);
+          self->composition.remove(id);
           self->track(id, box);
         }
       });
@@ -85,7 +86,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         !eidos_focus::active(host, origin))
       return {};
     auto node = focus->owner(origin);
-    if (!node || composing.count(node->id) ||
+    if (!node || composition.blockCommand(node->id) ||
         !eidos_focus::enabled(host, *node))
       return {};
     Context result{node->id, EIDOS_KEYBOARD_NAVIGATION, {}};
@@ -184,7 +185,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
       it->second();
       subscriptions.erase(it);
     }
-    composing.erase(id);
+    composition.remove(id);
     for (auto it = bindings.begin(); it != bindings.end();) {
       if (it->second.scope == id)
         it = bindings.erase(it);
@@ -219,6 +220,11 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
     BYTE keys[256];
     if (!GetKeyboardState(keys))
       return;
+    if (!(keys[VK_RETURN] & 128)) composition.releaseReturn();
+    if (uint32_t(args.Key()) == VK_ESCAPE) {
+      auto node = focus->owner(eidos_focus::focused(host));
+      if (node && composition.blockCommand(node->id)) return;
+    }
     if (host->modal && (uint32_t(args.Key()) == VK_ESCAPE ||
         (uint32_t(args.Key()) == VK_LEFT && (keys[VK_MENU] & 128)))) {
       args.Handled(true);

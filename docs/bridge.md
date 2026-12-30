@@ -71,7 +71,7 @@ For `EIDOS_UI_OTP_INPUT`, use a single editor. Each set bit in the unsigned 32-b
 
 `EIDOS_UI_OTP_DISPLAY` uses the same group mask and accepts `EIDOS_SET_TEXT`. Render the cells at full contrast. Expose one static accessibility value with spaces between groups. Do not install an editor, keyboard focus, selection or clipboard actions.
 
-`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text. Its `checked` byte holds Shift (1), Control (2), Alt or Option (4) and Command or Meta (8). Send zero when the keyboard supplies no modifiers. Do not submit while an input method is composing text. Keep ordinary editing behavior on fields that have no registration.
+`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Index 1 opts into modified Return handling. Index 0 keeps the default submission behavior. Update the existing registration when the mode changes. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text. Its `checked` byte holds Shift (1), Control (2), Alt or Option (4) and Command or Meta (8). Send zero when the keyboard supplies no modifiers. Do not submit while an input method is composing text. Keep ordinary editing behavior on fields that have no registration.
 
 `eidos_ui_layout` uses Taffy and a native measurement callback. It returns changed frames in logical pixels, relative to the application's root. A native view nested under another native view subtracts its parent's origin when applying its frame. Scroll hosts also account for their current offset.
 

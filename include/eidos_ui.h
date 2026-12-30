@@ -56,7 +56,7 @@ int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, Eido
  * Both modes carry sensitive text. Accept ASCII digits only, never submit
  * automatically on reaching capacity. OTP_DISPLAY shares the group mask and
  * text updates, but has only a static accessibility value and no editor.
- * ENABLE_SUBMIT opts a single-line field into Return/Done events. Deliver
+ * ENABLE_SUBMIT opts into Return/Done (index 1 also requests modified Return). Deliver
  * its final TEXT_EDIT first, then SUBMIT with empty text and checked bits
  * Shift=1 Control=2 Alt=4 Command=8. TEXT_EDIT checked is 0 for an ordinary
  * edit, 1 for preedit and 2 to finish a pending preedit without another change. */

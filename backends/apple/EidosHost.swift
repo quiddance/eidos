@@ -221,6 +221,7 @@ public final class EidosHost: NSObject {
   var buttonLabels: [UInt32: Set<UInt32>] = [:]
   private var help = [UInt32: NativeHelp]()
   private var submitInputs = Set<UInt32>()
+  private var modifiedSubmitInputs = Set<UInt32>()
   private var markedInputs = Set<UInt32>()
   #if os(macOS)
     private var selectionObservers: [UInt32: NSObjectProtocol] = [:]
@@ -724,6 +725,7 @@ public final class EidosHost: NSObject {
     menuCoordinator?.removed(id)
     help.removeValue(forKey: id)
     submitInputs.remove(id)
+    modifiedSubmitInputs.remove(id)
     clearMarked(id)
     shortcutCoordinator?.removedNode(id)
     focusCoordinator?.removed(id, view)
@@ -998,6 +1000,8 @@ public final class EidosHost: NSObject {
           }
         case 31:
           submitInputs.insert(command.id)
+          if command.index == 1 { modifiedSubmitInputs.insert(command.id) }
+          else { modifiedSubmitInputs.remove(command.id) }
           #if !os(macOS)
             if let field = (views[command.id] as? NativeOTP)?.field ?? (views[command.id] as? UITextField) {
               field.delegate = self
@@ -1543,7 +1547,7 @@ public final class EidosHost: NSObject {
       }
       let event = NSApp.currentEvent
       let flags = event.flatMap { $0.type == .keyDown ? $0.modifierFlags : nil } ?? []
-      let shiftedReturn = flags.contains(.shift) && (event?.keyCode == 36 || event?.keyCode == 76)
+      let shiftedReturn = modifiedSubmitInputs.contains(UInt32(control.tag)) && flags.contains(.shift) && (event?.keyCode == 36 || event?.keyCode == 76)
       guard commandSelector == #selector(NSResponder.insertNewline(_:)) ||
         (shiftedReturn && (commandSelector == #selector(NSResponder.insertLineBreak(_:)) ||
           commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))),

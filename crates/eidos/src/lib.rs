@@ -308,7 +308,7 @@ enum ControlBinding {
     Number(Rc<number::NumberBinding>),
     Input {
         value: Signal<String>,
-        submit: Option<SubmitAction>,
+        submit: Option<(SubmitAction, bool)>,
         committed: Option<Rc<RefCell<CommittedEdit>>>,
         groups: u32,
     },
@@ -1147,7 +1147,7 @@ impl Element {
     /// Panics if the mounted element is not a single-line field.
     #[track_caller]
     pub fn on_submit(&self, mut action: impl FnMut() + 'static) {
-        self.on_submit_with_modifiers(move |_| action());
+        self.register_submit(false, move |_| action());
     }
 
     /// Sets a stable identifier on the native automation peer. This leaves the spoken name intact.
@@ -1203,6 +1203,11 @@ impl Element {
 
     /// Replaces any previous submit handler, including one set by `on_submit`.
     pub fn on_submit_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
+        self.register_submit(true, action);
+    }
+
+    #[track_caller]
+    fn register_submit(&self, modified: bool, action: impl FnMut(SubmitModifiers) + 'static) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
@@ -1220,11 +1225,12 @@ impl Element {
             let Some(ControlBinding::Input { submit, .. }) = &mut node.binding else {
                 panic!("on_submit requires a single-line field");
             };
-            submit.replace(Rc::new(RefCell::new(action)))
+            submit.replace((Rc::new(RefCell::new(action)), modified))
         };
-        if previous.is_none() {
+        if previous.as_ref().is_none_or(|(_, old)| *old != modified) {
             inner.borrow_mut().pending.push(OwnedCommand {
                 op: 31,
+                index: u32::from(modified),
                 id: self.id,
                 ..Default::default()
             });
@@ -1602,7 +1608,7 @@ pub unsafe extern "C" fn eidos_ui_event(
             }
             (
                 ControlBinding::Input {
-                    submit: Some(submit),
+                    submit: Some((submit, _)),
                     committed,
                     ..
                 },
@@ -2274,6 +2280,32 @@ mod tests {
             }
             assert_eq!(commits.borrow().len(), 3);
         }
+    }
+
+    #[test]
+    fn submit_mode_is_opt_in_and_replacement_keeps_one_handler() {
+        let mut ui = Ui::new("Library", "dev.eidos.library", 340., 200.);
+        let field = ui.search_field("Library", signal(String::new()));
+        let calls = signal(0);
+        field.on_submit(|| panic!("replaced"));
+        field.on_submit(|| panic!("replaced"));
+        field.on_submit_with_modifiers(|_| panic!("replaced"));
+        let count = calls.clone();
+        field.on_submit(move || count.update(|n| *n += 1));
+        let modes: Vec<_> = ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .filter(|command| command.op == 31)
+            .map(|command| command.index)
+            .collect();
+        assert_eq!(modes, [0, 1, 0]);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 1) },
+            1
+        );
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

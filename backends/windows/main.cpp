@@ -178,7 +178,7 @@ static void sendControl(std::weak_ptr<EidosHost> weak, uint32_t id,
   if (!h || h->stopped || h->applying || !h->nodes.contains(id))
     return;
   try {
-    if (kind == EIDOS_TEXT_EDIT && h->input->shortcuts->composing.count(id))
+    if (kind == EIDOS_TEXT_EDIT && h->input->shortcuts->composition.isPreedit(id))
       checked = 1;
     h->check(eidos_ui_event(
         h->app, id, kind,
@@ -316,7 +316,7 @@ void EidosHost::create(EidosCommand const &c) {
     v.QuerySubmitted([weak, id](auto const &, auto const &) {
       auto h = weak.lock();
       if (!h || h->stopped || h->applying || !h->nodes.contains(id)) return;
-      if (h->nodes.at(id).submitEnabled && !h->input->shortcuts->composing.count(id))
+      if (h->nodes.at(id).submitEnabled && !h->input->shortcuts->composition.blockCommand(id))
         sendControl(weak, id, EIDOS_SUBMIT, {}, submitModifiers());
     });
     n.view = v;
@@ -594,7 +594,7 @@ void EidosHost::apply(EidosCommand const &c) {
     break;
   }
   case EIDOS_SET_TEXT: {
-    if (input->shortcuts->composing.count(c.id)) break;
+    if (input->shortcuts->composition.protectDraft(c.id)) break;
     auto &node = nodes.at(c.id);
     node.measuredEpoch = 0;
     auto &v = node.view;
@@ -711,7 +711,7 @@ void EidosHost::apply(EidosCommand const &c) {
             return;
           auto h = weak.lock();
           if (!h || h->stopped || h->applying ||
-              h->input->shortcuts->composing.count(id))
+              h->input->shortcuts->composition.blockCommand(id))
             return;
           auto it = h->nodes.find(id);
           if (it == h->nodes.end() || it->second.view != sender)
