@@ -14,6 +14,8 @@ fn details(title: &'static str) -> Ui {
     });
     #[cfg(target_os = "windows")]
     let feedback = message.clone();
+    #[cfg(target_os = "windows")]
+    let shortcut = message.clone();
     let visible = message.clone();
     let status = message.clone();
     let intents = ui.host_intents();
@@ -63,6 +65,11 @@ fn details(title: &'static str) -> Ui {
                         }
                     ));
                     button.tooltip(|| "Reload".into());
+                    button.windows_accelerator_key(move || shortcut.with(|text| match text.as_str() {
+                        "" => "Ctrl+R".into(),
+                        "clear" => String::new(),
+                        _ => "Ctrl+Shift+R".into(),
+                    }));
                     button
                 };
                 button.automation_id("details.refresh");

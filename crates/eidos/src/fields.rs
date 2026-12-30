@@ -236,6 +236,12 @@ impl Element {
         self.describe(33, String::new(), move || (read(), false, false));
     }
 
+    /// Sets the shortcut description exposed to Windows UI Automation.
+    /// An empty string clears it. This does not register a keyboard shortcut.
+    pub fn windows_accelerator_key(&self, read: impl Fn() -> String + 'static) {
+        self.describe(51, String::new(), move || (read(), false, false));
+    }
+
     fn describe(&self, op: u32, label: String, read: impl Fn() -> (String, bool, bool) + 'static) {
         let weak = self.inner.clone();
         let id = self.id;
@@ -450,6 +456,45 @@ mod tests {
         message.set(None);
         check(false, false, "Full name");
         assert!(!ui.inspect().iter().any(|n| n.text == "Name *"));
+    }
+
+    #[test]
+    fn windows_accelerator_keys_follow_remaps_and_clear_independently_of_tooltips() {
+        let mut ui = Ui::new("Search", "org.test.search", 360., 400.);
+        let input = ui.input("Query", signal(String::from("draft")));
+        let button = ui.button_content("Search", || {}, |_| {});
+        let key = signal(String::from("Ctrl+F"));
+        for element in [&input, &button] {
+            let read = key.clone();
+            element.windows_accelerator_key(move || read.get());
+            element.tooltip(|| "Search".into());
+        }
+        key.set(String::from("Ctrl+⇧+F"));
+        key.set(String::from("Ctrl+⇧+F"));
+        key.set(String::new());
+        let inner = ui.inner.borrow();
+        for (id, kind) in [(input.id, 4), (button.id, CONTENT_BUTTON)] {
+            let updates = inner
+                .pending
+                .iter()
+                .filter(|c| c.id == id && c.op == 51)
+                .map(|c| {
+                    assert_eq!(c.kind, kind);
+                    c.text.as_slice()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(updates, ["Ctrl+F".as_bytes(), "Ctrl+⇧+F".as_bytes(), b""]);
+            assert_eq!(
+                inner
+                    .pending
+                    .iter()
+                    .filter(|c| c.id == id && c.op == 33)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(inner.nodes[&input.id].text, "draft");
+        assert_eq!(inner.nodes[&button.id].label, "Search");
     }
 
     #[test]

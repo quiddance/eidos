@@ -306,6 +306,19 @@ fn basket(ui: &mut Ui) {
 }
 ```
 
+### Shortcut hints for Windows screen readers
+
+Bind `windows_accelerator_key` to the localized shortcut your app already handles. WinUI exposes the string through `AutomationProperties.AcceleratorKey`. Return an empty string to clear it when the binding goes away. The accessible name and tooltip stay independent. This property installs no key handler and has no effect on other platforms.
+
+```rust
+use eidos::{Signal, Ui};
+
+fn search(ui: &mut Ui, query: Signal<String>, shortcut: Signal<String>) {
+    let field = ui.input("Search", query);
+    field.windows_accelerator_key(move || shortcut.get());
+}
+```
+
 ### Pointer feedback on plain content buttons
 
 On macOS and Windows, bind the hover and pressed fills to the button. Keep the shortcut in the localized tooltip. The tooltip does not register the shortcut.

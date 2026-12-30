@@ -585,6 +585,15 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_SET_ACCELERATOR_KEY: {
+    using AX = xaml::Automation::AutomationProperties;
+    auto &view = nodes.at(c.id).view;
+    if (c.text.len)
+      AX::SetAcceleratorKey(view, wide(c.text));
+    else
+      view.ClearValue(AX::AcceleratorKeyProperty());
+    break;
+  }
   case EIDOS_SET_BUTTON_FEEDBACK:
     eidos_appearance::buttonFeedback(nodes.at(c.id), c.checked != 0, c.kind, c.index);
     break;

@@ -52,6 +52,11 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
   return nullptr;
 }
 
+static void checkAccelerator(controls::Button const &button, wchar_t const *hint) {
+  expect(xaml::Automation::AutomationProperties::GetAcceleratorKey(button) == hint,
+         "incorrect button accelerator hint");
+}
+
 static void checkFeedback(controls::Button const &button, bool enabled) {
   auto resources = button.Resources();
   auto check = [&](wchar_t const *name, uint32_t rgba) {
@@ -232,12 +237,15 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     checkFill(one.root, true);
     auto button = findButton(one.root);
     checkFeedback(button, true);
+    checkAccelerator(button, L"Ctrl+R");
     one.snapshot(message);
     float wide = one.measure(480);
     wrapped = one.measure(180);
     checkFill(one.root, false);
     expect(findButton(one.root) == button, "feedback replaced native button");
     checkFeedback(button, false);
+    checkAccelerator(button, L"Ctrl+Shift+R");
+    checkAccelerator(findButton(two.root), L"Ctrl+R");
     checkFeedback(findButton(two.root), true);
     expect(wrapped > wide && wide > empty, "conditional text did not wrap");
     expect(two.measure(180) == empty, "snapshot leaked to sibling");
@@ -252,6 +260,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
     checkFeedback(button, true);
+    checkAccelerator(button, L"Ctrl+R");
     for (auto const &root : {one.root, two.root}) {
       auto refresh = findButton(root);
       expect(refresh && xaml::Automation::AutomationProperties::GetAutomationId(refresh) ==
@@ -272,6 +281,10 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(one.intents == 1 && !two.intents, "intent routed to wrong surface");
     expect(one.sizes == 2 && one.last.height == empty,
            "missing size change on hide");
+    one.snapshot("clear");
+    one.measure(180);
+    checkAccelerator(findButton(one.root), L"");
+    checkAccelerator(findButton(two.root), L"Ctrl+R");
     one.snapshot(message);
     expect(one.measure(180) == wrapped && one.sizes == 2,
            "size was not deferred");

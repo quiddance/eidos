@@ -1152,6 +1152,7 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
+        case 51: break // WinUI accelerator metadata
         case 50:
           #if os(macOS)
             if let button = views[command.id] as? NativeButton {
