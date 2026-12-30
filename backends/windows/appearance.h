@@ -162,6 +162,11 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   }
   auto state = restore ? restore.FocusState() : xaml::FocusState::Unfocused;
   children.RemoveAt(index);
+  // The mounted wrapper now owns visibility, including a prior hide.
+  if (n.view.Visibility() == xaml::Visibility::Collapsed) {
+    grid.Visibility(xaml::Visibility::Collapsed);
+    n.view.ClearValue(xaml::UIElement::VisibilityProperty());
+  }
   grid.Children().Append(n.view);
   grid.Children().Append(outline);
   children.InsertAt(index, grid);

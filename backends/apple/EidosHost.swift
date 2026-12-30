@@ -983,7 +983,19 @@ public final class EidosHost: NSObject {
             applyAppearance(command.id, appearances[command.id] ?? EidosAppearance())
           }
         case 36:
-          if let view = views[command.id] { navigation.show(view, command) }
+          if let view = views[command.id] {
+            if command.checked == 0 {
+              focusCoordinator?.hidden(view)
+              // End-editing notifications during a batch cannot reenter Rust.
+              // Invalidate marked-text observers before the native resignation.
+              for id in markedInputs {
+                if let field = views[id], field === view || field.isDescendant(of: view) {
+                  clearMarked(id)
+                }
+              }
+            }
+            navigation.show(view, command)
+          }
         case 37:
           navigation.register(command.id, self)
         case 33, 34:
@@ -1019,7 +1031,7 @@ public final class EidosHost: NSObject {
           }
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
-        case 13, 14: focus.command(command.op, command.id)
+        case 13, 14: focus.command(command)
         case 15, 16: shortcuts.command(command)
         case 26...29: transfers.command(command)
         case 24:

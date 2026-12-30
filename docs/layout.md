@@ -124,3 +124,21 @@ A reactive style is a complete snapshot. Include every property that should rema
 `Style` is cloneable. Grid track vectors allocate when populated. Ordinary row and column styles do not allocate track storage. Size, spacing and track lengths must be finite and nonnegative. Minimum dimensions cannot exceed their matching maximums. Fractional track weights must be positive. Invalid styles are rejected when applied.
 
 The [Layout Lab example](../examples/rust-layout-lab/README.md) combines responsive grids, spanning, wrapping and an absolute overlay with native controls.
+
+## Hide a control and keep its state
+
+Bind `Element::visible` to a Boolean signal when the same control should return with its state intact.
+
+```rust
+let expanded = eidos::signal(true);
+let show = expanded.clone();
+let panel = ui.column(eidos::Style::default(), |ui| {
+    ui.text(|| "Details".into());
+});
+panel.visible(move || show.get());
+ui.toggle("Show details", expanded);
+```
+
+A hidden subtree takes no layout space and receives no input. Its native views stay mounted and its reactive bindings keep running. Hiding it clears observed focus and dismisses overlays anchored to hidden controls. Showing it does not automatically restore focus. See [selecting text on repeated commands](focus.md#select-the-text-on-repeated-commands).
+
+Choose `ui.show_when` instead when hiding the branch should dispose its effects and free its controls. To keep a control visible while disabling interaction, bind `enabled` in its style.

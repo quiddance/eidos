@@ -51,6 +51,71 @@ impl Inner {
     }
 }
 
+impl Element {
+    /// Keep this subtree mounted while excluding it from layout and input when hidden.
+    pub fn visible(&self, read: impl Fn() -> bool + 'static) {
+        self.bind_visibility(read, false, 3);
+    }
+
+    fn bind_visibility(&self, visible: impl Fn() -> bool + 'static, forward: bool, restored: u32) {
+        let weak = self.inner.clone();
+        let id = self.id;
+        let mut first = true;
+        self.retain(effect(move || {
+            let show = visible();
+            let transition = if restored == 3 {
+                3
+            } else if !show {
+                0
+            } else if first {
+                u32::from(forward)
+            } else {
+                restored
+            };
+            first = false;
+            let Some(inner) = weak.upgrade() else { return };
+            let mut inner = inner.borrow_mut();
+            let Some(node) = inner.nodes.get_mut(&id) else {
+                return;
+            };
+            let unchanged = node.hidden != show;
+            if unchanged && transition != 1 {
+                return;
+            }
+            node.hidden = !show;
+            let layout = node.layout;
+            let mut style = inner.tree.style(layout).unwrap().clone();
+            style.display = if !show {
+                Display::None
+            } else if matches!(inner.nodes[&id].layout_kind, Layout::Grid | Layout::Stack) {
+                Display::Grid
+            } else {
+                Display::Flex
+            };
+            inner.tree.set_style(layout, style).unwrap();
+            inner.pending.push(OwnedCommand {
+                op: 36,
+                id,
+                checked: show,
+                index: transition,
+                ..Default::default()
+            });
+            if !show {
+                focus::cancel_hidden_input(&mut inner);
+                let dismiss = inner.hidden_overlays();
+                let changes = focus::clear_hidden(&mut inner);
+                drop(inner);
+                for open in dismiss {
+                    open.set(false);
+                }
+                for (signal, focused) in changes {
+                    signal.set(focused);
+                }
+            }
+        }));
+    }
+}
+
 fn fill() -> Style {
     style! {grow:1,shrink:1,min_width:0,min_height:0}
 }
@@ -167,52 +232,7 @@ impl Ui {
             inner: Rc::downgrade(&self.inner),
             id: self.parent,
         };
-        let weak = element.inner.clone();
-        let id = element.id;
-        let mut first = true;
-        element.retain(effect(move || {
-            let show = visible();
-            let transition = if !show {
-                0
-            } else if first {
-                u32::from(forward)
-            } else {
-                restored
-            };
-            first = false;
-            let Some(inner) = weak.upgrade() else { return };
-            let mut inner = inner.borrow_mut();
-            let Some(node) = inner.nodes.get_mut(&id) else {
-                return;
-            };
-            let unchanged = node.hidden != show;
-            if unchanged && transition != 1 {
-                return;
-            }
-            node.hidden = !show;
-            let layout = node.layout;
-            let mut style = inner.tree.style(layout).unwrap().clone();
-            style.display = if show { Display::Flex } else { Display::None };
-            inner.tree.set_style(layout, style).unwrap();
-            inner.pending.push(OwnedCommand {
-                op: 36,
-                id,
-                checked: show,
-                index: transition,
-                ..Default::default()
-            });
-            if !show {
-                let dismiss = inner.hidden_overlays();
-                let changes = focus::clear_hidden(&mut inner);
-                drop(inner);
-                for open in dismiss {
-                    open.set(false);
-                }
-                for (signal, focused) in changes {
-                    signal.set(focused);
-                }
-            }
-        }));
+        element.bind_visibility(visible, forward, restored);
     }
     fn back_button(&mut self, label: String, click: impl FnMut() + 'static) {
         let button = self.button_content(label.clone(), click, move |ui| {

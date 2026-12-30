@@ -100,7 +100,7 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   jmethodID image_register = (*env)->GetMethodID(env, cls, "imageRegister", "(I[B)V");
   jmethodID image_release = (*env)->GetMethodID(env, cls, "imageRelease", "(I)V");
   if (!image_prepare || !image_register || !image_release) return 0;
-  jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(II)V");
+  jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(III)V");
   if (!focus_command) return 0;
   jmethodID shortcut_command = (*env)->GetMethodID(env, cls, "shortcutCommand", "(IIII[B[B)V");
   if (!shortcut_command) return 0;
@@ -147,7 +147,7 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
       continue;
     }
     if (c->op == 13 || c->op == 14) {
-      (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id);
+      (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id, (jint)c->index);
       if ((*env)->ExceptionCheck(env)) return 0;
       continue;
     }

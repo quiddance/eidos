@@ -51,5 +51,11 @@ public:
       }
     }
   }
+  template <typename Predicate> void cancelWhere(Predicate matches) {
+    for (auto it = fields.begin(); it != fields.end();) {
+      if (matches(it->first)) it = fields.erase(it);
+      else ++it;
+    }
+  }
   void remove(uint32_t id) { fields.erase(id); }
 };

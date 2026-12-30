@@ -624,6 +624,8 @@ void EidosHost::apply(EidosCommand const &c) {
     eidos_overlays::bind(*this, nodes.at(c.id));
     break;
   case EIDOS_SET_VISIBLE:
+    if (!c.checked)
+      input->focus->cancelWithin(c.id);
     nodes.at(c.id).mounted().Visibility(c.checked ? xaml::Visibility::Visible
                                                 : xaml::Visibility::Collapsed);
     break;
@@ -1014,6 +1016,9 @@ void EidosHost::lifecycle(uint32_t event) {
     close();
     return;
   }
+  if ((event == EIDOS_BACKGROUND || event == EIDOS_DEACTIVATE) &&
+      input->focus->selectAll)
+    input->focus->request = 0;
   if (event == EIDOS_BACKGROUND)
     input->background();
   if (event == EIDOS_BACKGROUND || event == EIDOS_FOREGROUND)

@@ -34,4 +34,10 @@ int main() {
   assert(!a.settle(field, old));
   assert(a.settle(field, fresh));
   assert(!a.blockCommand(field));
+
+  auto hidden = a.end(field, false);
+  a.begin(field + 1);
+  a.cancelWhere([&](uint32_t id) { return id == field; });
+  assert(!a.settle(field, hidden) && !a.blockCommand(field));
+  assert(a.isPreedit(field + 1));
 }

@@ -79,7 +79,7 @@ enum { EIDOS_BUTTON_DEFAULT=0, EIDOS_BUTTON_TOGGLE=1, EIDOS_BUTTON_LINK=2,
        EIDOS_BUTTON_DISCLOSURE=6, EIDOS_BUTTON_PICKER=7 };
 /* List items use a content button with selected state in checked. SET_VISIBLE
  * hides or restores a retained pane, including focus and accessibility.
- * checked=visible, index=0 instant, 1 push, 2 pop. NAVIGATION_BACK identifies
+ * checked=visible, index=0 instant, 1 push, 2 pop, 3 retained element (no navigation). NAVIGATION_BACK identifies
  * an active Back button until its removal. Dispatch CLICK to the deepest
  * visible, enabled target. Tabs and toolbar use choice v1 properties/events.
  * A toolbar has no selection. Empty toolbar labels separate action groups. */
@@ -237,7 +237,9 @@ int32_t eidos_ui_lifecycle(EidosUi *app, uint32_t event);
  * are ignored; valid snapshots after Closing are ignored. */
 int32_t eidos_ui_environment(EidosUi *app, EidosBytes snapshot);
 /* Requests are deferred until borrowed updates/layout finish; focus never
- * activates another application or moves accessibility focus. */
+ * activates another application or moves accessibility focus. REQUEST_FOCUS
+ * index=0 requests focus only. index=1 selects all in an input or search field
+ * even if already focused. Skip selection during native text composition. */
 enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay

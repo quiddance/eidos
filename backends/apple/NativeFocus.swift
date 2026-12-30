@@ -8,7 +8,7 @@ import UIKit
 final class NativeFocus {
   private weak var host: EidosHost?
   private var owners: [ObjectIdentifier: UInt32] = [:]
-  private var pending: UInt32?
+  private var pending: (id: UInt32, selectAll: Bool)?
   private var queued = false
   private var dirty = false
   private var last: [UInt32] = []
@@ -46,7 +46,7 @@ final class NativeFocus {
   func added(_ id: UInt32, _ view: NativeView) { owners[ObjectIdentifier(view)] = id; refresh() }
   func removed(_ id: UInt32, _ view: NativeView) {
     owners.removeValue(forKey: ObjectIdentifier(view))
-    if pending == id { pending = nil }
+    if pending?.id == id { pending = nil }
     if customInput == id { customInput = 0 }
     refresh()
   }
@@ -76,7 +76,15 @@ final class NativeFocus {
     #endif
     refresh()
   }
-  func command(_ op: UInt32, _ id: UInt32) { if op == 13 { pending = id }; refresh() }
+  func command(_ command: EidosCommand) {
+    if command.op == 13 { pending = (command.id, command.index == 1) }
+    refresh()
+  }
+  func hidden(_ view: NativeView) {
+    if let pending, let target = host?.views[pending.id],
+       target === view || target.isDescendant(of: view) { self.pending = nil }
+    refresh()
+  }
   func refresh() { guard host?.closed == false else { return }; dirty = true; resume() }
   func resume() {
     guard dirty, !queued, let host, !host.closed, !host.applying, !host.pumping else { return }
@@ -118,8 +126,35 @@ final class NativeFocus {
     return UIApplication.shared.applicationState == .active
     #endif
   }
-  private func request(_ id: UInt32) {
+  private func request(_ id: UInt32, selectAll: Bool) {
     guard let host, active(), enabled(id), let view = host.views[id], owner(view) == id else { return }
+    if selectAll {
+      guard host.kinds[id] == 4 || host.kinds[id] == 17, let window = view.window,
+            window === host.root.window else { return }
+      // Re-check composition on the delivery turn, including another host's
+      // active editor. Repeated requests must select even when focus is unchanged.
+      #if os(macOS)
+      guard let field = view as? NSTextField, field.isEditable,
+            (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+            (field.currentEditor() as? NSTextView)?.hasMarkedText() != true,
+            field.currentEditor() != nil || requestNativeFocus(field),
+            !host.closed, host.views[id] === field, !field.isHiddenOrHasHiddenAncestor,
+            let editor = field.currentEditor() as? NSTextView,
+            window.firstResponder === editor, !editor.hasMarkedText() else { return }
+      editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+      #else
+      func composing(_ item: UIView) -> Bool {
+        if item.isFirstResponder { return (item as? UITextInput)?.markedTextRange != nil }
+        return item.subviews.contains(where: composing)
+      }
+      guard let field = view as? UITextField, field.markedTextRange == nil,
+            !composing(window), requestNativeFocus(field),
+            !host.closed, host.views[id] === field, field.isFirstResponder,
+            field.markedTextRange == nil else { return }
+      field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+      #endif
+      return
+    }
     if let otp = view as? NativeOTP { _ = requestNativeFocus(otp.field); return }
     #if os(macOS)
     guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
@@ -207,7 +242,7 @@ final class NativeFocus {
   private func deliver() {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false
-    if let id = pending { pending = nil; request(id) }
+    if let target = pending { pending = nil; request(target.id, selectAll: target.selectAll) }
     guard !host.closed, self.host === host else { return }
     let value = snapshot()
     guard !host.closed, self.host === host else { return }

@@ -1490,6 +1490,7 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
             return Err("null command output".into());
         }
         let mut inner = ui.inner.borrow_mut();
+        focus::flush_selection(&mut inner);
         inner.outgoing = std::mem::take(&mut inner.pending);
         inner.native_notified = false;
         windows::dispatched(&inner.outgoing);
@@ -1577,6 +1578,15 @@ pub unsafe extern "C" fn eidos_ui_event(
                         }
                         if checked > 2 {
                             return Err("invalid edit phase".into());
+                        }
+                        {
+                            let mut inner = ui.inner.borrow_mut();
+                            if checked == 1 {
+                                inner.focus.composing.insert(id);
+                                inner.focus.selection = None;
+                            } else {
+                                inner.focus.composing.remove(&id);
+                            }
                         }
                         if let Some(observer) = committed {
                             let notify = {

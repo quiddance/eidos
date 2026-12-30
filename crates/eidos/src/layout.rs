@@ -716,6 +716,34 @@ mod tests {
         }
         panic!("layout did not settle")
     }
+    #[test]
+    fn hidden_stack_collapses_and_restores_grid_without_remounting() {
+        let mut ui = fixture();
+        let shown = signal(true);
+        let stack = ui.stack(style! {height:40}, |ui| {
+            ui.text(|| "One".into());
+            ui.text(|| "Two".into());
+        });
+        let read = shown.clone();
+        stack.visible(move || read.get());
+        let after = ui.text(|| "After".into());
+        let original = frames(&mut ui, 400., 300.);
+        shown.set(false);
+        let collapsed = frames(&mut ui, 400., 300.);
+        near(original[&after.id].y - collapsed[&after.id].y, 40.);
+        shown.set(true);
+        let restored = frames(&mut ui, 400., 300.);
+        assert_eq!(original, restored);
+        let inner = ui.inner.borrow();
+        assert_eq!(
+            inner
+                .tree
+                .style(inner.nodes[&stack.id].layout)
+                .unwrap()
+                .display,
+            Display::Grid
+        );
+    }
     fn near(actual: f32, expected: f32) {
         assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
     }

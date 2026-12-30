@@ -31,3 +31,24 @@ Extensions can optionally forward focus requests to an internal native control. 
 Rebuild C extensions and native hosts together. The optional hooks preserve source compatibility, but independently built binaries may have different ABIs. See [native integration](native-integration.md) for host ownership and source packaging.
 
 [Focus Lab](../examples/rust-focus-lab/README.md) exercises inputs, buttons, sliders, choices, disabled targets and conditional removal.
+
+## Select the text on repeated commands
+
+Use `focus_and_select_all()` when a command should let someone replace the current query in one keystroke. It works with `ui.input` and `ui.search_field`, including when the field already has focus.
+
+```rust
+let shown = eidos::signal(false);
+let query = eidos::signal(String::new());
+let field = ui.search_field("Search documents", query);
+let visible = shown.clone();
+field.visible(move || visible.get());
+
+ui.button("Find", move || {
+    shown.set(true);
+    field.focus_and_select_all();
+});
+```
+
+An embedded surface can make both calls in the same `ui.on_snapshot` handler. Eidos resolves the selection after applying reactive changes. Keep the element handle in the surface that created it. An automation ID identifies a control to native tools and cannot transfer focus between hosts.
+
+The request is best effort. Eidos skips hidden, disabled, removed and covered fields. A request during marked text entry is discarded. Issue another command after composition ends to select the text. The embedding app owns keyboard routing and should leave commands with any external editor that is composing text. When the surface closes, the app decides where focus returns.

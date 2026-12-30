@@ -13,7 +13,7 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
   private final Handler handler = new Handler(Looper.getMainLooper());
   private ViewTreeObserver tree;
   private Integer pending;
-  private boolean dirty, queued, closed;
+  private boolean dirty, queued, closed, selectAll;
   private int last = -1;
   private final Runnable delivery = () -> { queued = false; deliver(); };
   NativeFocus(EidosViewHost owner) {
@@ -21,7 +21,18 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
     owner.root().addOnAttachStateChangeListener(this);
     attach();
   }
-  void command(int op, int id) { if (op == 13) pending = id; refresh(); }
+  void command(int op, int id, boolean select) {
+    if (op == 13) {
+      pending = id;
+      selectAll = select;
+    }
+    refresh();
+  }
+  void hidden(View subtree) {
+    EidosViewHost owner = host.get();
+    if (pending != null && owner != null && owner.inSubtree(pending, subtree)) pending = null;
+    refresh();
+  }
   private void detach() {
     if (tree != null && tree.isAlive()) {
       tree.removeOnGlobalFocusChangeListener(this);
@@ -40,7 +51,7 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
     refresh();
   }
   @Override public void onViewAttachedToWindow(View view) { attach(); }
-  @Override public void onViewDetachedFromWindow(View view) { detach(); refresh(); }
+  @Override public void onViewDetachedFromWindow(View view) { pending = null; detach(); refresh(); }
   @Override public void onGlobalFocusChanged(View oldFocus, View newFocus) { refresh(); }
   @Override public void onWindowFocusChanged(boolean focused) { refresh(); }
   void removed(int id) { if (pending != null && pending == id) pending = null; refresh(); }
@@ -54,7 +65,7 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
     EidosViewHost owner = host.get();
     if (closed || !dirty || owner == null || !owner.servicesReady()) return;
     dirty = false;
-    if (pending != null) { int id = pending; pending = null; owner.requestNativeFocus(id); }
+    if (pending != null) { int id = pending; pending = null; owner.requestNativeFocus(id, selectAll); }
     if (closed || host.get() != owner || !owner.servicesReady()) return;
     int focused = owner.root().isAttachedToWindow() ? owner.focusOwner(owner.focusedView()) : 0;
     if (last == focused) return;

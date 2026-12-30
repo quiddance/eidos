@@ -1,6 +1,5 @@
 #pragma once
 #include "focus.h"
-#include "composition.h"
 #include <winrt/Windows.UI.Core.h>
 #include <unordered_set>
 namespace eidos_shortcuts {
@@ -15,16 +14,19 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   std::shared_ptr<eidos_focus::Observation> focus;
   std::map<uint32_t, Binding> bindings;
   std::unordered_map<uint32_t, std::function<void()>> subscriptions;
-  CompositionTracker composition;
+  CompositionTracker &composition;
   uint64_t epoch = 0;
   size_t pending = 0;
   Coordinator(EidosHost *h, std::shared_ptr<eidos_focus::Observation> f)
-      : host(h), focus(std::move(f)) {}
+      : host(h), focus(std::move(f)), composition(focus->composition) {}
   template <class Editor> void track(uint32_t id, Editor editor) {
     auto start = editor.TextCompositionStarted(
         [weak = weak_from_this(), id](auto const &, auto const &) {
           if (auto self = weak.lock()) {
             self->composition.begin(id);
+            // A queued selection must not outlive a new IME session.
+            if (self->focus->selectAll)
+              self->focus->request = 0;
             ++self->epoch;
           }
         });

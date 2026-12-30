@@ -1,5 +1,6 @@
 #pragma once
 #include "runtime.h"
+#include "composition.h"
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 
@@ -60,16 +61,71 @@ struct Observation : std::enable_shared_from_this<Observation> {
     return nullptr;
   }
   uint32_t request = 0, last = UINT32_MAX;
-  bool queued = false, observing = false;
+  bool queued = false, observing = false, selectAll = false;
+  CompositionTracker composition;
   explicit Observation(EidosHost *h) : host(h) {}
   static bool ownerKind(uint32_t kind) {
     return kind != EIDOS_UI_COLUMN && kind != EIDOS_UI_ROW &&
            kind != EIDOS_UI_STACK && kind != EIDOS_UI_SCROLL &&
            kind != EIDOS_UI_VIRTUAL_LIST && kind != EIDOS_UI_OTP_DISPLAY;
   }
+  void cancelWithin(uint32_t id) {
+    auto within = [&](uint32_t target) {
+      for (auto it = host->nodes.find(target); it != host->nodes.end();) {
+        if (it->first == id)
+          return true;
+        if (it->second.parent < 0)
+          break;
+        it = host->nodes.find(uint32_t(it->second.parent));
+      }
+      return false;
+    };
+    if (request && within(request))
+      request = 0;
+    // Collapsing a focused control may never produce TextCompositionEnded.
+    composition.cancelWhere(within);
+  }
+  bool composing(uint32_t id) const {
+    auto current = owner(focused(host));
+    return composition.blockCommand(id) ||
+           (current && composition.blockCommand(current->id));
+  }
+  // AutoSuggestBox exposes its editor through the current control template.
+  // Resolve it only on demand, never retain it across a template change.
+  static controls::TextBox editor(Object const &view) {
+    if (auto box = view.try_as<controls::TextBox>())
+      return box;
+    using Tree = xaml::Media::VisualTreeHelper;
+    for (int i = 0, count = Tree::GetChildrenCount(view); i < count; ++i)
+      if (auto box = editor(Tree::GetChild(view, i)))
+        return box;
+    return nullptr;
+  }
+  void select(EidosHost::Node const &node) {
+    auto id = node.id;
+    if ((node.kind != EIDOS_UI_INPUT && node.kind != EIDOS_UI_SEARCH_FIELD) ||
+        composing(id))
+      return;
+    auto view = node.view;
+    if (auto search = view.try_as<controls::AutoSuggestBox>())
+      search.ApplyTemplate();
+    auto box = editor(view);
+    if (!box || !active(host, box) || composing(id))
+      return;
+    if (focused(host) != box)
+      box.Focus(xaml::FocusState::Programmatic);
+    // Focus handlers can tear down the surface or redirect focus.
+    if (host && focused(host) == box && active(host, box) && !composing(id)) {
+      auto current = owner(box);
+      if (current && current->id == id && enabled(host, *current))
+        box.SelectAll();
+    }
+  }
   void capture(EidosCommand const &c) {
-    if (c.op == EIDOS_REQUEST_FOCUS)
-      request = c.id;
+    if (c.op == EIDOS_REQUEST_FOCUS) {
+      selectAll = c.index == 1;
+      request = selectAll && composing(c.id) ? 0 : c.id;
+    }
     observing = true;
     schedule();
   }
@@ -89,7 +145,9 @@ struct Observation : std::enable_shared_from_this<Observation> {
           if ((!h.owner || h.owner == GetForegroundWindow()) &&
               ownerKind(node.kind) && active(&h, node.view) &&
               enabled(&h, node)) {
-            if (node.native.request_focus)
+            if (self->selectAll)
+              self->select(node);
+            else if (node.native.request_focus)
               node.native.request_focus(node.native.state);
             else
               node.view.Focus(xaml::FocusState::Programmatic);
@@ -99,7 +157,8 @@ struct Observation : std::enable_shared_from_this<Observation> {
       if (!self->host)
         return;
       auto node = self->owner(focused(&h));
-      uint32_t value = node && ownerKind(node->kind) ? node->id : 0;
+      uint32_t value = node && ownerKind(node->kind) && active(&h, node->view)
+                           ? node->id : 0;
       if (value == self->last)
         return;
       self->last = value;

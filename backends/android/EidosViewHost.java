@@ -236,12 +236,14 @@ public final class EidosViewHost extends MutableContextWrapper {
     for(java.util.Map.Entry<Integer,Node> entry:nodes.entrySet())focusOwners.put(entry.getValue().view,entry.getKey());
   }
   private java.util.IdentityHashMap<View, Integer> focusOwners;
-  public void focusCommand(int op, int id) {
+  public void focusCommand(int op, int id) { focusCommand(op, id, 0); }
+  public void focusCommand(int op, int id, int index) {
     if (focus == null) {
       ensureFocusOwners();
       focus = new NativeFocus(this);
     }
-    focus.command(op, id);
+    if (op == 13 && index == 1 && composing(root.getRootView().findFocus())) return;
+    focus.command(op, id, index == 1);
   }
   private NativeImages imagePool;
   private NativeImages images() { if (imagePool == null) imagePool = new NativeImages(this); return imagePool; }
@@ -925,11 +927,14 @@ public final class EidosViewHost extends MutableContextWrapper {
         refreshContentTint(button.content);
       } else if (op == 36) {
         View page = node.mounted();
-        page.animate().cancel();
-        page.setTranslationX(0);
+        if (index != 3) {
+          page.animate().cancel();
+          page.setTranslationX(0);
+        }
+        if (!checked && focus != null) focus.hidden(page);
         page.setVisibility(checked ? View.VISIBLE : View.INVISIBLE);
         if (!checked) page.clearFocus();
-        if (checked && index != 0 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (checked && (index == 1 || index == 2) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
           int direction = page.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
           page.setTranslationX(direction * (index == 1 ? 30 : -30) * getResources().getDisplayMetrics().density);
           page.animate().translationX(0).setDuration(180).start();
@@ -1236,7 +1241,21 @@ public final class EidosViewHost extends MutableContextWrapper {
     }
     return 0;
   }
-  void requestNativeFocus(int id) {
+  boolean inSubtree(int id, View subtree) {
+    Node node = nodes.get(id);
+    for (View view = node == null ? null : node.view; view != null;
+         view = view.getParent() instanceof View ? (View)view.getParent() : null) {
+      if (view == subtree) return true;
+    }
+    return false;
+  }
+  private static boolean composing(View view) {
+    if (!(view instanceof EditText)) return false;
+    Editable text = ((EditText)view).getText();
+    return text != null && (BaseInputConnection.getComposingSpanStart(text) >= 0 ||
+        BaseInputConnection.getComposingSpanEnd(text) >= 0);
+  }
+  void requestNativeFocus(int id, boolean selectAll) {
     Node node = nodes.get(id);
     if (node == null || !node.view.hasWindowFocus() || !root.isAttachedToWindow()
         || !node.view.isShown() || !node.view.isEnabled() || focusOwner(node.view) != id) return;
@@ -1245,7 +1264,13 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (!ancestor.isEnabled()) return;
       ancestor = ancestor.getParent() instanceof View ? (View)ancestor.getParent() : null;
     }
-    if (node.component != null) node.component.requestFocus(); else node.view.requestFocus();
+    if (selectAll) {
+      if ((node.kind != 4 && node.kind != 17) || composing(node.view) ||
+          composing(node.view.getRootView().findFocus())) return;
+      EditText input = (EditText)node.view;
+      if ((input.isFocused() || input.requestFocus()) && nodes.get(id) == node &&
+          input.isFocused() && input.isShown() && !composing(input)) input.selectAll();
+    } else if (node.component != null) node.component.requestFocus(); else node.view.requestFocus();
   }
   private native void focusSnapshot(long app, byte[] bytes);
   void focusChanged(byte[] bytes) {

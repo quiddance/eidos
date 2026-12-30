@@ -993,6 +993,7 @@ static void flush(EidosHost *h) {
       if (c->op == EIDOS_PRESENT_OVERLAY) { overlay_present(n, c); continue; }
       if (c->op == EIDOS_BIND_CONTEXT_MENU) { overlay_bind(n); continue; }
       if (c->op == EIDOS_SET_VISIBLE) {
+        if (!c->checked) focus_hidden(h->focus, n->widget);
         gtk_widget_set_visible(n->widget, c->checked);
         continue;
       }
