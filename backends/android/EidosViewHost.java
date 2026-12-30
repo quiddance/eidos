@@ -170,7 +170,7 @@ public final class EidosViewHost extends MutableContextWrapper {
           }
         } else if (n.kind == 19) defaults = NativeFields.badge(this, "", "");
         n.textColors = defaults.getTextColors();
-        n.background = n.kind == 13 ? null : defaults.getBackground();
+        n.background = n.kind == 13 || n.plainInsets != null ? null : defaults.getBackground();
         if (!(view instanceof NativeButton)) {
           field.setBackground(n.background);
           field.setTextColor(n.textColors);
@@ -196,6 +196,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         ((NativeNavigation)view).retheme();
       }
       if (n.restoreAppearance != null) n.restoreAppearance.run();
+      else if (n.plainInsets != null) n.applyInsets();
       else if (n.overlayKind != 0)
         root.overlays.surface(view, n.overlayKind, n.surfaceMask, n.surfaceColor, n.surfaceRadius);
     }
@@ -381,6 +382,14 @@ public final class EidosViewHost extends MutableContextWrapper {
     android.animation.StateListAnimator animator;
     boolean enabled = true;
     int left, top, right, bottom;
+    String defaultFontFeatures;
+    Integer plainInsets;
+    void applyInsets() {
+      float density = view.getResources().getDisplayMetrics().density;
+      int horizontal = Math.round((plainInsets & 0xffff) * density);
+      int vertical = Math.round((plainInsets >>> 16) * density);
+      view.setPadding(horizontal, vertical, horizontal, vertical);
+    }
   }
   private final HashMap<Integer, Node> nodes = new HashMap<>();
   private final java.util.ArrayList<Node> probedText = new java.util.ArrayList<>();
@@ -858,6 +867,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (node.view instanceof TextView) {
         node.textColors = ((TextView)node.view).getTextColors();
         node.defaultTypeface = ((TextView)node.view).getTypeface();
+        if (kind == 2) node.defaultFontFeatures = ((TextView)node.view).getFontFeatureSettings();
         node.fontSize = ((TextView)node.view).getTextSize();
       }
       if (node.view instanceof Switch) {
@@ -900,7 +910,18 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 45) {
+      if (op == 46) {
+        node.plainInsets = index;
+        node.background = null;
+        node.view.setDefaultFocusHighlightEnabled(false);
+        if (node.restoreAppearance != null) node.restoreAppearance.run();
+        else {
+          node.view.setBackground(null);
+          node.applyInsets();
+        }
+      } else if (op == 47) {
+        node.view.setContentDescription(text.isEmpty() ? null : text);
+      } else if (op == 45) {
         node.view.setTag(text);
       } else if (op == 43) {
         ((NativeButton)node.view).actionState(index, checked);
@@ -1069,7 +1090,9 @@ public final class EidosViewHost extends MutableContextWrapper {
     if (n.kind == 3)
       ((Button)n.view).setGravity(leading || trailing
           ? (trailing ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL : n.defaultGravity);
-    if (trailing)
+    if (n.plainInsets != null)
+      n.applyInsets();
+    else if (trailing)
       n.view.setPaddingRelative(n.left, n.top, Math.round(12 * density), n.bottom);
     else if (leading)
       n.view.setPaddingRelative(Math.round(12 * density), n.top, n.right, n.bottom);
@@ -1114,6 +1137,12 @@ public final class EidosViewHost extends MutableContextWrapper {
                                                | (italic ? Typeface.ITALIC : 0));
       }
       field.setTypeface(face);
+      if (n.kind == 2) {
+        String features = n.defaultFontFeatures;
+        if ((mask & (1 << 21)) != 0)
+          features = (features == null || features.isEmpty() ? "" : features + ", ") + "'tnum' 1";
+        field.setFontFeatureSettings(features);
+      }
       n.explicitTint = (mask & 2) != 0;
       if (n.explicitTint) field.setTextColor(argb(foreground));
       else if (n.kind == 2 && (mask & 1048576) != 0)

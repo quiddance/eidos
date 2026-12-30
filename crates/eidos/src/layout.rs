@@ -286,6 +286,8 @@ pub struct Style {
     pub font_family: Option<Rc<str>>,
     pub font_weight: Option<u32>,
     pub font_italic: Option<bool>,
+    /// Request equal-width digits in text while preserving the surrounding typeface.
+    pub tabular_digits: bool,
     pub border_width: Option<f32>,
     pub radius: Option<f32>,
     pub opacity: Option<f32>,
@@ -399,6 +401,7 @@ impl Style {
             self.apple_glass,
             self.button_trailing,
             self.error_text && self.foreground.is_none(),
+            self.tabular_digits,
         ];
         let mask = values
             .into_iter()
@@ -794,6 +797,35 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn native_text_metrics_refresh_only_for_presentation_changes() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(17.);
+        let field = ui.input("Query", signal(String::new()));
+        let count = ui.text(|| "1 / 12".into());
+        let digits = signal(false);
+        let read = digits.clone();
+        count.style(move || style! {tabular_digits:read.get()});
+        let mut measure = || {
+            drain(&mut ui);
+            intrinsic(&mut ui, 300., &metrics);
+            metrics.calls.get()
+        };
+        let initial = measure();
+        assert!(initial > 0);
+        count.text_accessible_label(|| "First of twelve".into());
+        assert_eq!(measure(), initial);
+        field.plain_input(8, 4);
+        let plain = measure();
+        assert!(plain > initial);
+        digits.set(true);
+        let tabular = measure();
+        assert!(tabular > plain);
+        digits.set(false);
+        assert!(measure() > tabular);
     }
 
     #[test]

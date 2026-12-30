@@ -1296,6 +1296,7 @@ impl Element {
                         let intrinsic_mask = (1 << 3)
                             | (1 << 4)
                             | (1 << 12)
+                            | (1 << 21)
                             | (1 << 14)
                             | (0b1111 << 15)
                             | if cfg!(target_os = "macos") { 1 << 9 } else { 0 };
@@ -1720,7 +1721,7 @@ unsafe fn layout_root(
         let mut inner = ui.inner.borrow_mut();
         // Native measurement must see viewport-driven creations and property updates first.
         inner.layout_awaiting_updates |=
-            viewport_changed && inner.pending.iter().any(|c| c.op <= 8);
+            viewport_changed && inner.pending.iter().any(|c| c.op <= 8 || c.op == 46);
         if inner.layout_awaiting_updates {
             if let RootHeight::Intrinsic(preferred) = mode {
                 *preferred = UiSize { width, height: -1. };
@@ -1957,6 +1958,7 @@ macro_rules! style {
     (@assign $style:ident,button_variant,$value:expr) => {$style.button_variant=$value};
     (@assign $style:ident,button_leading,$value:expr) => {$style.button_leading=$value};
     (@assign $style:ident,button_trailing,$value:expr) => {$style.button_trailing=$value};
+    (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
     (@assign $style:ident,error_text,$value:expr) => {$style.error_text=$value};
     (@assign $style:ident,foreground,$value:expr) => {$style.foreground=Some($crate::Color::from($value))};
     (@assign $style:ident,border_color,$value:expr) => {$style.border_color=Some($crate::Color::from($value))};

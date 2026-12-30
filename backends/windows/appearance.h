@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <winrt/Windows.UI.Text.h>
+#include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.h>
@@ -26,7 +27,8 @@ enum Property : uint32_t {
   Plain = 1u << 16,
   Destructive = 1u << 17,
   ButtonTrailing = 1u << 19,
-  ErrorText = 1u << 20
+  ErrorText = 1u << 20,
+  TabularDigits = 1u << 21
 };
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
   return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
@@ -125,6 +127,31 @@ void background(T const &view, EidosAppearance const &value) {
     view.Background(brush(value.background_rgba));
   else
     view.ClearValue(T::BackgroundProperty());
+}
+
+// Keep the original TextBox and template for editing, selection, IME and UIA.
+// Local resources keep template state changes from restoring a second outline.
+inline void plainInput(EidosHost::Node &node, uint32_t insets) {
+  auto box = node.view.as<controls::TextBox>();
+  node.plainInput = true;
+  double x = insets & 0xffff, y = insets >> 16;
+  box.Padding({x, y, x, y});
+  // Taffy owns the minimum size. WinUI's theme minima can exceed it.
+  box.MinWidth(0);
+  box.MinHeight(0);
+  box.UseSystemFocusVisuals(false);
+  auto clear = brush(0);
+  if (!(node.appearance.mask & Background))
+    box.Background(clear);
+  if (!(node.appearance.mask & BorderWidth))
+    box.BorderThickness(xaml::Thickness{});
+  auto resources = box.Resources();
+  for (auto key : {L"TextControlBackgroundPointerOver",
+                   L"TextControlBackgroundFocused", L"TextControlBackgroundDisabled",
+                   L"TextControlBorderBrush", L"TextControlBorderBrushPointerOver",
+                   L"TextControlBorderBrushFocused", L"TextControlBorderBrushDisabled",
+                   L"TextControlElevationBorderBrush", L"TextControlElevationBorderFocusedBrush"})
+    resources.Insert(winrt::box_value(key), clear);
 }
 
 // Keep the border outside the Taffy layout and out of the input tree. The
@@ -282,6 +309,14 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
           background(control, value);
       }
       stroke(control, changed, value);
+      if (node.plainInput) {
+        // Removing an explicit override restores the plain field baseline.
+        const auto removed = changed & ~value.mask;
+        if (removed & Background)
+          control.Background(brush(0));
+        if (removed & BorderWidth)
+          control.BorderThickness(xaml::Thickness{});
+      }
     } else {
       if (changed & Text)
         if (auto label = node.view.try_as<controls::TextBlock>())
@@ -335,6 +370,13 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       button.Foreground(resources.Lookup(key).as<xaml::Media::Brush>());
     else
       button.ClearValue(controls::Control::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_TEXT && (changed & TabularDigits)) {
+    using xaml::Documents::Typography;
+    if (value.mask & TabularDigits)
+      Typography::SetNumeralAlignment(node.view, xaml::FontNumeralAlignment::Tabular);
+    else
+      node.view.ClearValue(Typography::NumeralAlignmentProperty());
   }
   if (node.kind == EIDOS_UI_TEXT && (changed & (ErrorText | Foreground)) &&
       !(value.mask & Foreground)) {

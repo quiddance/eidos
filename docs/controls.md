@@ -86,6 +86,39 @@ A nonempty error replaces the description. Returning `None` or blank text restor
 
 The label and help use the system font. The optional [design tokens](design-systems.md) `field/gap` and `field/error` control spacing and error text color. Include a useful correction in the message so the reader can act on it without relying on color.
 
+## Plain inputs and changing counts
+
+When a toolbar draws its own field background and focus outline, use `plain_input` on a regular `ui.input`. Call it once when building the field. The two arguments set the horizontal and vertical insets on each edge, in logical units. Use `plain_input(0, 0)` if the surrounding view supplies all the spacing.
+
+```rust
+use eidos::{signal, style, Ui};
+
+fn query_bar(ui: &mut Ui) {
+    let query = signal(String::new());
+    let field = ui.input("Search documents", query);
+    field.plain_input(8, 4);
+    field.style(|| style! {font_size: 13, min_height: 28});
+    let focused = field.focused();
+    // Use the focus state to style the surrounding container.
+    ui.style(move || style! {
+        border_width: 1,
+        border_color: if focused.get() { 0x206acbffu32 } else { 0x00000000u32 }
+    });
+
+    let matches = signal(12);
+    let visible = matches.clone();
+    let count = ui.text(move || format!("{} / 30", visible.get()));
+    count.style(|| style! {font_size: 12, font_weight: 500, tabular_digits: true});
+    count.text_accessible_label(move || format!("Match {} of 30", matches.get()));
+}
+```
+
+The native editor still handles selection, marked text and submission. Supply a visible keyboard focus indicator whenever you remove native chrome. Layout padding controls the container. Editing insets control the text inside the field. Search, password and code fields keep their platform presentation.
+
+`tabular_digits` asks the font for equal-width digits. Other characters keep their usual widths. A font without tabular figures may ignore this request. Set `font_family` to a monospaced family if the entire label should use fixed-width characters.
+
+`text_accessible_label` binds a spoken name to standalone text. Return an empty string to restore the default. Keep automation identifiers stable when translating or updating the label. For decorative text inside a button, give the button its accessible name instead.
+
 ## Number fields
 
 Pass a typed signal directly for an unbounded field. Use `NumberField` for inclusive limits, decimal formatting or a pair of step buttons.

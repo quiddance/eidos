@@ -97,6 +97,29 @@ import Foundation
     override func hitTest(_ point: NSPoint) -> NSView? { ignoresPointer ? nil : super.hitTest(point) }
   }
   final class NativeInput: NSTextField {
+    override class var cellClass: AnyClass? {
+      get { NativeInputCell.self }
+      set {}
+    }
+    var plainInsets: CGSize? { (cell as? NativeInputCell)?.plainInsets }
+    func makePlain(_ insets: CGSize) {
+      (cell as? NativeInputCell)?.plainInsets = insets
+      isBezeled = false
+      isBordered = false
+      drawsBackground = false
+      focusRingType = .none
+      invalidateIntrinsicContentSize()
+      needsDisplay = true
+    }
+    override var intrinsicContentSize: NSSize {
+      var fit = super.intrinsicContentSize
+      if let inset = plainInsets {
+        if fit.width >= 0 { fit.width += 2 * inset.width }
+        if fit.height >= 0 { fit.height += 2 * inset.height }
+      }
+      return fit
+    }
+
     override func setAccessibilityValue(_ value: Any?) {
       guard let text = value as? String else { return }
       stringValue = text
@@ -581,7 +604,8 @@ public final class EidosHost: NSObject {
         otp.field.addTarget(self, action: #selector(changed(_:)), for: .editingChanged)
         view = otp
       case 4, 12, 17, 18:
-        let field: UITextField = command.kind == 17 ? NativeSearch(frame: .zero) : UITextField()
+        let field: UITextField = command.kind == 17 ? NativeSearch(frame: .zero)
+          : command.kind == 4 ? NativeInput(frame: .zero) : UITextField()
         if command.kind == 17 {
           field.placeholder = label
           field.returnKeyType = .search
@@ -907,6 +931,17 @@ public final class EidosHost: NSObject {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
         case 38: overlays.present(command, self)
+        case 46:
+          guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
+          field.makePlain(CGSize(width: CGFloat(command.index & 0xffff), height: CGFloat(command.index >> 16)))
+        case 47:
+          guard kinds[command.id] == 2, let view = views[command.id] else { break }
+          let spoken = string(command.text)
+          #if os(macOS)
+            view.setAccessibilityLabel(spoken.isEmpty ? nil : spoken)
+          #else
+            view.accessibilityLabel = spoken.isEmpty ? nil : spoken
+          #endif
         case 45:
           guard let view = views[command.id] else { break }
           let identifier = string(command.text)
@@ -1272,7 +1307,8 @@ public final class EidosHost: NSObject {
     appearances[id] = cached
     func has(_ bit: UInt32) -> Bool { style.mask & (1 << bit) != 0 }
     func styledFont(_ base: EditorFont, scale: Bool = true) -> EditorFont {
-      guard style.mask & (8 | 1024 | 2048 | 4096) != 0 else { return base }
+      let tabular = kinds[id] == 2 && has(21)
+      guard tabular || style.mask & (8 | 1024 | 2048 | 4096) != 0 else { return base }
       let size = has(3) ? CGFloat(style.font_size) : base.pointSize
       #if os(macOS)
         typealias Descriptor = NSFontDescriptor
@@ -1281,12 +1317,15 @@ public final class EidosHost: NSObject {
         let italic = Descriptor.SymbolicTraits.traitItalic
       #endif
       var descriptor = base.fontDescriptor
-      if has(11) {
+      let tabularSystem = tabular && fontFamilies[id] == nil
+      if has(11) || tabularSystem {
         let weights: [EditorFont.Weight] = [
           .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black
         ]
-        let weight = weights[min(8, max(0, (Int(style.font_weight) + 50) / 100 - 1))]
-        descriptor = EditorFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+        let weight = has(11) ? weights[min(8, max(0, (Int(style.font_weight) + 50) / 100 - 1))] : .regular
+        descriptor = tabularSystem
+          ? EditorFont.monospacedDigitSystemFont(ofSize: size, weight: weight).fontDescriptor
+          : EditorFont.systemFont(ofSize: size, weight: weight).fontDescriptor
         if let family = fontFamilies[id] {
           descriptor = Descriptor(fontAttributes: [
             .family: family, .traits: [Descriptor.TraitKey.weight: weight.rawValue]
@@ -1294,6 +1333,12 @@ public final class EidosHost: NSObject {
         }
       } else if let family = fontFamilies[id] {
         descriptor = Descriptor(fontAttributes: [.family: family])
+      }
+      if tabular && !tabularSystem {
+        descriptor = descriptor.addingAttributes([.featureSettings: [[
+          kCTFontFeatureTypeIdentifierKey: kNumberSpacingType,
+          kCTFontFeatureSelectorIdentifierKey: kMonospacedNumbersSelector
+        ]]])
       }
       #if os(macOS)
         var font = NSFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
@@ -1345,9 +1390,10 @@ public final class EidosHost: NSObject {
       if let field = view as? NSTextField {
         field.textColor =
           has(1) ? color(style.foreground_rgba) : (field.isEditable ? .textColor : has(20) ? .systemRed : .labelColor)
-        field.isBezeled = (style.mask & 53 != 0) ? false : (defaultBorders[id] ?? false)
-        field.drawsBackground = field.isEditable && !has(0)
-        if field.isEditable { field.backgroundColor = .textBackgroundColor }
+        let plain = (field as? NativeInput)?.plainInsets != nil
+        field.isBezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
+        field.drawsBackground = field.isEditable && !plain && !has(0)
+        if field.isEditable && !plain { field.backgroundColor = .textBackgroundColor }
       }
       if kinds[id] == 16 { (view as? NSImageView)?.contentTintColor = has(1) ? color(style.foreground_rgba) : nil }
       if let button = view as? NSButton {
@@ -1417,7 +1463,10 @@ public final class EidosHost: NSObject {
         }
       }
       if let field = view as? UITextField {
-        if kinds[id] != 17 { field.borderStyle = style.mask & 53 != 0 ? .none : .roundedRect }
+        if kinds[id] != 17 {
+          let plain = (field as? NativeInput)?.plainInsets != nil
+          field.borderStyle = plain || style.mask & 53 != 0 ? .none : .roundedRect
+        }
         field.textColor = has(1) ? color(style.foreground_rgba) : .label
         if let base = defaultFonts[id] {
           field.font = styledFont(base)

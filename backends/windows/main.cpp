@@ -585,6 +585,18 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_PLAIN_INPUT:
+    eidos_appearance::plainInput(nodes.at(c.id), c.index);
+    break;
+  case EIDOS_SET_TEXT_LABEL: {
+    using AX = xaml::Automation::AutomationProperties;
+    auto &view = nodes.at(c.id).view;
+    if (c.text.len)
+      AX::SetName(view, wide(c.text));
+    else
+      view.ClearValue(AX::NameProperty());
+    break;
+  }
   case EIDOS_SET_AUTOMATION_ID: {
     auto &node = nodes.at(c.id);
     auto peer = node.kind == EIDOS_UI_OTP_DISPLAY

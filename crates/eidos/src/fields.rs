@@ -176,6 +176,48 @@ impl Ui {
 }
 
 impl Element {
+    /// Configure a [Ui::input] when building it. Supply horizontal and vertical
+    /// text insets per edge in logical units. Draw a focus indicator in the
+    /// surrounding view using [Element::focused].
+    pub fn plain_input(&self, horizontal: u16, vertical: u16) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 4, "plain_input requires ui.input");
+        let layout = node.layout;
+        inner.tree.mark_dirty(layout).unwrap();
+        inner.pending.push(OwnedCommand {
+            op: 46,
+            id: self.id,
+            kind: 4,
+            index: u32::from(horizontal) | (u32::from(vertical) << 16),
+            ..Default::default()
+        });
+    }
+
+    /// Bind a spoken name to [Ui::text] independently of its visible text.
+    /// Return an empty string to restore the platform default.
+    pub fn text_accessible_label(&self, read: impl Fn() -> String + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(
+                node.kind == 2 && !node.decorative,
+                "expected standalone ui.text"
+            );
+        }
+        self.describe(47, String::new(), move || (read(), false, false));
+    }
+
     /// Binds the platform tooltip to this element. An empty string clears it.
     pub fn tooltip(&self, read: impl Fn() -> String + 'static) {
         self.describe(33, String::new(), move || (read(), false, false));
@@ -218,6 +260,57 @@ impl Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presentation_preserves_values_and_automation_identity() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let query = signal(String::from("東京"));
+        let input = ui.input("Search", query.clone());
+        let count = ui.text(|| "1 / 9".into());
+        assert!(ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .all(|c| !matches!(c.op, 46 | 47)));
+        input.plain_input(8, 4);
+        count.automation_id("count");
+        count.style(|| style! {font_size:12,font_weight:500,tabular_digits:true});
+        let label = signal(String::from("First of nine"));
+        let read = label.clone();
+        count.text_accessible_label(move || read.get());
+        label.set("1 sur 9".into());
+        label.set(String::new());
+        let inner = ui.inner.borrow();
+        let plain = inner.pending.iter().find(|c| c.op == 46).unwrap();
+        assert_eq!((plain.id, plain.index), (input.id, 0x40008));
+        assert_eq!(query.get(), "東京");
+        assert_eq!(inner.nodes[&count.id].text, "1 / 9");
+        assert_ne!(inner.nodes[&count.id].appearance.mask & (1 << 21), 0);
+        let names: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.id == count.id && matches!(c.op, 45 | 47))
+            .map(|c| (c.op, c.text.as_slice()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (45, b"count".as_slice()),
+                (47, b"First of nine"),
+                (47, b"1 sur 9"),
+                (47, b"")
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "plain_input requires ui.input")]
+    fn plain_input_never_converts_a_secure_editor() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.secure_input("Password", signal(String::new()))
+            .plain_input(0, 0);
+    }
 
     #[test]
     fn field_keeps_editor_and_replaces_help_while_invalid() {

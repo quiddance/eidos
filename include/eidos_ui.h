@@ -97,6 +97,11 @@ enum { EIDOS_PRESENT_OVERLAY=38, EIDOS_BIND_CONTEXT_MENU=39 };
 enum { EIDOS_BIND_NAVIGATION_KEYS=40, EIDOS_SET_ITEM_INFO=41, EIDOS_SET_MARK=42, EIDOS_SET_ACTION_STATE=43 };
 /* Root appearance. kind 0 follows the host, 1 selects light, 2 selects dark. */
 enum { EIDOS_SET_COLOR_SCHEME=44, EIDOS_SET_AUTOMATION_ID=45 };
+/* PLAIN_INPUT applies to INPUT only. index packs logical insets per edge:
+ * low 16 bits horizontal, high 16 bits vertical. Keep the native editor.
+ * SET_TEXT_LABEL overrides the spoken name of TEXT with borrowed UTF-8 text.
+ * Empty text restores the native name. Neither command changes the value. */
+enum { EIDOS_PLAIN_INPUT=46, EIDOS_SET_TEXT_LABEL=47 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
@@ -105,7 +110,8 @@ enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EI
  * 10 font family (UTF-8, borrowed for this batch), 11 weight (1..1000),
  * 12 italic (boolean), 13 button hover background, 14 leading button label,
  * 15 prominent, 16 plain, 17 destructive (mutually exclusive button variants),
- * 18 Apple glass button when supported, 19 trailing button label, 20 error text.
+ * 18 Apple glass button when supported, 19 trailing button label, 20 error text,
+ * 21 tabular digits on TEXT when supported by the font.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {
   uint32_t mask, background_rgba, foreground_rgba, border_rgba;

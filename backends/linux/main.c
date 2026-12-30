@@ -47,6 +47,7 @@ typedef struct {
   EidosFrame frame;
   EidosHost *host;
   GtkCssProvider *css;
+  char *spoken_label;
   GtkOverflow overflow;
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
@@ -759,6 +760,20 @@ static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
          child = gtk_widget_get_next_sibling(child))
       font_attributes(child, attributes);
 }
+static void plain_input(GtkWidget *entry, uint32_t insets) {
+  gtk_entry_set_has_frame(GTK_ENTRY(entry), FALSE);
+  // Install below explicit appearance so later style changes keep the insets.
+  GtkCssProvider *provider = gtk_css_provider_new();
+  char *css = g_strdup_printf(
+      "entry {background:none; border:none; outline:none; box-shadow:none;"
+      " min-height:0; padding:%upx %upx;}", insets >> 16, insets & 0xffffu);
+  gtk_css_provider_load_from_data(provider, css, -1);
+  gtk_style_context_add_provider(gtk_widget_get_style_context(entry),
+                                 GTK_STYLE_PROVIDER(provider),
+                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
+  g_free(css);
+  g_object_unref(provider);
+}
 static void appearance(Node *n, const EidosAppearance *a) {
   if (!n->css) {
     n->css = gtk_css_provider_new();
@@ -837,8 +852,11 @@ static void appearance(Node *n, const EidosAppearance *a) {
       n->kind == EIDOS_UI_SEARCH_FIELD || n->kind == EIDOS_UI_NUMBER_FIELD ||
       n->kind == EIDOS_UI_BADGE || n->kind == EIDOS_UI_SECURE_INPUT) {
     PangoAttrList *attributes = NULL;
-    if (a->mask & (8 | 1024 | 2048 | 4096))
+    gboolean tabular = n->kind == EIDOS_UI_TEXT && (a->mask & (1u << 21));
+    if (tabular || (a->mask & (8 | 1024 | 2048 | 4096)))
       attributes = pango_attr_list_new();
+    if (tabular)
+      pango_attr_list_insert(attributes, pango_attr_font_features_new("tnum=1"));
     if (family)
       pango_attr_list_insert(attributes, pango_attr_family_new(family));
     if (a->mask & 2048)
@@ -873,6 +891,7 @@ static void node_free(gpointer pointer) {
     g_free(n->extension_context);
   }
   drawing_clear(&n->drawing);
+  g_free(n->spoken_label);
   g_clear_object(&n->css);
   g_free(n);
 }
@@ -984,6 +1003,18 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_PLAIN_INPUT) {
+        plain_input(n->widget, c->index);
+        continue;
+      }
+      if (c->op == EIDOS_SET_TEXT_LABEL) {
+        g_free(n->spoken_label);
+        n->spoken_label = c->text.len ? text(c->text) : NULL;
+        gtk_accessible_update_property(
+            GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            n->spoken_label ? n->spoken_label : gtk_label_get_text(GTK_LABEL(n->widget)), -1);
+        continue;
+      }
       if (c->op == EIDOS_SET_AUTOMATION_ID) {
         char *identifier = text(c->text);
         gtk_widget_set_name(n->widget, identifier);
@@ -1133,6 +1164,9 @@ static void flush(EidosHost *h) {
         case EIDOS_UI_BADGE:
         case EIDOS_UI_TEXT:
           gtk_label_set_text(GTK_LABEL(n->widget), value);
+          if (n->spoken_label)
+            gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                           GTK_ACCESSIBLE_PROPERTY_LABEL, n->spoken_label, -1);
           break;
         case EIDOS_UI_BUTTON:
           if (n->caption) {

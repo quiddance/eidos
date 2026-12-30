@@ -33,6 +33,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
+    bool plainInput = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
     uint32_t overlayKind{};

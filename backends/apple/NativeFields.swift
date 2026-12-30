@@ -223,3 +223,66 @@ struct NativeHelp {
     #endif
   }
 }
+
+// Plain inputs keep the platform editor and use the same inset for its
+// placeholder, idle text and selection. Other fields retain native geometry.
+#if os(macOS)
+  final class NativeInputCell: NSTextFieldCell {
+    var plainInsets: CGSize?
+    private static let metrics = NSLayoutManager()
+
+    override func drawingRect(forBounds bounds: NSRect) -> NSRect {
+      guard let inset = plainInsets else { return super.drawingRect(forBounds: bounds) }
+      var rect = bounds.insetBy(dx: min(inset.width, bounds.width / 2),
+                                dy: min(inset.height, bounds.height / 2))
+      if let font {
+        let height = Self.metrics.defaultLineHeight(for: font)
+        rect = rect.insetBy(dx: 0, dy: max(0, (rect.height - height) / 2))
+      }
+      return rect
+    }
+
+    override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText,
+                       delegate: Any?, event: NSEvent?) {
+      let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
+      super.edit(withFrame: frame, in: view, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(withFrame rect: NSRect, in view: NSView, editor: NSText,
+                         delegate: Any?, start: Int, length: Int) {
+      let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
+      super.select(withFrame: frame, in: view, editor: editor, delegate: delegate,
+                   start: start, length: length)
+    }
+  }
+#else
+  final class NativeInput: UITextField {
+    private(set) var plainInsets: CGSize?
+    func makePlain(_ insets: CGSize) {
+      plainInsets = insets
+      borderStyle = .none
+      invalidateIntrinsicContentSize()
+      setNeedsLayout()
+    }
+
+    override func textRect(forBounds bounds: CGRect) -> CGRect {
+      guard let inset = plainInsets else { return super.textRect(forBounds: bounds) }
+      return bounds.insetBy(dx: min(inset.width, bounds.width / 2),
+                            dy: min(inset.height, bounds.height / 2))
+    }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect {
+      plainInsets == nil ? super.editingRect(forBounds: bounds) : textRect(forBounds: bounds)
+    }
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+      plainInsets == nil ? super.placeholderRect(forBounds: bounds) : textRect(forBounds: bounds)
+    }
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+      var fit = super.sizeThatFits(size)
+      if let inset = plainInsets {
+        fit.width += 2 * inset.width
+        fit.height += 2 * inset.height
+      }
+      return fit
+    }
+  }
+#endif
