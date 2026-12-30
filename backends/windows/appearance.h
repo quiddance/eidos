@@ -5,6 +5,7 @@
 #include <string_view>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.h>
@@ -28,7 +29,9 @@ enum Property : uint32_t {
   Destructive = 1u << 17,
   ButtonTrailing = 1u << 19,
   ErrorText = 1u << 20,
-  TabularDigits = 1u << 21
+  TabularDigits = 1u << 21,
+  SecondaryText = 1u << 22,
+  FocusBorder = 1u << 23
 };
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
   return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
@@ -36,7 +39,20 @@ inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
                                        uint8_t(rgba >> 8)});
 }
 constexpr uint32_t Text = Foreground | FontSize | Family | Weight | Italic;
-constexpr uint32_t Stroke = Border | BorderWidth | Radius;
+constexpr uint32_t Stroke = Border | BorderWidth | Radius | FocusBorder;
+
+// ThemeResource expressions follow the actual XAML subtree, including contrast
+// themes. Parse each fixed style on first use and keep it on its UI-thread host.
+inline void semanticStyle(xaml::FrameworkElement const &view, xaml::Style &style,
+                          bool enabled, wchar_t const *markup) {
+  if (!enabled) {
+    view.ClearValue(xaml::FrameworkElement::StyleProperty());
+    return;
+  }
+  if (!style)
+    style = xaml::Markup::XamlReader::Load(markup).as<xaml::Style>();
+  view.Style(style);
+}
 
 inline uint32_t changes(EidosAppearance const &before,
                         EidosAppearance const &value) {
@@ -165,10 +181,13 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   controls::Grid grid;
   controls::Border outline;
   outline.IsHitTestVisible(false);
-  if (n.disabled || n.kind == EIDOS_UI_OTP_DISPLAY) {
+  if (n.disabled || n.decorativeText || n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
+  if (n.decorativeText)
+    xaml::Automation::AutomationProperties::SetAccessibilityView(
+        grid, xaml::Automation::Peers::AccessibilityView::Raw);
   grid.Width(n.view.Width());
   grid.Height(n.view.Height());
   controls::Canvas::SetLeft(grid, controls::Canvas::GetLeft(n.view));
@@ -343,6 +362,13 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
         auto outline =
             node.decoration.Children().GetAt(1).as<controls::Border>();
         stroke(outline, changed, value);
+        if ((changed & FocusBorder) &&
+            (node.kind == EIDOS_UI_COLUMN || node.kind == EIDOS_UI_ROW ||
+             node.kind == EIDOS_UI_STACK))
+          semanticStyle(outline, host.focusBorderStyle, value.mask & FocusBorder,
+              LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Border">
+                    <Setter Property="BorderBrush" Value="{ThemeResource FocusStrokeColorOuterBrush}"/>
+                  </Style>)");
         if (!node.overlayKind && (changed & Radius)) {
           if (value.mask & Radius) {
             double r = value.corner_radius;
@@ -371,6 +397,11 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
     else
       button.ClearValue(controls::Control::ForegroundProperty());
   }
+  if (node.kind == EIDOS_UI_TEXT && (changed & SecondaryText))
+    semanticStyle(node.view, host.secondaryTextStyle, value.mask & SecondaryText,
+        LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="TextBlock">
+              <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Style>)");
   if (node.kind == EIDOS_UI_TEXT && (changed & TabularDigits)) {
     using xaml::Documents::Typography;
     if (value.mask & TabularDigits)
@@ -406,7 +437,7 @@ inline void syncEnabled(EidosHost &host) {
     bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
     if (node.overlayBlocked != blocked) {
       node.overlayBlocked = blocked;
-      if (blocked)
+      if (blocked || node.decorativeText)
         xaml::Automation::AutomationProperties::SetAccessibilityView(
             node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
       else
@@ -415,7 +446,7 @@ inline void syncEnabled(EidosHost &host) {
     if (node.disabled == !enabled)
       continue;
     node.disabled = !enabled;
-    if (node.kind == EIDOS_UI_OTP_DISPLAY)
+    if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY)
       continue;
     if (auto control = node.view.try_as<controls::Control>()) {
       if (enabled)

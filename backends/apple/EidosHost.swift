@@ -253,6 +253,7 @@ public final class EidosHost: NSObject {
   var frames: [UInt32: EidosFrame] = [:]
   private var fontFamilies: [UInt32: String] = [:]
   var appearances: [UInt32: EidosAppearance] = [:]
+  private var focusBorders = Set<UInt32>()
   #if os(macOS)
     var defaultFonts: [UInt32: NSFont] = [:]
     var defaultBorders: [UInt32: Bool] = [:]
@@ -790,6 +791,7 @@ public final class EidosHost: NSObject {
     parents.removeValue(forKey: id)
     frames.removeValue(forKey: id)
     appearances.removeValue(forKey: id)
+    if !focusBorders.isEmpty { focusBorders.remove(id) }
     fontFamilies.removeValue(forKey: id)
     defaultFonts.removeValue(forKey: id)
     #if os(macOS)
@@ -934,6 +936,7 @@ public final class EidosHost: NSObject {
         case 46:
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
           field.makePlain(CGSize(width: CGFloat(command.index & 0xffff), height: CGFloat(command.index >> 16)))
+        case 48: hideDecorativeText(command.id)
         case 47:
           guard kinds[command.id] == 2, let view = views[command.id] else { break }
           let spoken = string(command.text)
@@ -1291,6 +1294,40 @@ public final class EidosHost: NSObject {
     }
     return false
   }
+  func hideDecorativeText(_ id: UInt32) {
+    guard kinds[id] == 2, let view = views[id] else { return }
+    #if os(macOS)
+      // AppKit may expose the text cell directly in the window's AX children.
+      view.setAccessibilityElement(false)
+      view.setAccessibilityChildren([])
+      if let label = view as? NSTextField {
+        label.cell?.setAccessibilityElement(false)
+        label.refusesFirstResponder = true
+      }
+    #else
+      view.isAccessibilityElement = false
+      view.accessibilityElementsHidden = true
+      view.isUserInteractionEnabled = false
+    #endif
+  }
+
+  private func applyFocusColor(_ view: NativeView) {
+    #if os(macOS)
+      view.effectiveAppearance.performAsCurrentDrawingAppearance {
+        view.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+      }
+    #else
+      view.layer.borderColor = view.tintColor.resolvedColor(with: view.traitCollection).cgColor
+    #endif
+  }
+
+  // CALayer stores a resolved CGColor, unlike a label's dynamic foreground.
+  func refreshFocusColors() {
+    for id in focusBorders {
+      if let view = views[id] { applyFocusColor(view) }
+    }
+  }
+
   func applyAppearance(_ id: UInt32, _ style: EidosAppearance) {
     guard let view = views[id] else { preconditionFailure("Missing appearance target") }
     let previous = appearances[id]
@@ -1306,6 +1343,10 @@ public final class EidosHost: NSObject {
     cached.font_family = EidosBytes(data: nil, len: 0)
     appearances[id] = cached
     func has(_ bit: UInt32) -> Bool { style.mask & (1 << bit) != 0 }
+    let focusBorder = has(23) && !has(2) && (kinds[id] == 0 || kinds[id] == 1 || kinds[id] == 10)
+    if focusBorder { focusBorders.insert(id) }
+    else if let previous, previous.mask & (1 << 23) != 0 { focusBorders.remove(id) }
+    let secondary = has(22) && kinds[id] == 2
     func styledFont(_ base: EditorFont, scale: Bool = true) -> EditorFont {
       let tabular = kinds[id] == 2 && has(21)
       guard tabular || style.mask & (8 | 1024 | 2048 | 4096) != 0 else { return base }
@@ -1370,7 +1411,8 @@ public final class EidosHost: NSObject {
       }
       view.wantsLayer = true
       view.layer?.backgroundColor = has(0) ? color(style.background_rgba).cgColor : nil
-      view.layer?.borderColor = has(2) ? color(style.border_rgba).cgColor : NSColor.clear.cgColor
+      if focusBorder { applyFocusColor(view) }
+      else { view.layer?.borderColor = has(2) ? color(style.border_rgba).cgColor : NSColor.clear.cgColor }
       view.layer?.borderWidth = has(4) ? CGFloat(style.border_width) : 0
       view.layer?.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
       view.layer?.masksToBounds = has(5)
@@ -1389,7 +1431,7 @@ public final class EidosHost: NSObject {
       }
       if let field = view as? NSTextField {
         field.textColor =
-          has(1) ? color(style.foreground_rgba) : (field.isEditable ? .textColor : has(20) ? .systemRed : .labelColor)
+          has(1) ? color(style.foreground_rgba) : (field.isEditable ? .textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
         let plain = (field as? NativeInput)?.plainInsets != nil
         field.isBezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
         field.drawsBackground = field.isEditable && !plain && !has(0)
@@ -1445,7 +1487,8 @@ public final class EidosHost: NSObject {
           blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
       }
       view.backgroundColor = has(0) ? color(style.background_rgba) : nil
-      view.layer.borderColor = has(2) ? color(style.border_rgba).cgColor : UIColor.clear.cgColor
+      if focusBorder { applyFocusColor(view) }
+      else { view.layer.borderColor = has(2) ? color(style.border_rgba).cgColor : UIColor.clear.cgColor }
       view.layer.borderWidth = has(4) ? CGFloat(style.border_width) : 0
       view.layer.cornerRadius = has(5) ? CGFloat(style.corner_radius) : 0
       view.layer.masksToBounds = has(5) || (defaultClipping[id] ?? false)
@@ -1457,7 +1500,7 @@ public final class EidosHost: NSObject {
         // UILabel may retain an opaque backing when nil replaces its clear default.
         label.isOpaque = false
         label.backgroundColor = has(0) ? color(style.background_rgba) : .clear
-        label.textColor = has(1) ? color(style.foreground_rgba) : has(20) ? .systemRed : .label
+        label.textColor = has(1) ? color(style.foreground_rgba) : has(20) ? .systemRed : secondary ? .secondaryLabel : .label
         if let base = defaultFonts[id] {
           label.font = styledFont(base)
         }

@@ -106,6 +106,7 @@ extension EidosHost {
   func attachDecoration(_ id: UInt32, parent: UInt32) {
     guard let owner = kinds[parent] == 15 ? parent : decorationOwners[parent] else { return }
     decorationOwners[id] = owner
+    if kinds[id] == 2 { hideDecorativeText(id) }
     #if os(macOS)
       views[id]?.setAccessibilityElement(false)
       if let content = (views[owner] as? NativeButton)?.decoration as? ButtonContent,
@@ -123,7 +124,7 @@ extension EidosHost {
   }
 
   func inheritForeground(_ id: UInt32, from owner: UInt32) {
-    guard (appearances[id]?.mask ?? 0) & 2 == 0 else { return }
+    guard (appearances[id]?.mask ?? 0) & (2 | (1 << 22)) == 0 else { return }
     let mask = appearances[owner]?.mask ?? 0
     let prominent = mask & (1 << 15) != 0 && mask & 53 == 0
     let destructive = mask & (1 << 17) != 0

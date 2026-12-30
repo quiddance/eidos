@@ -33,7 +33,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
-    bool plainInput = false;
+    bool plainInput = false, decorativeText = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
     uint32_t overlayKind{};
@@ -78,6 +78,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   bool stopped = false, applying = false, pumping = false;
   bool intrinsic = false, sizePending = false, servicePending = false;
   controls::Canvas root;
+  xaml::Style secondaryTextStyle{nullptr}, focusBorderStyle{nullptr};
   controls::MenuBar bar{nullptr};
   xaml::Window window{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueue queue =

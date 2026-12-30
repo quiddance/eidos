@@ -206,6 +206,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decorative_glyphs_keep_identity_and_leave_activation_on_the_button() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let glyph = signal(String::from("↗"));
+        let read = glyph.clone();
+        let decoration = ui.decorative_text(move || read.get());
+        decoration.style(|| style! {font_family:"Example Icons",font_size:14,secondary_text:true});
+        decoration.request_focus();
+        assert!(!decoration.focused().get());
+        let clicked = signal(false);
+        let write = clicked.clone();
+        let button = ui.button_content(
+            "Open",
+            move || write.set(true),
+            |ui| {
+                ui.decorative_text(|| "↗".into());
+            },
+        );
+        glyph.set("↘".into());
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, button.id, 0, Bytes::default(), 0) },
+            1
+        );
+        assert!(clicked.get());
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&decoration.id].text, "↘");
+        assert!(inner.nodes[&decoration.id].decorative);
+        assert_eq!(inner.nodes[&button.id].label, "Open");
+        assert!(!inner.nodes[&button.id].decorative);
+        let ids: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| matches!(c.op, 13 | 14 | 48))
+            .map(|c| (c.op, c.id))
+            .collect();
+        assert_eq!(ids, [(48, decoration.id)]);
+    }
+
+    #[test]
     fn content_is_one_button_with_an_explicit_name_and_opt_in_state() {
         let mut ui = Ui::new("Buttons", "dev.test.buttons", 300., 100.);
         let clicks = signal(0);

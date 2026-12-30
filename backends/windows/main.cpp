@@ -588,6 +588,15 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_PLAIN_INPUT:
     eidos_appearance::plainInput(nodes.at(c.id), c.index);
     break;
+  case EIDOS_DECORATIVE_TEXT: {
+    auto &node = nodes.at(c.id);
+    node.decorativeText = true;
+    node.view.IsHitTestVisible(false);
+    node.view.IsTabStop(false);
+    xaml::Automation::AutomationProperties::SetAccessibilityView(
+        node.view, xaml::Automation::Peers::AccessibilityView::Raw);
+    break;
+  }
   case EIDOS_SET_TEXT_LABEL: {
     using AX = xaml::Automation::AutomationProperties;
     auto &view = nodes.at(c.id).view;

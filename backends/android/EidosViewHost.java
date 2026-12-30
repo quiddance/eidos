@@ -131,7 +131,10 @@ public final class EidosViewHost extends MutableContextWrapper {
     boolean wasDark = dark;
     bindTheme(context);
     if (root.isAttachedToWindow()) updateWindow();
-    if (wasDark == dark) return;
+    if (wasDark == dark) {
+      refreshSemanticColors();
+      return;
+    }
     // Preserve listeners, input connections, selection and focus on the mounted views.
     if (nodes.isEmpty()) return;
     TextView label = new TextView(this);
@@ -201,7 +204,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         root.overlays.surface(view, n.overlayKind, n.surfaceMask, n.surfaceColor, n.surfaceRadius);
     }
     for (Node n : nodes.values())
-      if ((n.kind == 2 || n.kind == 16) && !n.explicitTint && !n.errorTint) applyTint(n);
+      if ((n.kind == 2 || n.kind == 16) && !n.explicitTint && !n.semanticTint) applyTint(n);
   }
 
   void detachActivity() {
@@ -220,6 +223,7 @@ public final class EidosViewHost extends MutableContextWrapper {
     mainThread();refreshTheme(context);activityDetached=false;
     services=new SystemServices(this,this,decode(identifier(app)),(id,status,payload)->{if(!closed){serviceResult(app,id,status,payload);flush();}});
     environment=new NativeEnvironment(this);root.environmentChanged=this::configurationChanged;environment.initial();
+    refreshSemanticColors();
     int[] cancelled=detachedRequests;detachedRequests=new int[0];
     services.cancelledOwnerRequests(cancelled);
   }
@@ -363,7 +367,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   private static final class Node {
     View view;
     NativeButton owner;
-    boolean explicitTint, errorTint, textProbed;
+    boolean explicitTint, semanticTint, focusBorder, textProbed;
     Runnable restoreAppearance;
     View overlaySlot;
     View mounted() { return overlaySlot != null ? overlaySlot : kind == 17 ? ((NativeFields.Search)view).mount : kind == 15 ? ((NativeButton)view).mount : view; }
@@ -486,6 +490,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   private void configurationChanged() {
     if (!closed && !activityDetached && scheme == 0) refreshTheme(systemContext());
+    else refreshSemanticColors();
     if (environment != null) environment.refresh();
     if (!closed) handler.post(() -> {
       if (!closed) {
@@ -910,7 +915,10 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 46) {
+      if (op == 48) {
+        node.view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        node.view.setFocusable(false);
+      } else if (op == 46) {
         node.plainInsets = index;
         node.background = null;
         node.view.setDefaultFocusHighlightEnabled(false);
@@ -1028,7 +1036,7 @@ public final class EidosViewHost extends MutableContextWrapper {
       View view = group.getChildAt(i);
       Node child = nodes.get(view.getId() - 1);
       if (child == null) continue;
-      if (!child.explicitTint && (child.kind == 2 || child.kind == 16))
+      if (!child.explicitTint && !child.semanticTint && (child.kind == 2 || child.kind == 16))
         applyTint(child);
       if (view instanceof NativeContainer)
         refreshContentTint((NativeContainer)view);
@@ -1039,6 +1047,12 @@ public final class EidosViewHost extends MutableContextWrapper {
     if (n.owner != null && n.owner.listRow) n.view.setSelected(n.owner.isSelected());
     if (n.view instanceof NativeIcon) ((NativeIcon)n.view).tint(colors);
     else ((TextView)n.view).setTextColor(colors);
+  }
+  void refreshSemanticColors() {
+    if (closed || activityDetached) return;
+    for (Node n : nodes.values())
+      if ((n.semanticTint || n.focusBorder) && n.restoreAppearance != null)
+        n.restoreAppearance.run();
   }
   private static int argb(int rgba) { return (rgba >>> 8) | (rgba << 24); }
   public void appearance(int id, int mask, int background, int foreground,
@@ -1052,10 +1066,16 @@ public final class EidosViewHost extends MutableContextWrapper {
     float density = getResources().getDisplayMetrics().density;
     final int requestedWeight = weight;
     final boolean requestedItalic = italic;
-    n.errorTint = n.kind == 2 && (mask & 1048576) != 0;
-    if (n.view instanceof TextView || n.kind == 14 || n.kind == 16)
+    boolean secondary = n.kind == 2 && (mask & (1 << 22)) != 0 && (mask & 2) == 0;
+    n.semanticTint = secondary || (n.kind == 2 && (mask & (1 << 20)) != 0);
+    n.focusBorder = (n.kind == 0 || n.kind == 1 || n.kind == 10)
+        && (mask & (1 << 23)) != 0 && (mask & 4) == 0;
+    boolean contrast = (secondary || n.focusBorder) && environment != null && environment.increasedContrast();
+    if (n.view instanceof TextView || n.kind == 14 || n.kind == 16 || n.focusBorder)
       n.restoreAppearance = () -> appearance(id, mask, background, foreground, border, fontSize,
           borderWidth, radius, opacity, enabled, elevation, family, requestedWeight, requestedItalic, hoverBackground);
+    else
+      n.restoreAppearance = null;
     NativeButton button = n.view instanceof NativeButton ? (NativeButton)n.view : null;
     Drawable base = button == null ? n.background : button.presentation(mask);
     boolean hover = button != null && (mask & 8192) != 0;
@@ -1070,7 +1090,10 @@ public final class EidosViewHost extends MutableContextWrapper {
         shape.setColor(normal);
       if ((mask & 16) != 0)
         shape.setStroke(Math.round(borderWidth * density),
-                        (mask & 4) != 0 ? argb(border) : 0);
+                        (mask & 4) != 0 ? argb(border) : n.focusBorder
+                            ? NativeFields.color(this, contrast ? android.R.attr.textColorPrimary
+                                : android.R.attr.colorControlActivated, dark ? 0xffffffff : 0xff000000)
+                            : 0);
       shape.setCornerRadius((mask & 32) != 0 ? radius * density : 0);
       Drawable fill = shape;
       if ((mask & 1) == 0 && base != null)
@@ -1147,6 +1170,9 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (n.explicitTint) field.setTextColor(argb(foreground));
       else if (n.kind == 2 && (mask & 1048576) != 0)
         field.setTextColor(NativeFields.color(this, android.R.attr.colorError, n.textColors.getDefaultColor()));
+      else if (secondary)
+        field.setTextColor(NativeFields.color(this, contrast ? android.R.attr.textColorPrimary
+            : android.R.attr.textColorSecondary, n.textColors.getDefaultColor()));
       else if (button == null) applyTint(n);
       if (n.kind == 15) refreshContentTint(button.content);
       field.setTextSize((mask & 8) != 0 ? TypedValue.COMPLEX_UNIT_SP

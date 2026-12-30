@@ -278,6 +278,10 @@ pub struct Style {
     pub button_leading: bool,
     pub button_trailing: bool,
     pub error_text: bool,
+    /// Use the platform secondary foreground on text without an explicit color.
+    pub secondary_text: bool,
+    /// Use the native focus color for a row, column or stack border.
+    pub focus_border: bool,
     pub button_variant: ButtonVariant,
     pub apple_glass: bool,
     pub foreground: Option<Color>,
@@ -402,6 +406,8 @@ impl Style {
             self.button_trailing,
             self.error_text && self.foreground.is_none(),
             self.tabular_digits,
+            self.secondary_text && !self.error_text && self.foreground.is_none(),
+            self.focus_border && self.border_color.is_none(),
         ];
         let mask = values
             .into_iter()
@@ -674,6 +680,64 @@ mod tests {
         let mut layout = taffy::Style::default();
         Style::default().apply_button_target(&mut layout, 3, 32.);
         assert_eq!(layout.min_size.height, Dimension::auto());
+    }
+
+    #[test]
+    fn semantic_roles_respect_overrides_and_restore_defaults() {
+        assert_eq!(style! {secondary_text:true}.appearance().mask, 1 << 22);
+        assert_eq!(
+            style! {secondary_text:true,error_text:true}
+                .appearance()
+                .mask,
+            1 << 20
+        );
+        assert_eq!(
+            style! {secondary_text:true,foreground:0xff00ffffu32}
+                .appearance()
+                .mask,
+            2
+        );
+        assert_eq!(
+            style! {focus_border:true,border_color:0xff00ffffu32}
+                .appearance()
+                .mask,
+            4
+        );
+        let mut ui = fixture();
+        let mut field = None;
+        let frame = ui.row(Style::default(), |ui| {
+            field = Some(ui.input("Search", signal(String::new())));
+        });
+        let field = field.unwrap();
+        field.plain_input(8, 4);
+        let focused = field.focused();
+        frame.style(move || style! {border_width:1,focus_border:focused.get()});
+        drain(&mut ui);
+        for (id, expected) in [(field.id, (1 << 4) | (1 << 23)), (0, 1 << 4)] {
+            let mut bytes = [0u8; 12];
+            bytes[0] = 1;
+            bytes[4..8].copy_from_slice(&id.to_le_bytes());
+            assert_eq!(
+                unsafe {
+                    focus::eidos_ui_focus(
+                        &mut ui,
+                        Bytes {
+                            data: bytes.as_ptr(),
+                            len: bytes.len(),
+                        },
+                    )
+                },
+                1
+            );
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let command = &inner.outgoing[0];
+            assert_eq!(
+                (command.op, command.id, command.appearance.mask),
+                (5, frame.id, expected)
+            );
+        }
     }
 
     #[test]

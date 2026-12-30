@@ -856,6 +856,27 @@ impl Ui {
         element.text(read);
         element
     }
+    /// Display a decorative glyph without creating an accessibility or keyboard stop.
+    /// Keep meaningful descriptions on the associated control.
+    #[track_caller]
+    pub fn decorative_text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        let element = self.text(read);
+        let mut inner = self.inner.borrow_mut();
+        if let Some(node) = inner.nodes.get_mut(&element.id) {
+            // A content button already owns its decorations and their input.
+            if !node.decorative {
+                node.decorative = true;
+                inner.pending.push(OwnedCommand {
+                    op: 48,
+                    id: element.id,
+                    kind: 2,
+                    ..Default::default()
+                });
+            }
+        }
+        element
+    }
+
     /// Calls `clicked` on the UI thread when the user activates the button.
     #[track_caller]
     pub fn button(&mut self, label: impl Into<String>, clicked: impl FnMut() + 'static) -> Element {
@@ -1959,6 +1980,8 @@ macro_rules! style {
     (@assign $style:ident,button_leading,$value:expr) => {$style.button_leading=$value};
     (@assign $style:ident,button_trailing,$value:expr) => {$style.button_trailing=$value};
     (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
+    (@assign $style:ident,secondary_text,$value:expr) => {$style.secondary_text=$value};
+    (@assign $style:ident,focus_border,$value:expr) => {$style.focus_border=$value};
     (@assign $style:ident,error_text,$value:expr) => {$style.error_text=$value};
     (@assign $style:ident,foreground,$value:expr) => {$style.foreground=Some($crate::Color::from($value))};
     (@assign $style:ident,border_color,$value:expr) => {$style.border_color=Some($crate::Color::from($value))};

@@ -799,9 +799,17 @@ static void appearance(Node *n, const EidosAppearance *a) {
       gtk_widget_add_css_class(n->widget, "error");
     else
       gtk_widget_remove_css_class(n->widget, "error");
+    if ((a->mask & (1u << 22)) && !(a->mask & (2 | (1u << 20))))
+      gtk_widget_add_css_class(n->widget, "dim-label");
+    else
+      gtk_widget_remove_css_class(n->widget, "dim-label");
   }
   if (a->mask & 4)
     append_color(css, "border-color", a->border_rgba);
+  else if ((a->mask & 16) && (n->kind == EIDOS_UI_COLUMN ||
+           n->kind == EIDOS_UI_ROW || n->kind == EIDOS_UI_STACK))
+    g_string_append(css, (a->mask & (1u << 23))
+        ? "border-color:@theme_selected_bg_color;" : "border-color:transparent;");
   if (a->mask & 8)
     append_number(css, "font-size", a->font_size, "px");
   char *family = a->mask & 1024
@@ -1003,6 +1011,13 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_DECORATIVE_TEXT) {
+        gtk_widget_set_focusable(n->widget, FALSE);
+        gtk_widget_set_can_target(n->widget, FALSE);
+        g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
+        hide_decoration_idle(n->widget);
+        continue;
+      }
       if (c->op == EIDOS_PLAIN_INPUT) {
         plain_input(n->widget, c->index);
         continue;

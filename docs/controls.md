@@ -62,6 +62,19 @@ Content buttons start at a minimum of 44 logical points on iOS and iPadOS, 48 dp
 
 Use `ui.icon(Icon::Search)` next to a title. For a standalone symbol with meaning, use `ui.labeled_icon(Icon::Search, "Search")`. Icons start at 18 × 18 logical units. Set `width`, `height` and `foreground` to change their size and tint. The available names are `Add`, `Remove`, `Close`, `Search`, `Settings`, `Back`, `Forward`, `Check`, `Delete` and `More`. Each host maps the names to SF Symbols, Fluent glyphs, GTK symbolic icons or Android vector paths.
 
+Use `ui.decorative_text` for an icon-font glyph next to a control that already explains its purpose. The glyph stays visible and follows its signal. It has no keyboard stop or spoken name. On Windows it remains in the raw automation tree.
+
+```rust
+let glyph = ui.decorative_text(|| "\u{e721}".into());
+glyph.style(|| eidos::style! {
+    font_family: "ms-appx:///Icons.ttf#Example Icons",
+    font_size: 14,
+    secondary_text: true
+});
+```
+
+Package your font with the application and use its family name and code point. This example uses a WinUI package URI. Inside `button_content`, ordinary `ui.text` is already decorative. Put the accessible name, tooltip and activation callback on the button. Keep meaningful text, such as a match count, accessible with `ui.text`.
+
 For a floating action on Apple platforms, try `style! { apple::glass: true }`. See [materials and effects](platform-design.md#materials-and-effects) for availability, fallbacks and when to use this style.
 
 ## Fields and validation
@@ -95,23 +108,25 @@ use eidos::{signal, style, Ui};
 
 fn query_bar(ui: &mut Ui) {
     let query = signal(String::new());
-    let field = ui.input("Search documents", query);
-    field.plain_input(8, 4);
-    field.style(|| style! {font_size: 13, min_height: 28});
-    let focused = field.focused();
-    // Use the focus state to style the surrounding container.
-    ui.style(move || style! {
-        border_width: 1,
-        border_color: if focused.get() { 0x206acbffu32 } else { 0x00000000u32 }
+    ui.row(style! {}, |ui| {
+        let field = ui.input("Search documents", query);
+        field.plain_input(8, 4);
+        field.style(|| style! {font_size: 13, min_height: 28});
+        let focused = field.focused();
+        ui.style(move || style! {border_width: 1, focus_border: focused.get()});
     });
 
     let matches = signal(12);
     let visible = matches.clone();
     let count = ui.text(move || format!("{} / 30", visible.get()));
-    count.style(|| style! {font_size: 12, font_weight: 500, tabular_digits: true});
+    count.style(|| style! {font_size: 12, font_weight: 500, tabular_digits: true, secondary_text: true});
     count.text_accessible_label(move || format!("Match {} of 30", matches.get()));
 }
 ```
+
+Keep the border width constant so focus changes leave the editor in place. `focus_border` uses the platform focus color on rows, columns and stacks. `secondary_text` uses the platform secondary foreground for text. An explicit `border_color` or `foreground` takes precedence. Error text takes precedence over secondary text.
+
+The hosts resolve these colors from the active native theme. Apple and WinUI use dynamic system colors or theme resources. GTK uses the theme’s dim label and selected background. Android uses theme attributes and switches to primary text color for increased contrast on Android 14 and later. Check the result with your actual background and contrast settings.
 
 The native editor still handles selection, marked text and submission. Supply a visible keyboard focus indicator whenever you remove native chrome. Layout padding controls the container. Editing insets control the text inside the field. Search, password and code fields keep their platform presentation.
 

@@ -9,12 +9,18 @@ import UIKit
 final class NativeEnvironment {
   private weak var host: EidosHost?
   private var observer: NSObjectProtocol?
+  #if os(macOS)
+    private var colorObserver: NSObjectProtocol?
+  #endif
   private var queued = false
   private var dirty = false
   private var last: [UInt32]?
   init(host: EidosHost) {
     self.host = host
     #if os(macOS)
+      colorObserver = NotificationCenter.default.addObserver(
+        forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.refresh() }
       observer = NSWorkspace.shared.notificationCenter.addObserver(
         forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
         object: nil, queue: .main
@@ -57,6 +63,8 @@ final class NativeEnvironment {
   private func deliver() {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false
+    // Contrast and accent changes need not alter the Rust environment snapshot.
+    host.refreshFocusColors()
     let value = snapshot()
     guard last != value else { return }
     last = value
@@ -68,6 +76,10 @@ final class NativeEnvironment {
     host.invalidate()
   }
   func close() {
+    #if os(macOS)
+      if let colorObserver { NotificationCenter.default.removeObserver(colorObserver) }
+      colorObserver = nil
+    #endif
     if let observer {
       #if os(macOS)
         NSWorkspace.shared.notificationCenter.removeObserver(observer)
