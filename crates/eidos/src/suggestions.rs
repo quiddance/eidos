@@ -1,6 +1,6 @@
 use super::*;
 
-/// A WinUI search popup snapshot. Keys stay in Rust and must be unique.
+/// A search popup snapshot. Keys stay in Rust and must be unique.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowsSuggestions {
     pub items: Vec<Choice>,
@@ -17,6 +17,20 @@ pub enum WindowsSuggestionEvent {
     /// The key accepted by the native editor.
     Submitted(String),
     OpenChanged(bool),
+}
+
+/// A keyed snapshot for [Element::search_suggestions].
+pub type SearchSuggestions = WindowsSuggestions;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchSuggestionEvent {
+    /// Preview the highlighted key without activating it.
+    Chosen(String),
+    /// Activate the accepted key.
+    Submitted(String),
+    OpenChanged(bool),
+    /// On macOS, Escape outside composition, even when the popup is closed.
+    Escape,
 }
 
 impl WindowsSuggestions {
@@ -71,7 +85,8 @@ impl WindowsSuggestions {
 pub(super) struct Binding {
     read: Box<dyn Fn() -> WindowsSuggestions>,
     current: RefCell<(u64, WindowsSuggestions)>,
-    handle: RefCell<Box<dyn FnMut(WindowsSuggestionEvent)>>,
+    escape: bool,
+    handle: RefCell<Box<dyn FnMut(SearchSuggestionEvent)>>,
 }
 
 impl Element {
@@ -147,16 +162,50 @@ impl Element {
     pub fn windows_suggestions(
         &self,
         read: impl Fn() -> WindowsSuggestions + 'static,
-        handle: impl FnMut(WindowsSuggestionEvent) + 'static,
+        mut handle: impl FnMut(WindowsSuggestionEvent) + 'static,
     ) {
         if cfg!(not(any(target_os = "windows", test))) {
             return;
         }
+        self.bind_suggestions(read, false, move |event| {
+            handle(match event {
+                SearchSuggestionEvent::Chosen(key) => WindowsSuggestionEvent::Chosen(key),
+                SearchSuggestionEvent::Submitted(key) => WindowsSuggestionEvent::Submitted(key),
+                SearchSuggestionEvent::OpenChanged(open) => {
+                    WindowsSuggestionEvent::OpenChanged(open)
+                }
+                SearchSuggestionEvent::Escape => return,
+            });
+        });
+    }
+
+    /// Bind once to a [Ui::search_field] on macOS or Windows. Other platforms
+    /// ignore this binding. The query stays under application control.
+    /// Register [Element::on_submit] for Return without a highlighted item.
+    #[track_caller]
+    pub fn search_suggestions(
+        &self,
+        read: impl Fn() -> SearchSuggestions + 'static,
+        handle: impl FnMut(SearchSuggestionEvent) + 'static,
+    ) {
+        if cfg!(any(target_os = "macos", target_os = "windows", test)) {
+            self.bind_suggestions(read, cfg!(any(target_os = "macos", test)), handle);
+        }
+    }
+
+    #[track_caller]
+    fn bind_suggestions(
+        &self,
+        read: impl Fn() -> SearchSuggestions + 'static,
+        escape: bool,
+        handle: impl FnMut(SearchSuggestionEvent) + 'static,
+    ) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
         let id = self.id;
         let binding = Rc::new(Binding {
+            escape,
             read: Box::new(read),
             current: RefCell::new((0, WindowsSuggestions::default())),
             handle: RefCell::new(Box::new(handle)),
@@ -168,7 +217,7 @@ impl Element {
             };
             assert_eq!(
                 node.kind, SEARCH_FIELD,
-                "windows_suggestions requires ui.search_field"
+                "suggestion binding requires ui.search_field"
             );
             let Some(ControlBinding::Input { suggestions, .. }) = &mut node.binding else {
                 unreachable!()
@@ -258,12 +307,13 @@ pub(super) unsafe fn event(
                     .get(index as usize)
                     .ok_or("invalid suggestion index")?;
                 if kind == 8 {
-                    WindowsSuggestionEvent::Chosen(item.key.clone())
+                    SearchSuggestionEvent::Chosen(item.key.clone())
                 } else {
-                    WindowsSuggestionEvent::Submitted(item.key.clone())
+                    SearchSuggestionEvent::Submitted(item.key.clone())
                 }
             }
-            10 if index <= 1 => WindowsSuggestionEvent::OpenChanged(index != 0),
+            10 if index <= 1 => SearchSuggestionEvent::OpenChanged(index != 0),
+            11 if index == 0 && binding.escape => SearchSuggestionEvent::Escape,
             _ => return Err("invalid suggestion event".into()),
         }
     };

@@ -1,6 +1,11 @@
 #if os(macOS)
 import AppKit
 final class NativeSearch: NSSearchField {
+  weak var suggestions: NativeSuggestions?
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    suggestions?.attach()
+  }
   var arrows: NativeArrows?
 }
 #else

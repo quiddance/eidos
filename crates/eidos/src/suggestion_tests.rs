@@ -349,3 +349,92 @@ fn search_presentation_rejects_invalid_parameters_and_non_search_targets() {
     rejects(false, |f| f.windows_query_icon("Icons", 'x', 12.));
     rejects(false, |f| f.windows_max_suggestion_list_height(120.));
 }
+
+#[test]
+fn shared_suggestions_gate_escape_by_binding_revision_and_composition() {
+    use SearchSuggestionEvent as Event;
+    let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+    let query = signal(String::new());
+    let field = ui.search_field("Search", query.clone());
+    let id = field.id;
+    let commits = Rc::new(RefCell::new(Vec::new()));
+    let committed = commits.clone();
+    field.on_committed_edit(move |text| committed.borrow_mut().push(text));
+    let state: Signal<SearchSuggestions> = signal(model());
+    let read = state.clone();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    field.search_suggestions(move || read.get(), move |e| log.borrow_mut().push(e));
+    assert_eq!(updates(&mut ui, id).len(), 1);
+    for kind in [8, 9, 10, 11] {
+        assert_eq!(send(&mut ui, id, kind, &packet(1, 0), 0), 1);
+    }
+    assert_eq!(
+        events.take(),
+        [
+            Event::Chosen("alpha".into()),
+            Event::Submitted("alpha".into()),
+            Event::OpenChanged(false),
+            Event::Escape,
+        ]
+    );
+    assert_eq!(query.get(), "");
+    state.update(|s| {
+        s.open = false;
+        s.items.clear();
+    });
+    assert_eq!(updates(&mut ui, id)[0].0, 0);
+    assert_eq!(send(&mut ui, id, 11, &packet(1, 0), 0), 1);
+    assert_eq!(send(&mut ui, id, 11, &packet(2, 1), 0), 0);
+    assert_eq!(send(&mut ui, id, 1, "き".as_bytes(), 1), 1);
+    assert_eq!(send(&mut ui, id, 11, &packet(2, 0), 0), 1);
+    assert!(events.borrow().is_empty());
+    assert!(commits.borrow().is_empty());
+    assert_eq!(send(&mut ui, id, 1, "京".as_bytes(), 0), 1);
+    assert_eq!(commits.take(), ["京"]);
+    assert_eq!(send(&mut ui, id, 11, &packet(2, 0), 0), 1);
+    assert_eq!(events.take(), [Event::Escape]);
+    assert_eq!(query.get(), "京");
+
+    let legacy = ui.search_field("Legacy", signal(String::new()));
+    legacy.windows_suggestions(model, |_| panic!("unexpected legacy event"));
+    assert_eq!(send(&mut ui, legacy.id, 11, &packet(1, 0), 0), 0);
+}
+
+#[test]
+fn shared_escape_retires_only_the_current_search_and_leaves_the_query_alone() {
+    let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+    let visible = signal(false);
+    let show = visible.clone();
+    let retire = visible.clone();
+    let query = signal("typed".to_string());
+    let read = query.clone();
+    let id = Rc::new(Cell::new(0));
+    let current = id.clone();
+    ui.show_when(
+        move || show.get(),
+        move |ui| {
+            let field = ui.search_field("Search", read.clone());
+            current.set(field.id);
+            let retire = retire.clone();
+            field.search_suggestions(model, move |event| match event {
+                SearchSuggestionEvent::Escape => retire.set(false),
+                _ => panic!("unexpected stale action"),
+            });
+        },
+    );
+    assert_eq!(id.get(), 0);
+    visible.set(true);
+    let first = id.get();
+    assert_eq!(updates(&mut ui, first).len(), 1);
+    assert_eq!(send(&mut ui, first, 11, &packet(1, 0), 0), 1);
+    assert!(!visible.get());
+    assert!(!ui.inner.borrow().nodes.contains_key(&first));
+    visible.set(true);
+    assert_ne!(id.get(), first);
+    for kind in [8, 9, 10, 11] {
+        assert_eq!(send(&mut ui, first, kind, &packet(1, 0), 0), 1);
+    }
+    assert!(visible.get());
+    assert_eq!(query.get(), "typed");
+}

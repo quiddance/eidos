@@ -81,7 +81,9 @@ mod controls;
 #[cfg(test)]
 mod suggestion_tests;
 mod suggestions;
-pub use suggestions::{WindowsSuggestionEvent, WindowsSuggestions};
+pub use suggestions::{
+    SearchSuggestionEvent, SearchSuggestions, WindowsSuggestionEvent, WindowsSuggestions,
+};
 mod navigation;
 pub use navigation::*;
 mod otp;
@@ -1608,7 +1610,7 @@ pub unsafe extern "C" fn eidos_ui_event(
         if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
         }
-        if matches!(kind, 8..=10) {
+        if matches!(kind, 8..=11) {
             return suggestions::event(ui, id, kind, text, checked);
         }
         if kind == 7 {

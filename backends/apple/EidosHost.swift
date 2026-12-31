@@ -420,7 +420,17 @@ public final class EidosHost: NSObject {
   }
   func shortcutOrigin() -> (view: NativeView, owner: UInt32)? { focus.keyboardOrigin() }
   #if os(macOS)
+  private var searchPopups: [UInt32: NativeSuggestions] = [:]
+  func isComposingSearch(_ id: UInt32) -> Bool { markedInputs.contains(id) }
+
   public func handleKeyEvent(_ event: NSEvent) -> Bool {
+    if event.type == .keyDown, event.keyCode == 53, !searchPopups.isEmpty,
+       let window = root.window, event.window === window,
+       let editor = window.firstResponder as? NSTextView,
+       let popup = searchPopups.values.first(where: { $0.owns(editor) }) {
+      // Give the input method first refusal, including Escape during composition.
+      return popup.escape()
+    }
     if event.keyCode == 53, overlays.escape() { return true }
     if !closed, !applying, !pumping, event.type == .keyDown,
        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
@@ -551,6 +561,10 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    #if os(macOS)
+      for popup in searchPopups.values { popup.close() }
+      searchPopups.removeAll()
+    #endif
     for id in markedInputs { clearMarked(id) }
     onIntent = nil
     onPreferredSizeChanged = nil
@@ -896,6 +910,9 @@ public final class EidosHost: NSObject {
     #endif
   }
   func remove(_ id: UInt32) {
+    #if os(macOS)
+      searchPopups.removeValue(forKey: id)?.close()
+    #endif
     overlays.remove(id)
     navigation.remove(id)
     transferCoordinator?.removed(id)
@@ -1026,6 +1043,10 @@ public final class EidosHost: NSObject {
         if let toggle = sender as? UISwitch { checked = toggle.isOn ? 1 : 0 }
       #endif
     }
+    #if os(macOS)
+      (sender as? NativeSearch)?.suggestions?.edited(
+        marked: checked != 0, finishing: checked == 0 && markedInputs.contains(id))
+    #endif
     if kind == 4 || kind == 17 {
       if checked == 1 {
         if markedInputs.insert(id).inserted {
@@ -1213,6 +1234,16 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
+        case 56:
+          #if os(macOS)
+            if let popup = searchPopups[command.id] {
+              popup.update(command)
+            } else if let field = views[command.id] as? NativeSearch {
+              let popup = NativeSuggestions(self, field, command)
+              searchPopups[command.id] = popup
+              field.suggestions = popup
+            }
+          #endif
         case 60:
           #if os(macOS)
             if decorationOwners[command.id] == nil {
@@ -1312,6 +1343,7 @@ public final class EidosHost: NSObject {
             if let field = views[command.id] as? NSTextField, field.stringValue != text,
               (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
               field.stringValue = text
+              (field as? NativeSearch)?.suggestions?.edited(marked: false)
               (field as? NativeTextLabel)?.refreshInk()
               if let label = field as? NativeTextLabel, label.isSelectable,
                  let editor = label.currentEditor(), editor.string != text {
@@ -1382,6 +1414,11 @@ public final class EidosHost: NSObject {
       updateEnabled()
       enabledDirty = false
     }
+    #if os(macOS)
+      if batch.len != 0 {
+        for popup in searchPopups.values { popup.reconcile() }
+      }
+    #endif
     return batch.len
   }
   func layout() { flush() }
@@ -1980,6 +2017,11 @@ public final class EidosHost: NSObject {
   extension EidosHost: NSTextFieldDelegate {
     public func control(_ control: NSControl, textView: NSTextView,
       doCommandBy commandSelector: Selector) -> Bool {
+      if let popup = (control as? NativeSearch)?.suggestions {
+        guard !textView.hasMarkedText(), !markedInputs.contains(UInt32(control.tag)) else { return false }
+        if NSApp.currentEvent?.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty != false,
+           popup.command(commandSelector, editor: textView) { return true }
+      }
       if let arrows = (control as? NativeSearch)?.arrows, !textView.hasMarkedText(),
         NSApp.currentEvent?.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty != false {
         if commandSelector == #selector(NSResponder.moveUp(_:)) { return arrows.send(1) }
@@ -2017,7 +2059,10 @@ public final class EidosHost: NSObject {
       return true
     }
     public func controlTextDidEndEditing(_ notification: Notification) {
-      if let field = notification.object as? NSTextField { finishMarked(UInt32(field.tag)) }
+      if let field = notification.object as? NSTextField {
+        finishMarked(UInt32(field.tag))
+        (field as? NativeSearch)?.suggestions?.dismiss()
+      }
     }
     public func controlTextDidChange(_ notification: Notification) {
       changed(notification.object as AnyObject)

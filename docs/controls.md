@@ -364,18 +364,18 @@ fn library(ui: &mut Ui) {
 
 `on_submit` and `on_submit_with_modifiers` share a single handler. The last registration wins. `SubmitModifiers` exposes `shift`, `control`, `alt` and `command`. Software keyboards and UIKit's Return delegate can report all four as false.
 
-### WinUI search suggestions
+### Search suggestions on macOS and Windows
 
-Call `windows_suggestions` once on a search field. Supply a snapshot of the results, with a stable key and a visible label for each row. Two rows can have the same label. WinUI owns the popup, keyboard selection and native list items. Other hosts ignore this binding.
+Call `search_suggestions` once on a search field. Supply a snapshot of the results, with a stable key and a visible label for each row. Two rows can have the same label. AppKit uses a child panel with a native table. WinUI uses the suggestion list in its native search field. Other platforms ignore the binding.
 
 ```rust
-use eidos::{signal, Choice, Ui, WindowsSuggestionEvent, WindowsSuggestions};
+use eidos::{signal, Choice, Ui, SearchSuggestionEvent, SearchSuggestions};
 
 pub fn search(ui: &mut Ui, mut open: impl FnMut(String) + 'static,
-              mut submit: impl FnMut(String) + 'static) {
+              mut submit: impl FnMut(String) + 'static, mut dismiss: impl FnMut() + 'static) {
     let query = signal(String::new());
     let field = ui.search_field("Search books", query.clone());
-    let results = signal(WindowsSuggestions::default());
+    let results = signal(SearchSuggestions::default());
     let edits = results.clone();
     field.on_committed_edit(move |text| {
         let needle = text.to_lowercase();
@@ -384,24 +384,30 @@ pub fn search(ui: &mut Ui, mut open: impl FnMut(String) + 'static,
             .filter(|(_, title)| title.to_lowercase().contains(&needle))
             .map(|(key, title)| Choice { key: key.into(), label: title.into() })
             .collect();
-        edits.set(WindowsSuggestions {
+        edits.set(SearchSuggestions {
             items,
             empty_label: Some("No books found".into()),
             open: !text.is_empty(),
         });
     });
     let read = results.clone();
-    field.windows_suggestions(move || read.get(), move |event| match event {
-        WindowsSuggestionEvent::Chosen(_) => {}
-        WindowsSuggestionEvent::Submitted(key) => {
+    let bare = results.clone();
+    field.search_suggestions(move || read.get(), move |event| match event {
+        SearchSuggestionEvent::Chosen(_) => {}
+        SearchSuggestionEvent::Escape => dismiss(),
+        SearchSuggestionEvent::Submitted(key) => {
             results.update(|list| list.open = false);
             open(key);
         }
-        WindowsSuggestionEvent::OpenChanged(visible) => {
+        SearchSuggestionEvent::OpenChanged(visible) => {
             results.update(|list| list.open = visible);
         }
     });
-    field.on_submit(move || submit(query.get()));
+    field.on_submit(move || {
+        bare.update(|list| list.open = false);
+        submit(query.get());
+    });
+    field.request_focus();
 }
 ```
 
@@ -409,9 +415,15 @@ Use `Chosen` for previews. Arrow keys can change the highlighted item several ti
 
 Set `open` when the field is ready to show results. Mirror `OpenChanged` into your state so a dismissed popup stays closed. With no matches, `empty_label` supplies a disabled row with an accessible name. Use `None` to close an empty list. Changing keys, labels or the empty message invalidates pending row events. When loading asynchronously, discard responses for obsolete queries before updating the signal.
 
-Keep the result set short. Each row creates a native list item while the popup is open. `WindowsSuggestions::validate` checks up to 4,096 rows, unique nonempty keys of up to 256 bytes, nonempty labels of up to 4,096 bytes and a total encoded size of at most 1 MiB. Strings cannot contain NUL.
+Keep the result set short. Each row creates a native list item while the popup is open. `SearchSuggestions::validate` checks up to 4,096 rows, unique nonempty keys of up to 256 bytes, nonempty labels of up to 4,096 bytes and a total encoded size of at most 1 MiB. Strings cannot contain NUL.
 
 When you queue work, capture the submitted key in `Submitted` or read the query signal inside `on_submit` and copy that string into the request. A highlighted row only records a preview. A popup can close after a selection or after dismissal, so use `OpenChanged` only for visibility. Eidos waits for pending row events before reporting the native close. Replacing the results or explicitly closing the list invalidates queued selections. Keep the result list intact while previewing a row.
+
+For on-demand search, build the field inside `ui.show_when` and set the visibility signal to false in `dismiss`. Keep the query separate from any persistent filters. Removing the field also removes the popup. A closed popup leaves the field itself accessible while it remains mounted.
+
+On macOS, the field needs a visible key window and an active editor. Up and Down move the highlight while the editor keeps focus. Escape sends `SearchSuggestionEvent::Escape` even if the list is closed. During marked text entry the input method handles these keys. In an embedded host, give `EidosHost.handleKeyEvent(_:)` the first chance at Escape before handling window shortcuts. Pass unhandled events on to AppKit. Test actual input methods and VoiceOver in the embedding application.
+
+Windows keeps its native dismissal behavior. `Escape` is a macOS event. Existing `windows_suggestions` bindings and `WindowsSuggestionEvent` continue to work on Windows. Choose one binding per field.
 
 ### WinUI query icon and popup height
 
