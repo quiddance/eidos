@@ -177,6 +177,7 @@ import UIKit
     #endif
     #if os(macOS)
     let field = heading as! NSTextField
+    require(ink.rootView.alignment == .center)
     require(ink.superview === field && ink.rootView.text == field.stringValue)
     require(ink.rootView.font == field.font && ink.frame == field.bounds)
     require(field.accessibilityLabel() == "Status \(index)")

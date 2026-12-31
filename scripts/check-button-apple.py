@@ -51,6 +51,7 @@ fn app() -> Ui {
     #[cfg(target_os = "macos")]
     {
         label.macos_swiftui_text();
+        label.center_text();
         label.style(|| style! {inset_free_text:true, tabular_digits:true});
     }
     let name = details.clone();

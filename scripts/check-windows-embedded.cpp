@@ -403,6 +403,8 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     wrapped = one.measure(180);
     checkFill(one.root, false);
     checkHeading(one.root, L"Read message", true);
+    expect(selectable.TextAlignment() == xaml::TextAlignment::Center,
+           "message lost paragraph alignment");
     selectable.SelectAll();
     expect(findLabel(one.root, L"details.message") == selectable &&
                !selectable.Text().empty() && selectable.SelectedText() == selectable.Text(),

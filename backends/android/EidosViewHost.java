@@ -939,7 +939,9 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 54) {
+      if (op == 61) {
+        node.view.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+      } else if (op == 54) {
         if (android.os.Build.VERSION.SDK_INT >= 28)
           node.view.setAccessibilityHeading(true);
       } else if (op == 53) {

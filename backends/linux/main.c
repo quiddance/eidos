@@ -1185,6 +1185,11 @@ static void flush(EidosHost *h) {
         gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_SELECTED, !!c->checked, -1);
         continue;
       }
+      if (c->op == EIDOS_CENTER_TEXT) {
+        gtk_label_set_xalign(GTK_LABEL(n->widget), 0.5f);
+        gtk_label_set_justify(GTK_LABEL(n->widget), GTK_JUSTIFY_CENTER);
+        continue;
+      }
       if (c->op == EIDOS_SET_HEADING) {
         GtkAccessible *target = GTK_ACCESSIBLE(n->widget);
         if (!gtk_widget_get_realized(n->widget) &&

@@ -1220,6 +1220,16 @@ public final class EidosHost: NSObject {
             }
           #endif
         case 51, 55, 59: break // WinUI-only metadata
+        case 61:
+          #if os(macOS)
+            if let label = views[command.id] as? NativeTextLabel {
+              label.alignment = .center
+              label.refreshInk()
+            }
+          #else
+            (views[command.id] as? UILabel)?.textAlignment = .center
+            (views[command.id] as? NativeSelectableText)?.textAlignment = .center
+          #endif
         case 54:
           guard kinds[command.id] == 2, (1...6).contains(command.index) else { break }
           #if os(macOS)

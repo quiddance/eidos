@@ -162,6 +162,31 @@ fn version_block(ui: &mut Ui) {
 
 Call `button.windows_announce_polite("Copied")` on a button or use a standalone label as the source, as above. Windows queues a UI Automation notification without changing the accessible name or moving focus. The source must still be mounted, visible and enabled when Windows receives the request. Use a localized message of up to 4096 UTF-8 bytes without NUL characters. Empty messages have no effect. Other platforms ignore this call. Provide visible feedback for copy failures on every platform.
 
+Call `block.center_text()` when you create a standalone `ui.text` or `ui.selectable_text` label to center each line within its bounds. The label keeps its place in the parent layout. Give it enough width for the alignment to be visible. Omit the call for native alignment.
+
+On Windows, use `windows_select_all_and_copy` when Copy should also leave the whole block selected.
+
+```rust
+use eidos::Ui;
+
+fn copy_block(ui: &mut Ui) {
+    let block = ui.selectable_text(|| "Version 2.4\nBuild 105".into());
+    block.center_text();
+    let system = ui.system();
+    ui.button("Copy version", move || {
+        let source = block.clone();
+        let request = system.windows_select_all_and_copy(&block, move |result| {
+            source.windows_announce_polite(if result.is_ok() { "Copied" } else { "Copy failed" });
+        });
+        if request.is_err() {
+            block.windows_announce_polite("Copy unavailable");
+        }
+    });
+}
+```
+
+The service selects the current text when WinUI handles the request. Use a visible, enabled, nonempty selectable label from the same host. A successful reply means WinUI selected the full text and returned from `CopySelectionToClipboard`. Eidos never reads the clipboard to verify the write. A failed copy can leave the text selected. Cancellation suppresses the callback and cannot undo a completed copy. Other platforms return `Unsupported` immediately. Use `write_clipboard_text` for a portable copy action that leaves selection alone.
+
 On macOS, selectable labels keep native cell insets so selection aligns with the text. If an embedded app has no Edit menu handling Copy and Select All, forward key events to `EidosHost.handleKeyEvent(_:)`. Selection belongs to the native control and can reset when the string changes.
 
 ## Fields and validation
