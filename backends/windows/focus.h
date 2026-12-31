@@ -1,6 +1,9 @@
 #pragma once
 #include "runtime.h"
 #include "composition.h"
+#include "focus_visibility.h"
+#include <winrt/Microsoft.UI.Content.h>
+#include <winrt/Microsoft.UI.Interop.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 
@@ -29,6 +32,31 @@ inline bool active(EidosHost *host, Object view) {
       return true;
   }
   return false;
+}
+inline bool foregroundHost(EidosHost *host) noexcept {
+  try {
+    if (!host || host->stopped || !host->root.IsLoaded())
+      return false;
+    auto tree = host->root.XamlRoot();
+    if (!tree)
+      return false;
+    auto island = tree.ContentIslandEnvironment();
+    if (!island)
+      return false;
+    HWND window =
+        winrt::Microsoft::UI::GetWindowFromWindowId(island.AppWindowId());
+    HWND top = window ? GetAncestor(window, GA_ROOT) : nullptr;
+    if (!top)
+      return false;
+    return canRequestFocus(
+        tree.IsHostVisible(), IsWindowVisible(window) && IsWindowVisible(top),
+        IsIconic(top), reinterpret_cast<uintptr_t>(top),
+        reinterpret_cast<uintptr_t>(GetForegroundWindow()),
+        reinterpret_cast<uintptr_t>(host->owner));
+  } catch (...) {
+    // The island can disappear during detach. Never fall back to activation.
+    return false;
+  }
 }
 inline bool enabled(EidosHost *host, EidosHost::Node const &node) {
   for (auto *n = &node; n;) {
@@ -110,14 +138,15 @@ struct Observation : std::enable_shared_from_this<Observation> {
     if (auto search = view.try_as<controls::AutoSuggestBox>())
       search.ApplyTemplate();
     auto box = editor(view);
-    if (!box || !active(host, box) || composing(id))
+    if (!box || !active(host, box) || composing(id) || !foregroundHost(host))
       return;
     if (focused(host) != box)
       box.Focus(xaml::FocusState::Programmatic);
     // Focus handlers can tear down the surface or redirect focus.
     if (host && focused(host) == box && active(host, box) && !composing(id)) {
       auto current = owner(box);
-      if (current && current->id == id && enabled(host, *current))
+      if (current && current->id == id && enabled(host, *current) &&
+          foregroundHost(host))
         box.SelectAll();
     }
   }
@@ -142,9 +171,8 @@ struct Observation : std::enable_shared_from_this<Observation> {
         auto it = h.nodes.find(std::exchange(self->request, 0));
         if (it != h.nodes.end()) {
           auto &node = it->second;
-          if ((!h.owner || h.owner == GetForegroundWindow()) &&
-              ownerKind(node.kind) && active(&h, node.view) &&
-              enabled(&h, node)) {
+          if (ownerKind(node.kind) && active(&h, node.view) &&
+              enabled(&h, node) && foregroundHost(&h)) {
             if (self->selectAll)
               self->select(node);
             else if (node.native.request_focus)
