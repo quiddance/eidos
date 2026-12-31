@@ -71,6 +71,27 @@ fn result(ui: &mut Ui, name: Signal<String>, selected: Signal<bool>,
 
 Keep the name nonblank. Selection and availability are independent, so disabling the row leaves the selection intact. If you supply your own layout, return your complete style from the same closure. Each style binding writes a complete snapshot. Adding another binding to `list_item_content` lets a later token refresh replace your custom values.
 
+## Reveal an element in a scroll view
+
+Call `scroll_into_view()` on a mounted element to bring it into view without moving keyboard focus. For example, a button can reveal a heading while the user keeps typing in a search field.
+
+```rust
+use eidos::{style, Ui};
+
+fn sections(ui: &mut Ui) {
+    ui.scroll(style! { height: 240 }, |ui| {
+        let heading = ui.text(|| "Preferences".into());
+        heading.accessibility_heading(2);
+        // Build the rest of the section here.
+        ui.button("Back to preferences", move || heading.scroll_into_view());
+    });
+}
+```
+
+The nearest ordinary scroll view moves vertically after layout, just enough to show the target. If the target is taller than the viewport, scrolling stops when the target fills it. An outer scroll view stays in place. Only the last request for each scroll view in a batch applies.
+
+Request the reveal when the target is mounted and visible in the UI tree. For a newly built section, issue the request from its builder after creating the heading. A hidden or removed target cannot trigger a later scroll. The request runs once, so subsequent updates leave the user’s scroll position alone. For a virtual list, use `VirtualList::reveal(index)` instead.
+
 ## Tabs
 
 `tab_view` mounts a page for each key. Changing the label or moving the tab keeps its editor. Removing the key disposes its page. Change the selected key in the same signal update when you remove the selected item. With no selection, the first tab is displayed. An empty list has no page.

@@ -288,6 +288,86 @@ mod tests {
     }
 
     #[test]
+    fn scroll_into_view_coalesces_by_nearest_scroll_without_focus() {
+        let mut ui = app();
+        let outer = ui.scroll(Style::default(), |ui| {
+            ui.button("First", || {}).scroll_into_view();
+            let last = ui.button("Last", || {});
+            last.style(|| style! { enabled: false });
+            last.scroll_into_view();
+            ui.scroll(Style::default(), |ui| {
+                ui.text(|| "Nested".into()).scroll_into_view();
+            });
+            ui.virtual_list(
+                Style::default(),
+                VirtualOptions::default(),
+                VirtualSource::signal(signal(vec![1usize]), |value| *value),
+                |ui, _| {
+                    ui.button("Virtual", || {}).scroll_into_view();
+                },
+            );
+        });
+        ui.button("Outside", || {}).scroll_into_view();
+        let nodes = ui.inspect();
+        let id = |name| nodes.iter().find(|n| n.text == name).unwrap().id;
+        let nested = nodes
+            .iter()
+            .find(|n| n.kind == 6 && n.id != outer.id)
+            .unwrap()
+            .id;
+        let requests = drain(&mut ui)
+            .into_iter()
+            .filter(|c| matches!(c.0, 13 | 64))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            requests,
+            [(64, id("Last"), outer.id), (64, id("Nested"), nested)]
+        );
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+    }
+
+    #[test]
+    fn scroll_into_view_expires_on_hide_removal_or_close() {
+        let mut ui = app();
+        let mounted = signal(true);
+        let shown = signal(true);
+        let read = mounted.clone();
+        let visible = shown.clone();
+        ui.scroll(Style::default(), |ui| {
+            let group = ui.show_when(
+                move || read.get(),
+                |ui| {
+                    ui.button("Row", || {});
+                },
+            );
+            group.visible(move || visible.get());
+        });
+        let row = |ui: &Ui| {
+            from_id(
+                ui,
+                ui.inspect().iter().find(|n| n.text == "Row").unwrap().id,
+            )
+        };
+        let original = row(&ui);
+        drain(&mut ui);
+        original.scroll_into_view();
+        shown.set(false);
+        original.scroll_into_view();
+        shown.set(true);
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+        original.scroll_into_view();
+        mounted.set(false);
+        mounted.set(true);
+        original.scroll_into_view();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+        let replacement = row(&ui);
+        replacement.scroll_into_view();
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        replacement.scroll_into_view();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+    }
+
+    #[test]
     fn selection_expires_on_hide_unmount_or_close() {
         let mut ui = app();
         let mounted = signal(true);

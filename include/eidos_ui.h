@@ -153,6 +153,9 @@ enum { EIDOS_MACOS_SWIFTUI_TEXT=60 };
 /* Standalone TEXT. Center each line horizontally within the label. */
 enum { EIDOS_CENTER_TEXT=61 };
 enum { EIDOS_ENABLE_PLAIN_TAB=62 };
+/* After layout, reveal target id vertically in the nearest SCROLL (index)
+ * with minimal movement. Do not change focus or scroll other ancestors. */
+enum { EIDOS_SCROLL_INTO_VIEW=64 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,

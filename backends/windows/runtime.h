@@ -93,6 +93,10 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   winrt::Microsoft::UI::Dispatching::DispatcherQueue queue =
       root.DispatcherQueue();
   std::unordered_map<uint32_t, Node> nodes;
+  std::unordered_map<uint32_t, uint32_t> reveals;
+  bool revealPosted = false;
+  void cancelReveals(uint32_t);
+  void scheduleReveals();
   EidosNativeRegistry registry;
   std::shared_ptr<EidosInput> input;
   std::shared_ptr<Environment> environment;

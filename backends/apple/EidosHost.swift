@@ -497,6 +497,7 @@ public final class EidosHost: NSObject {
   #endif
   var pendingScroll: [UInt32: (Double, CGFloat, CGFloat)] = [:]
   var scrollScheduled = false
+  var pendingReveals: [UInt32: UInt32] = [:]
   var reportedViewports: [UInt32: CGSize] = [:]
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
@@ -582,6 +583,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    pendingReveals.removeAll()
     #if os(macOS)
       for popup in searchPopups.values { popup.close() }
       searchPopups.removeAll()
@@ -931,6 +933,7 @@ public final class EidosHost: NSObject {
     #endif
   }
   func remove(_ id: UInt32) {
+    cancelReveals(in: id)
     #if os(macOS)
       searchPopups.removeValue(forKey: id)?.close()
     #endif
@@ -1181,7 +1184,12 @@ public final class EidosHost: NSObject {
         needsLayout = true
         continue
       }
-      if count == 0 && !needsLayout { return }
+      if count == 0 && !needsLayout {
+        if !pendingReveals.isEmpty {
+          applyReveals(ready: intrinsicWidth != nil || !root.bounds.isEmpty)
+        }
+        return
+      }
       performLayout()
       needsLayout = false
     }
@@ -1195,6 +1203,7 @@ public final class EidosHost: NSObject {
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
+        case 64: pendingReveals[command.index] = command.id
         case 38: overlays.present(command, self)
         case 46:
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
@@ -1297,6 +1306,7 @@ public final class EidosHost: NSObject {
         case 36:
           if let view = views[command.id] {
             if command.checked == 0 {
+              cancelReveals(in: command.id)
               focusCoordinator?.hidden(view)
               // End-editing notifications during a batch cannot reenter Rust.
               // Invalidate marked-text observers before the native resignation.

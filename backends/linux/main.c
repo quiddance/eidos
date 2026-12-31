@@ -53,6 +53,7 @@ typedef struct {
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
   guint navigation_keys;
+  uint32_t reveal_target;
   gboolean observes_button, navigation_back, context_menu, blocked, disabled;
   guint overlay_event, overlay_action;
   struct OverlaySurface *surface;
@@ -250,6 +251,20 @@ static void schedule_callbacks(EidosHost *h) {
     g_source_unref(source);
   }
 }
+static void reveal_target(Node *scroll) {
+  Node *target = g_hash_table_lookup(scroll->host->nodes, GUINT_TO_POINTER(scroll->reveal_target));
+  scroll->reveal_target = 0;
+  if (!target || !gtk_widget_is_ancestor(target->widget, scroll->widget) ||
+      !gtk_widget_is_visible(target->widget) || target->frame.height <= 0)
+    return;
+  GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll->widget));
+  double page = gtk_adjustment_get_page_size(a);
+  if (page <= 0)
+    return;
+  double top = target->frame.y - scroll->frame.y;
+  double end = top + target->frame.height - page;
+  gtk_adjustment_set_value(a, CLAMP(gtk_adjustment_get_value(a), MIN(top, end), MAX(top, end)));
+}
 static void layout(EidosHost *h) {
   EidosFrames frames = {0};
   if (h->intrinsic) {
@@ -300,11 +315,13 @@ static void layout(EidosHost *h) {
     native_place(n->widget, assigned->x, assigned->y, (int)r->width,
                  (int)r->height);
   }
+  gboolean reveal = FALSE;
   GHashTableIter it;
   gpointer item;
   g_hash_table_iter_init(&it, h->nodes);
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *n = item;
+    reveal |= n->reveal_target != 0;
     if (n->kind == EIDOS_UI_VIRTUAL_LIST)
       virtual_sync(n);
   }
@@ -312,6 +329,14 @@ static void layout(EidosHost *h) {
   if (h->tree)
     gtk_widget_allocate(h->tree->widget, (int)h->tree->frame.width,
                         (int)h->tree->frame.height, -1, NULL);
+  if (reveal) {
+    g_hash_table_iter_init(&it, h->nodes);
+    while (g_hash_table_iter_next(&it, NULL, &item)) {
+      Node *scroll = item;
+      if (scroll->reveal_target)
+        reveal_target(scroll);
+    }
+  }
   if (!h->settling)
     schedule(h);
 }
@@ -1093,6 +1118,12 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SCROLL_INTO_VIEW) {
+        Node *scroll = lookup(h, c->index);
+        if (scroll->kind == EIDOS_UI_SCROLL)
+          scroll->reveal_target = n->id;
+        continue;
+      }
       if (c->op == EIDOS_SET_PLACEHOLDER_COLOR) {
         placeholder_color(n, c->checked, c->index);
         continue;

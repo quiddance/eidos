@@ -525,7 +525,12 @@ void EidosHost::create(EidosCommand const &c) {
     n.view = v;
     v.HorizontalScrollMode(controls::ScrollMode::Disabled);
     v.VerticalScrollBarVisibility(controls::ScrollBarVisibility::Auto);
-    if (c.kind == EIDOS_UI_VIRTUAL_LIST) {
+    if (c.kind == EIDOS_UI_SCROLL) {
+      v.Loaded([weak](auto const &, auto const &) {
+        if (auto h = weak.lock(); h && !h->stopped)
+          h->scheduleReveals();
+      });
+    } else {
       v.ViewChanged([weak, id](auto const &, auto const &) {
         auto h = weak.lock();
         if (!h || h->stopped || !h->nodes.contains(id))
@@ -593,7 +598,66 @@ void EidosHost::create(EidosCommand const &c) {
   input->attach(n);
 }
 #include "overlays.h"
+void EidosHost::cancelReveals(uint32_t id) {
+  std::erase_if(reveals, [&](auto const &entry) {
+    for (auto it = nodes.find(entry.second); it != nodes.end();
+         it = nodes.find(it->second.parent))
+      if (it->first == id)
+        return true;
+    return false;
+  });
+}
+
+void EidosHost::scheduleReveals() {
+  if (reveals.empty() || revealPosted || size.width <= 0 || size.height <= 0)
+    return;
+  revealPosted = true;
+  defer([](EidosHost &h) {
+    h.revealPosted = false;
+    if (h.reveals.empty())
+      return;
+    h.root.UpdateLayout();
+    auto pending = std::exchange(h.reveals, {});
+    for (auto [scope, target] : pending) {
+      auto it = h.nodes.find(target);
+      if (it == h.nodes.end())
+        continue;
+      auto frame = it->second.frame;
+      Node *nearest = nullptr;
+      for (; it != h.nodes.end(); it = h.nodes.find(it->second.parent)) {
+        auto &n = it->second;
+        if (n.mounted().Visibility() != xaml::Visibility::Visible) {
+          nearest = nullptr;
+          break;
+        }
+        if (!nearest && n.id != target &&
+            (n.kind == EIDOS_UI_SCROLL || n.kind == EIDOS_UI_VIRTUAL_LIST))
+          nearest = &n;
+      }
+      if (!nearest || nearest->kind != EIDOS_UI_SCROLL || nearest->id != scope)
+        continue;
+      auto viewer = nearest->view.as<controls::ScrollViewer>();
+      if (!viewer.IsLoaded()) {
+        h.reveals.try_emplace(scope, target); // Retry on Loaded.
+        continue;
+      }
+      double height = viewer.ViewportHeight();
+      if (height <= 0 || frame.height <= 0)
+        continue;
+      double top = frame.y - nearest->frame.y;
+      double end = top + frame.height - height;
+      double y = std::clamp(viewer.VerticalOffset(), std::min(top, end),
+                            std::max(top, end));
+      y = std::clamp(y, 0., viewer.ScrollableHeight());
+      if (y != viewer.VerticalOffset())
+        viewer.ChangeView(nullptr, winrt::box_value(y).as<
+            winrt::Windows::Foundation::IReference<double>>(), nullptr, true);
+    }
+  });
+}
+
 void EidosHost::remove(uint32_t id) {
+  cancelReveals(id);
   auto &n = nodes.at(id);
   if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
   eidos_overlays::remove(*this, n);
@@ -736,9 +800,14 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_BIND_CONTEXT_MENU:
     eidos_overlays::bind(*this, nodes.at(c.id));
     break;
+  case EIDOS_SCROLL_INTO_VIEW:
+    reveals[c.index] = c.id;
+    break;
   case EIDOS_SET_VISIBLE:
-    if (!c.checked)
+    if (!c.checked) {
+      cancelReveals(c.id);
       input->focus->cancelWithin(c.id);
+    }
     nodes.at(c.id).mounted().Visibility(c.checked ? xaml::Visibility::Visible
                                                 : xaml::Visibility::Collapsed);
     break;
@@ -1168,6 +1237,7 @@ void EidosHost::flush() {
     if (presenting)
       root.UpdateLayout();
     layout();
+    scheduleReveals();
     applying = false;
   }
   defer([](EidosHost &h) { h.flush(); });

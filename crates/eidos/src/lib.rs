@@ -362,6 +362,7 @@ struct Inner {
     tree: TaffyTree<(u32, u32)>,
     next: u32,
     pending: Vec<OwnedCommand>,
+    scroll_targets: BTreeMap<u32, u32>,
     outgoing: Vec<OwnedCommand>,
     commands: Vec<Command>,
     frames: Vec<Frame>,
@@ -391,6 +392,36 @@ struct Inner {
     native_notified: bool,
 }
 impl Inner {
+    fn scroll_owner(&self, target: u32) -> Option<u32> {
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = self.nodes.get(&id)?;
+            match node.kind {
+                7 => return None,
+                6 if id != target => return Some(id),
+                _ => current = node.parent,
+            }
+        }
+        None
+    }
+
+    fn flush_scroll_targets(&mut self) {
+        let targets = std::mem::take(&mut self.scroll_targets);
+        if self.dispatcher.is_closing() {
+            return;
+        }
+        for (owner, id) in targets {
+            if self.scroll_owner(id) == Some(owner) && !self.blocked(id) {
+                self.pending.push(OwnedCommand {
+                    op: 64,
+                    id,
+                    index: owner,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
     fn remove(
         &mut self,
         id: u32,
@@ -637,6 +668,7 @@ impl Ui {
             tree: TaffyTree::new(),
             next: 0,
             pending: Vec::new(),
+            scroll_targets: BTreeMap::new(),
             outgoing: Vec::new(),
             commands: Vec::new(),
             frames: Vec::new(),
@@ -1196,6 +1228,23 @@ impl Ui {
     }
 }
 impl Element {
+    /// Scrolls the nearest enclosing [Ui::scroll] vertically just enough to
+    /// reveal this element after layout, without moving focus. Only the last
+    /// request per scroll view in a batch applies. Hidden or removed targets
+    /// are ignored. Requests do not cross virtual list boundaries.
+    pub fn scroll_into_view(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() || inner.blocked(self.id) {
+            return;
+        }
+        if let Some(owner) = inner.scroll_owner(self.id) {
+            inner.scroll_targets.insert(owner, self.id);
+        }
+    }
+
     /// Registers a Return or Done action on a single-line input or OTP field.
     /// Read the field's signal in the action. Registering again replaces it.
     ///
@@ -1631,6 +1680,7 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         }
         let mut inner = ui.inner.borrow_mut();
         focus::flush_selection(&mut inner);
+        inner.flush_scroll_targets();
         inner.outgoing = std::mem::take(&mut inner.pending);
         inner.native_notified = false;
         windows::dispatched(&inner.outgoing);
