@@ -64,7 +64,7 @@ impl Element {
             || self.id == 0
             || inner.blocked(self.id)
             || inner.nodes.get(&self.id).is_none_or(|node| {
-                node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+                node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE | SCRIM)
             })
         {
             return;
@@ -131,7 +131,7 @@ impl Element {
                 || inner.dispatcher.is_closing()
                 || self.id == 0
                 || inner.nodes.get(&self.id).is_none_or(|node| {
-                    node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+                    node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE | SCRIM)
                 })
             {
                 return None;

@@ -365,6 +365,14 @@ static void changed(GtkWidget *widget, gpointer context) {
                           checked));
   flush(h);
 }
+static void scrim_released(GtkGestureClick *gesture, int count, double x,
+                           double y, gpointer data) {
+  (void)count;
+  GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  if (gtk_widget_get_mapped(widget) && gtk_widget_is_sensitive(widget) &&
+      gtk_widget_contains(widget, x, y))
+    changed(widget, data);
+}
 static void switch_changed(GObject *object, GParamSpec *property, gpointer data) {
   (void)property;
   changed(GTK_WIDGET(object), data);
@@ -606,6 +614,15 @@ static void create(EidosHost *h, const EidosCommand *c) {
     else
       g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
     break;
+  case EIDOS_UI_SCRIM: {
+    n->widget = g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role",
+                             GTK_ACCESSIBLE_ROLE_NONE, NULL);
+    gtk_widget_set_focusable(n->widget, FALSE);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "released", G_CALLBACK(scrim_released), n);
+    gtk_widget_add_controller(n->widget, GTK_EVENT_CONTROLLER(click));
+    break;
+  }
   case EIDOS_UI_CONTENT_BUTTON:
     n->widget = gtk_button_new();
     n->document = native_fixed_new();
@@ -751,7 +768,8 @@ static void remove_node(EidosHost *h, uint32_t id) {
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->context_menu || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+  if (n->context_menu || n->kind == EIDOS_UI_SCRIM ||
+      n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
       GObject *controller = g_list_model_get_item(controllers, i);

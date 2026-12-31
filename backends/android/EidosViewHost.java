@@ -867,6 +867,14 @@ public final class EidosViewHost extends MutableContextWrapper {
       case 14:
         node.view = new NativeOtpDisplay(this, index, label, text);
         break;
+      case 22:
+        node.view = new View(this);
+        node.view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        node.view.setFocusable(false);
+        node.view.setOnClickListener(v -> {
+          if (nodes.get(id) == node && v.isShown()) send(id, 0, "", false);
+        });
+        break;
       case 20:
       case 21:
         CompoundButton option = kind == 20 ? new RadioButton(this) : new NativeFields.Mark(this);

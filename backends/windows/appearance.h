@@ -279,11 +279,12 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   controls::Grid grid;
   controls::Border outline;
   outline.IsHitTestVisible(false);
-  if (n.disabled || n.decorativeText || n.kind == EIDOS_UI_OTP_DISPLAY) {
+  if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeText ||
+      n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
-  if (n.decorativeText)
+  if (n.decorativeText || n.kind == EIDOS_UI_SCRIM)
     xaml::Automation::AutomationProperties::SetAccessibilityView(
         grid, xaml::Automation::Peers::AccessibilityView::Raw);
   grid.Width(n.view.Width());
@@ -488,7 +489,8 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       else if (changed & Background) {
         if (!panel)
           background(node.decoration.as<controls::Panel>(), value);
-        else if (node.kind == EIDOS_UI_CANVAS && !(value.mask & Background))
+        else if ((node.kind == EIDOS_UI_CANVAS || node.kind == EIDOS_UI_SCRIM) &&
+                 !(value.mask & Background))
           panel.Background(brush(0)); // Keep transparent pixels hit-testable.
         else
           background(panel, value);
@@ -597,7 +599,7 @@ inline void syncEnabled(EidosHost &host) {
     bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
     if (node.overlayBlocked != blocked) {
       node.overlayBlocked = blocked;
-      if (blocked || node.decorativeText)
+      if (blocked || node.decorativeText || node.kind == EIDOS_UI_SCRIM)
         xaml::Automation::AutomationProperties::SetAccessibilityView(
             node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
       else
@@ -610,7 +612,9 @@ inline void syncEnabled(EidosHost &host) {
       node.view.IsTabStop(enabled);
       node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);
     }
-    if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY)
+    // A disabled scrim still blocks input while suppressing dismissal.
+    if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY ||
+        node.kind == EIDOS_UI_SCRIM)
       continue;
     if (auto control = node.view.try_as<controls::Control>()) {
       if (enabled)

@@ -308,6 +308,31 @@ void EidosHost::create(EidosCommand const &c) {
     }
     break;
   }
+  case EIDOS_UI_SCRIM: {
+    controls::Canvas shield;
+    shield.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
+    shield.IsTabStop(false);
+    shield.AllowFocusOnInteraction(false);
+    shield.PointerPressed([weak, id](auto const &sender, auto const &args) {
+      args.Handled(true);
+      auto host = weak.lock();
+      if (!host || host->stopped || host->applying)
+        return;
+      auto it = host->nodes.find(id);
+      if (it == host->nodes.end() || it->second.view != sender ||
+          !eidos_focus::enabled(host.get(), it->second) ||
+          !eidos_focus::active(host.get(), it->second.view))
+        return;
+      sendControl(weak, id, EIDOS_CLICK);
+    });
+    auto consume = [](auto const &, auto const &args) { args.Handled(true); };
+    shield.PointerReleased(consume);
+    shield.PointerWheelChanged(consume);
+    shield.Tapped(consume);
+    shield.RightTapped(consume);
+    n.view = shield;
+    break;
+  }
   case EIDOS_UI_TEXT: {
     controls::TextBlock v;
     if (c.text.len)
@@ -590,7 +615,7 @@ void EidosHost::create(EidosCommand const &c) {
     auto &owner = nodes.at(n.parent);
     n.buttonContent = owner.buttonContent || owner.kind == EIDOS_UI_CONTENT_BUTTON;
   }
-  if (n.buttonContent || (c.kind == EIDOS_UI_ICON && !c.label.len))
+  if (n.buttonContent || c.kind == EIDOS_UI_SCRIM || (c.kind == EIDOS_UI_ICON && !c.label.len))
     xaml::Automation::AutomationProperties::SetAccessibilityView(
         n.view, xaml::Automation::Peers::AccessibilityView::Raw);
   auto parent = n.parent < 0 ? root : nodes.at(n.parent).content;

@@ -2,6 +2,27 @@
 use super::*;
 use std::time::Duration;
 
+pub(super) const SCRIM: u32 = 22;
+
+impl Ui {
+    /// A transparent pointer shield for [Ui::stack]. Place it after the
+    /// content it covers and before the panel. Windows calls the handler on
+    /// press, macOS on primary click. The owner decides when to hide it.
+    /// Provide a keyboard and accessible dismissal action in the panel.
+    #[track_caller]
+    pub fn scrim(&mut self, dismiss: impl FnMut() + 'static) -> Element {
+        self.create(
+            SCRIM,
+            Some(self.parent),
+            Style::default(),
+            String::new(),
+            String::new(),
+            false,
+            Some(ControlBinding::Click(Rc::new(RefCell::new(dismiss)), None)),
+        )
+    }
+}
+
 /// Presentation options shared by popovers, dialogs, sheets and drawers.
 #[derive(Clone)]
 pub struct Overlay {
@@ -491,6 +512,52 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scrim_retains_panel_and_skips_hidden_events() {
+        let mut ui = app();
+        let open = signal(true);
+        let reads = open.clone();
+        let hide_scrim = open.clone();
+        let calls = signal(0);
+        let write = calls.clone();
+        let mut ids = (0, 0);
+        ui.stack(style! {grow:1}, |ui| {
+            ui.text(|| "Page".into());
+            let shield = ui.scrim(move || {
+                write.set(write.get() + 1);
+                hide_scrim.set(false);
+            });
+            shield.visible(move || reads.get());
+            shield.request_focus();
+            let editor = ui.input("Query", signal(String::from("retained")));
+            ids = (shield.id, editor.id);
+        });
+        let (shield, editor) = ids;
+        assert!(!ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .any(|c| c.id == shield && c.op == 13));
+        let frames = layout(&mut ui, 400., 500.);
+        assert_eq!(
+            (frames[&shield].width, frames[&shield].height),
+            (400., 500.)
+        );
+        event(&mut ui, shield, 0);
+        event(&mut ui, shield, 0);
+        assert_eq!(calls.get(), 1);
+        open.set(true);
+        let frames = layout(&mut ui, 300., 450.);
+        assert_eq!(
+            (frames[&shield].width, frames[&shield].height),
+            (300., 450.)
+        );
+        assert_eq!(ui.inner.borrow().nodes[&editor].text, "retained");
+        event(&mut ui, shield, 0);
+        assert_eq!(calls.get(), 2);
+    }
+
     fn app() -> Ui {
         Ui::new("Overlay", "dev.test.overlay", 400., 500.)
     }

@@ -310,6 +310,35 @@ Implement the keyboard state hook to report what the focused editor is doing.
 
 The host queries this hook on the UI thread. Report the editor's actual current state. The default is unknown, which blocks shortcuts. Leave focus and input handling to the native editor. See [keyboard shortcuts](shortcuts.md) for scope and editing-policy rules.
 
+## Block pointer input behind a panel
+
+Place a scrim between the page and panel in the same stack. Keep the panel sized to its visible bounds and give it a background so WinUI hit tests the gaps between controls. Bind visibility on both siblings to keep the editor mounted.
+
+```rust
+let open = signal(true);
+let query = signal(String::new());
+ui.stack(style! { grow: 1 }, |ui| {
+    ui.text(|| "Page".into());
+    let dismiss = open.clone();
+    let shield = ui.scrim(move || dismiss.set(false));
+    let shown = open.clone();
+    shield.visible(move || shown.get());
+
+    let panel = ui.column(style! {
+        align_self: Align::Start, padding: 12, background: 0xffffffffu32
+    }, |ui| {
+        ui.input("Search", query.clone());
+        let close_panel = open.clone();
+        ui.button("Close", move || close_panel.set(false));
+    });
+    panel.visible(move || open.get());
+});
+```
+
+The scrim starts transparent. Set its background to dim the page. WinUI asks for dismissal on pointer down. AppKit waits for a primary click that ends on the scrim and cancels on drag. The scrim takes no keyboard focus and adds no accessible action. Keep an accessible close button in the panel and handle focus restoration in the owner.
+
+This shield covers siblings in the same native view tree. The host still controls separate windows and child HWNDs. It also owns keyboard routing, animation and any modal restrictions on the rest of the accessibility tree.
+
 ## Presentation and window ownership
 
 A native host reports anchored-menu, menu-bar, and independent-window capabilities after attachment through `eidos_ui_host_capabilities`. Default embedded hosts support anchored menus but do not own a menu bar or application windows. An owner must supply the native application coordination before advertising those capabilities.

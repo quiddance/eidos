@@ -698,6 +698,7 @@ public final class EidosHost: NSObject {
     let view: NativeView
     #if os(macOS)
       switch command.kind {
+      case 22: view = NativeScrim(frame: .zero)
       case 19: view = NativeBadge(text, label: label)
       case 16:
         let parent = UInt32(exactly: command.parent)
@@ -760,6 +761,7 @@ public final class EidosHost: NSObject {
       if !(view is NativeOTP) { view.setAccessibilityIdentifier("eidos-\(command.id)") }
     #else
       switch command.kind {
+      case 22: view = NativeScrim(frame: .zero)
       case 19: view = NativeBadge(text, label: label)
       case 16: view = makeSymbol(text, label: label, registry: registry)
       case 9: view = makeExtension(command)
@@ -849,6 +851,16 @@ public final class EidosHost: NSObject {
       view.tag = Int(command.id)
       view.accessibilityIdentifier = view is NativeToggle || view is NativeOTP ? nil : "eidos-\(command.id)"
     #endif
+    if let scrim = view as? NativeScrim {
+      let id = command.id
+      scrim.dismiss = { [weak self, weak scrim] in
+        guard let self, let scrim, !self.closed, !self.applying, !self.pumping,
+          scrim.window != nil, self.views[id] === scrim, self.acceptsAction(id, from: scrim)
+        else { return }
+        self.check(eidos_ui_event(self.app, id, 0, EidosBytes(data: nil, len: 0), 0))
+        self.flush()
+      }
+    }
     if let list = view as? NativeVirtualList {
       #if os(macOS)
         list.setAccessibilityLabel(label)
@@ -1062,7 +1074,7 @@ public final class EidosHost: NSObject {
     return id
   }
 
-  private func acceptsAction(_ id: UInt32, from sender: NativeControl) -> Bool {
+  private func acceptsAction(_ id: UInt32, from sender: NativeView) -> Bool {
     func interactive(_ item: NativeView) -> Bool {
       if item.isHidden || (item as? NativeControl)?.isEnabled == false { return false }
       #if !os(macOS)
@@ -2069,6 +2081,11 @@ public final class EidosHost: NSObject {
         current = parents[UInt32(current)] ?? -1
       }
       if overlays.blocks(id) { enabled = false }
+      // A disabled scrim still shields siblings underneath it.
+      if let scrim = view as? NativeScrim {
+        scrim.dismissalEnabled = enabled
+        continue
+      }
       (view as? NativeEditingEnabled)?.editingEnabled(enabled)
       #if os(macOS)
         (view as? NativeCanvas)?.enabled = enabled
