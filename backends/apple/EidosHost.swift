@@ -199,6 +199,11 @@ import Foundation
   }
   final class NativeInput: NSTextField {
     #if EIDOS_COMPOSITION_PROBE
+      weak var focusProbe: IsolatedInputLayout?
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusProbe?.attachmentChanged()
+      }
       var alignsToPhysicalFrame = false
       var probeControlTextColor = false
       override var alignmentRectInsets: NSEdgeInsets {
@@ -360,6 +365,8 @@ public final class EidosHost: NSObject {
   #if os(macOS) && EIDOS_COMPOSITION_PROBE
     weak var templateProbe: EidosTemplateProbe?
     weak var inputProbe: IsolatedInputLayout?
+    var probePendingFocus: UInt32? { focusCoordinator?.pendingTarget }
+    func refreshProbeFocus() { focusCoordinator?.attach() }
   #endif
   #if os(macOS)
     public let root: NativeView = HostRootView()
@@ -402,6 +409,7 @@ public final class EidosHost: NSObject {
   private func updateWindowAppearance() {
     #if os(macOS) && EIDOS_COMPOSITION_PROBE
       templateProbe?.schedule()
+      inputProbe?.attachmentChanged()
       inputProbe?.schedule()
     #endif
     guard managesWindows, let window = root.window else { return }
