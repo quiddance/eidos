@@ -104,6 +104,45 @@
 #else
   import UIKit
 
+  final class NativeSelectableText: UITextView {
+    var focusChanged: (() -> Void)?
+    init(_ value: String) {
+      super.init(frame: .zero, textContainer: nil)
+      isEditable = false
+      isSelectable = true
+      isScrollEnabled = false
+      textContainerInset = .zero
+      textContainer.lineFragmentPadding = 0
+      contentInsetAdjustmentBehavior = .never
+      isOpaque = false
+      backgroundColor = .clear
+      textColor = .label
+      font = .preferredFont(forTextStyle: .body)
+      adjustsFontForContentSizeCategory = true
+      text = value
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:)") }
+    override func becomeFirstResponder() -> Bool {
+      let accepted = super.becomeFirstResponder()
+      if accepted { focusChanged?() }
+      return accepted
+    }
+    override func resignFirstResponder() -> Bool {
+      let accepted = super.resignFirstResponder()
+      if accepted { focusChanged?() }
+      return accepted
+    }
+    func measuredSize(_ proposal: CGSize) -> CGSize {
+      // UITextView normally consumes the proposed width, even for a short label.
+      let natural = attributedText.boundingRect(
+        with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      let width = min(proposal.width, ceil(natural.width))
+      let fit = sizeThatFits(CGSize(width: max(1, width), height: .greatestFiniteMagnitude))
+      return CGSize(width: width, height: ceil(fit.height))
+    }
+  }
+
   struct LabelMeasurementKey: Hashable {
     let text: String?
     let font: UIFont

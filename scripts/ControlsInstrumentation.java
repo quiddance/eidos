@@ -83,12 +83,33 @@ public final class ControlsInstrumentation extends Instrumentation {
     return ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN).putLong(1).putDouble(min).putDouble(max).putDouble(value).putDouble(step).array();
   }
   @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+  private void checkSelectableText() {
+    int id = 1000000;
+    byte[] text = "one\ntwo".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    for (boolean selectable : new boolean[]{false, true}) {
+      host.apply(0, id, -1, 2, text, null, selectable, 0);
+      try {
+        TextView label = (TextView)host.presentationView(id);
+        require(label.isTextSelectable() == selectable && label.getEditableText() == null);
+        if (!selectable) continue;
+        require(host.shortcutKeyboardState(label, id) == EidosNativeRegistry.KeyboardState.TEXT_INPUT.ordinal());
+        android.text.Selection.setSelection((android.text.Spannable)label.getText(), 1, 6);
+        host.apply(47, id, -1, 2, "Description".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, false, 0);
+        host.apply(2, id, -1, 2, text, null, false, 0);
+        require("Description".contentEquals(label.getContentDescription()));
+        require(label.getSelectionStart() == 1 && label.getSelectionEnd() == 6);
+      } finally {
+        host.apply(1, id, -1, 2, null, null, false, 0);
+      }
+    }
+  }
   @Override public void onStart() {
     Bundle output = new Bundle();
     try {
       activity = startActivitySync(new Intent().setClassName(getTargetContext().getPackageName(), "dev.eidos.EidosHost").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       waitForIdleSync(); host = ((EidosHost)activity).getViewHost();
       step(this::checkButtonRoles);
+      step(this::checkSelectableText);
       final NativeControls.Slider[] slider = new NativeControls.Slider[1];
       final NativeControls.Choice[] choice = new NativeControls.Choice[1];
       final NativeControls.Progress[] progress = new NativeControls.Progress[1];

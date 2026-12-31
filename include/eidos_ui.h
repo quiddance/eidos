@@ -11,6 +11,7 @@ typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
 enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10, EIDOS_UI_SWITCH=11, EIDOS_UI_SECURE_INPUT=12, EIDOS_UI_OTP_INPUT=13, EIDOS_UI_OTP_DISPLAY=14, EIDOS_UI_CONTENT_BUTTON=15, EIDOS_UI_ICON=16, EIDOS_UI_SEARCH_FIELD=17, EIDOS_UI_NUMBER_FIELD=18, EIDOS_UI_BADGE=19, EIDOS_UI_RADIO=20, EIDOS_UI_CHECKBOX=21 };
 enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
+/* Standalone TEXT CREATE.checked=1 allows native selection and copying. */
 /* Service IDs occupy a separate namespace from view IDs. Copy text/label before
  * releasing the batch; schedule work AND replies later on the owning UI loop.
  * CANCEL removes queued work; never execute a canceled queued request. Teardown
@@ -140,6 +141,9 @@ enum { EIDOS_SET_SUGGESTIONS=56 };
 enum { EIDOS_SET_QUERY_ICON=57 };
 /* Windows SEARCH_FIELD popup. index=f32 maximum height in DIPs as raw bits. */
 enum { EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT=58 };
+/* Windows BUTTON, CONTENT_BUTTON or standalone TEXT. Each command requests
+ * a polite announcement of text (1..4096 UTF-8 bytes). Other hosts ignore it. */
+enum { EIDOS_ANNOUNCE_POLITE=59 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10 };

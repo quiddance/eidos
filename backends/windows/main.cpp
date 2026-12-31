@@ -290,6 +290,24 @@ void EidosHost::create(EidosCommand const &c) {
     if (c.text.len)
       v.Text(wide(c.text));
     v.TextWrapping(xaml::TextWrapping::Wrap);
+    if (c.checked) {
+      n.selectableText = true;
+      v.IsTextSelectionEnabled(true);
+      v.IsTabStop(true);
+      // Leave handled keys and the native Copy command to TextBlock.
+      v.KeyDown([](auto const &sender, xaml::Input::KeyRoutedEventArgs const &args) {
+        BYTE keys[256];
+        if (args.Handled() || uint32_t(args.Key()) != 'A' || !GetKeyboardState(keys) ||
+            !(keys[VK_CONTROL] & 128) ||
+            ((keys[VK_SHIFT] | keys[VK_MENU] | keys[VK_LWIN] | keys[VK_RWIN]) & 128))
+          return;
+        auto label = sender.template as<controls::TextBlock>();
+        if (label.IsTextSelectionEnabled()) {
+          label.SelectAll();
+          args.Handled(true);
+        }
+      });
+    }
     n.view = v;
     break;
   }
@@ -597,7 +615,7 @@ void EidosHost::apply(EidosCommand const &c) {
     using AX = xaml::Automation::AutomationProperties;
     auto &node = nodes.at(c.id);
     auto &view = node.view;
-    if (node.kind != EIDOS_UI_BUTTON && node.kind != EIDOS_UI_CONTENT_BUTTON)
+    if (!node.selectableText && node.kind != EIDOS_UI_BUTTON && node.kind != EIDOS_UI_CONTENT_BUTTON)
       view.IsTabStop(false);
     // UI Automation exposes one help string. Prefer explicit help to the value.
     auto help = c.op == EIDOS_SET_ACCESSIBLE_DETAILS && c.label.len ? c.label : c.text;
@@ -671,9 +689,10 @@ void EidosHost::apply(EidosCommand const &c) {
       node.caption.Text(value);
     else if (node.otp)
       node.otp->set(value);
-    else if (auto block = v.try_as<controls::TextBlock>())
-      block.Text(value);
-    else if (auto search = v.try_as<controls::AutoSuggestBox>()) {
+    else if (auto block = v.try_as<controls::TextBlock>()) {
+      if (!node.selectableText || block.Text() != value)
+        block.Text(value);
+    } else if (auto search = v.try_as<controls::AutoSuggestBox>()) {
       if (search.Text() != value) search.Text(value);
     } else if (auto box = v.try_as<controls::TextBox>()) {
       if (box.Text() != value)
@@ -851,6 +870,20 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_WINDOW_CLOSE:
   case EIDOS_WINDOW_ACTIVATE:
     windowCommand(c);
+    break;
+  case EIDOS_ANNOUNCE_POLITE:
+    defer([id = c.id, message = wide(c.text)](EidosHost &h) {
+      namespace Peers = xaml::Automation::Peers;
+      auto it = h.nodes.find(id);
+      if (it == h.nodes.end() || !eidos_focus::active(&h, it->second.view) ||
+          !eidos_focus::enabled(&h, it->second))
+        return;
+      auto peer = Peers::FrameworkElementAutomationPeer::CreatePeerForElement(it->second.view);
+      if (peer)
+        peer.RaiseNotificationEvent(Peers::AutomationNotificationKind::Other,
+                                    Peers::AutomationNotificationProcessing::CurrentThenMostRecent,
+                                    message, L"eidos-status-" + winrt::to_hstring(id));
+    });
     break;
   case EIDOS_HOST_INTENT:
     defer([payload = bytes(c.text)](EidosHost &h) {

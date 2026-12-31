@@ -740,6 +740,10 @@ impl Ui {
             !decorative || matches!(kind, 0..=2 | 8..=10 | ICON | BADGE),
             "button content cannot contain nested controls"
         );
+        assert!(
+            !(decorative && kind == 2 && checked),
+            "button content cannot contain selectable text"
+        );
         let id = inner.next;
         assert!(id < i32::MAX as u32, "native node IDs exhausted");
         inner.next += 1;
@@ -857,13 +861,25 @@ impl Ui {
     /// A change to the text also invalidates the label's measured size.
     #[track_caller]
     pub fn text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        self.text_label(read, false)
+    }
+
+    /// Show read-only text with native selection and copying. The label wraps
+    /// at the available width. Place it outside button content.
+    #[track_caller]
+    pub fn selectable_text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        self.text_label(read, true)
+    }
+
+    #[track_caller]
+    fn text_label(&mut self, read: impl Fn() -> String + 'static, selectable: bool) -> Element {
         let element = self.create(
             2,
             Some(self.parent),
             Style::default(),
             String::new(),
             String::new(),
-            false,
+            selectable,
             None,
         );
         element.text(read);

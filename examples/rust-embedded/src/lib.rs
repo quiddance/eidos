@@ -65,7 +65,7 @@ fn details(title: &'static str) -> Ui {
             }
             show_when(move || !visible.get().is_empty(), move |ui: &mut Ui| {
                 let message = message.clone();
-                ui.text(move || message.get()).automation_id("details.message");
+                ui.selectable_text(move || message.get()).automation_id("details.message");
             });
             rust {
                 let refresh = move || { intents.send(b"refresh"); };

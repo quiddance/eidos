@@ -786,6 +786,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         break;
       case 2:
         TextView field = new TextView(this);
+        if (checked) field.setTextIsSelectable(true);
         field.setText(text);
         node.view = field;
         break;
@@ -1350,6 +1351,8 @@ public final class EidosViewHost extends MutableContextWrapper {
   }
   int shortcutKeyboardState(View view,int id) {
     Node node=nodes.get(id);if(node==null)return 0;
+    if (node.kind == 2 && view instanceof TextView && ((TextView)view).isTextSelectable())
+      return EidosNativeRegistry.KeyboardState.TEXT_INPUT.ordinal();
     if(view instanceof NativeControls.Slider || view instanceof NativeControls.Choice)return 1;
     if(node.component!=null) {
       EidosNativeRegistry.KeyboardState state=node.component.keyboardState();

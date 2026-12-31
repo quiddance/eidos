@@ -144,21 +144,21 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
   return nullptr;
 }
 
-static controls::TextBlock findHeading(xaml::DependencyObject const &root) {
+static controls::TextBlock findLabel(xaml::DependencyObject const &root, wchar_t const *id) {
   using Tree = xaml::Media::VisualTreeHelper;
   if (auto text = root.try_as<controls::TextBlock>())
-    if (xaml::Automation::AutomationProperties::GetAutomationId(text) == L"details.heading")
+    if (xaml::Automation::AutomationProperties::GetAutomationId(text) == id)
       return text;
   for (int i = 0; i < Tree::GetChildrenCount(root); ++i)
-    if (auto text = findHeading(Tree::GetChild(root, i)))
+    if (auto text = findLabel(Tree::GetChild(root, i), id))
       return text;
   return nullptr;
 }
 
 static void checkHeading(xaml::FrameworkElement const &root, wchar_t const *help, bool populated) {
   using AX = xaml::Automation::AutomationProperties;
-  auto text = findHeading(root);
-  expect(text && text.Text() == L"Overview" && !text.IsTabStop(), "passive heading changed");
+  auto text = findLabel(root, L"details.heading");
+  expect(text && text.Text() == L"Overview" && !text.IsTabStop() && !text.IsTextSelectionEnabled(), "passive heading changed");
   expect(text.IsTextScaleFactorEnabled() &&
              AX::GetHeadingLevel(text) == xaml::Automation::Peers::AutomationHeadingLevel::Level2,
          "heading semantics or default scaling changed");
@@ -387,6 +387,9 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     auto disabledInk = labelInk(button);
     one.snapshot("Loading\xe2\x80\xa6");
     one.measure(180);
+    auto selectable = findLabel(one.root, L"details.message");
+    expect(selectable && selectable.IsTabStop() && selectable.IsTextSelectionEnabled(),
+           "message cannot be selected");
     expect(findButton(one.root) == button && checkInk(button, false, 0x385a7ccc) == initialInk,
            "disabled palette update replaced the button or its foreground brush");
     checkInk(findButton(two.root), false, 0x183452ff);
@@ -400,6 +403,10 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     wrapped = one.measure(180);
     checkFill(one.root, false);
     checkHeading(one.root, L"Read message", true);
+    selectable.SelectAll();
+    expect(findLabel(one.root, L"details.message") == selectable &&
+               !selectable.Text().empty() && selectable.SelectedText() == selectable.Text(),
+           "message selection failed after update");
     expect(findButton(one.root) == button, "feedback replaced native button");
     expect(checkInk(button, true, 0x385a7ccc) == initialInk && button.Foreground() == initialInk,
            "enabling did not restore the updated foreground");

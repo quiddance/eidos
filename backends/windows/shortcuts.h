@@ -92,7 +92,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         !eidos_focus::enabled(host, *node))
       return {};
     Context result{node->id, EIDOS_KEYBOARD_NAVIGATION, {}};
-    if (node->kind == EIDOS_UI_SECURE_INPUT ||
+    if (node->selectableText || node->kind == EIDOS_UI_SECURE_INPUT ||
         (node->kind != EIDOS_UI_EXTENSION && subscriptions.count(node->id)))
       result.state = EIDOS_KEYBOARD_TEXT_INPUT;
     else if (node->kind == EIDOS_UI_EXTENSION) {

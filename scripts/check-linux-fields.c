@@ -28,6 +28,26 @@ int main(void) {
   gtk_window_set_child(GTK_WINDOW(window), host->root);
   gtk_window_present(GTK_WINDOW(window));
   settle(host);
+  const uint8_t text[] = "one\ntwo";
+  EidosCommand label = {.op = EIDOS_CREATE, .id = 1000000, .parent = host->tree->id,
+                        .kind = EIDOS_UI_TEXT, .text = {text, sizeof text - 1}};
+  for (int selectable = 0; selectable <= 1; ++selectable) {
+    label.checked = selectable;
+    create(host, &label);
+    Node *node = lookup(host, label.id);
+    GtkLabel *widget = GTK_LABEL(node->widget);
+    g_assert_cmpint(gtk_label_get_selectable(widget), ==, selectable);
+    g_assert_true(gtk_label_get_wrap(widget));
+    if (selectable) {
+      g_assert_cmpuint(shortcuts_keyboard(host->shortcuts, node->widget, node), ==, EIDOS_KEYBOARD_TEXT_INPUT);
+      gtk_label_select_region(widget, 1, 6);
+      int start, end;
+      g_assert_true(gtk_label_get_selection_bounds(widget, &start, &end));
+      g_assert_cmpint(start, ==, 1);
+      g_assert_cmpint(end, ==, 6);
+    }
+    remove_node(host, label.id);
+  }
   GtkWidget *search = field(host, EIDOS_UI_SEARCH_FIELD);
   GtkWidget *number = field(host, EIDOS_UI_NUMBER_FIELD);
   GtkWidget *bar = field(host, EIDOS_UI_EXTENSION);

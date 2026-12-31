@@ -606,6 +606,10 @@ inline void syncEnabled(EidosHost &host) {
     if (node.disabled == !enabled)
       continue;
     node.disabled = !enabled;
+    if (node.selectableText) {
+      node.view.IsTabStop(enabled);
+      node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);
+    }
     if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY)
       continue;
     if (auto control = node.view.try_as<controls::Control>()) {

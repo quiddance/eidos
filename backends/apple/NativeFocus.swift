@@ -71,7 +71,13 @@ final class NativeFocus {
     if window !== host?.root.window {
       responderObservation?.invalidate()
       window = host?.root.window
-      responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in self?.refresh() }
+      responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+        // Selecting a label can borrow the field editor without beginning an edit.
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, !editor.isEditable {
+          self?.needsDiscovery = true
+        }
+        self?.refresh()
+      }
     }
     #endif
     refresh()

@@ -36,6 +36,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     controls::Grid decoration{nullptr};
     xaml::ResourceDictionary placeholderResources{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
+    bool selectableText = false;
     bool plainInput = false, decorativeText = false, placeholderOverride = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};

@@ -260,6 +260,50 @@ impl Element {
         });
     }
 
+    /// Request a Windows UI Automation notification from a button or standalone
+    /// label. The message leaves the accessible name unchanged. Other hosts
+    /// ignore this call. Empty messages are ignored.
+    ///
+    /// # Panics
+    /// On Windows, a live target must be a button or nondecorative label.
+    /// Messages must fit in 4096 UTF-8 bytes and contain no NUL.
+    #[track_caller]
+    pub fn windows_announce_polite(&self, message: impl Into<String>) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let message = message.into();
+        if message.is_empty() {
+            return;
+        }
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() {
+            return;
+        }
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        let kind = node.kind;
+        assert!(
+            matches!(kind, 3 | CONTENT_BUTTON) || (kind == 2 && !node.decorative),
+            "expected a button or standalone text"
+        );
+        assert!(
+            message.len() <= 4096 && !message.contains('\0'),
+            "invalid announcement"
+        );
+        inner.pending.push(OwnedCommand {
+            op: 59,
+            id: self.id,
+            kind,
+            text: message.into_bytes(),
+            ..Default::default()
+        });
+    }
+
     /// Bind a spoken name to [Ui::text] independently of its visible text.
     /// Return an empty string to restore the platform default.
     pub fn text_accessible_label(&self, read: impl Fn() -> String + 'static) {
@@ -369,6 +413,123 @@ impl Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selectable_text_keeps_multiline_updates_style_and_name_on_one_label() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.text(|| "Body".into());
+        let decorative = ui.decorative_text(|| "★".into());
+        let value = signal("First\n第二");
+        let read = value.clone();
+        let label = ui.selectable_text(move || read.get().into());
+        label.accessibility_heading(2);
+        let title = signal("Summary");
+        let read = title.clone();
+        label.text_accessible_label(move || read.get().into());
+        let size = signal(12.);
+        let read = size.clone();
+        label.style(move || style! {font_size: read.get()});
+        value.set("Next\n🪴");
+        title.set("Details");
+        size.set(16.);
+        let inner = ui.inner.borrow();
+        for id in [plain.id, decorative.id, label.id] {
+            let mut creates = inner.pending.iter().filter(|c| c.id == id && c.op == 0);
+            let cmd = creates.next().unwrap().view();
+            assert_eq!((cmd.kind, cmd.checked), (2, u8::from(id == label.id)));
+            assert_eq!(cmd.index, if id == label.id { 2 } else { 0 });
+            assert!(creates.next().is_none());
+        }
+        let updates = |op| {
+            inner
+                .pending
+                .iter()
+                .filter(move |c| c.id == label.id && c.op == op)
+                .map(|c| c.text.as_slice())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            updates(2),
+            ["First\n第二".as_bytes(), "Next\n🪴".as_bytes()]
+        );
+        assert_eq!(updates(47), [b"Summary", b"Details"]);
+        assert_eq!(updates(5).len(), 2);
+        assert!(inner.nodes[&label.id].binding.is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "button content cannot contain selectable text")]
+    fn content_button_owns_its_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.button_content(
+            "Copy",
+            || {},
+            |ui| {
+                ui.column(Style::default(), |ui| {
+                    ui.selectable_text(|| "Nested".into());
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn announcements_repeat_without_mutating_the_source_and_stop_after_removal_or_close() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let button = ui.button("Copy", || {});
+        let content = ui.button_content("Share", || {}, |_| {});
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let handle = Rc::new(RefCell::new(None));
+        let slot = handle.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                slot.replace(Some(ui.selectable_text(|| "Source".into())));
+            },
+        );
+        let text = handle.take().unwrap();
+        for target in [&button, &content, &text] {
+            target.windows_announce_polite("");
+            target.windows_announce_polite("Copié");
+            target.windows_announce_polite("Copié");
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&target.id];
+            let messages = inner
+                .pending
+                .iter()
+                .filter(|c| c.id == target.id && c.op == 59)
+                .map(|c| (c.kind, c.text.as_slice()))
+                .collect::<Vec<_>>();
+            assert_eq!(messages, [(node.kind, "Copié".as_bytes()); 2]);
+        }
+        assert_eq!(ui.inner.borrow().nodes[&text.id].text, "Source");
+        mounted.set(false);
+        let before = ui.inner.borrow().pending.len();
+        text.windows_announce_polite("Removed");
+        assert_eq!(ui.inner.borrow().pending.len(), before);
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        let before = ui.inner.borrow().pending.len();
+        button.windows_announce_polite("Late");
+        text.windows_announce_polite("Late");
+        assert_eq!(ui.inner.borrow().pending.len(), before);
+    }
+
+    #[test]
+    fn announcements_validate_message_bytes_and_ownership() {
+        for message in ["NUL\0", &"é".repeat(2049)] {
+            assert!(std::panic::catch_unwind(|| {
+                let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+                ui.text(|| "Body".into()).windows_announce_polite(message);
+            })
+            .is_err());
+        }
+        assert!(std::panic::catch_unwind(|| {
+            let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+            ui.decorative_text(|| "★".into())
+                .windows_announce_polite("Invalid");
+        })
+        .is_err());
+    }
 
     #[test]
     fn placeholder_tint_preserves_alpha_and_resets_independently_of_text() {

@@ -134,6 +134,36 @@ heading.accessibility_heading(2);
 
 WinUI and GTK expose the level. GTK needs the role before the label is realized, so set it in the builder. AppKit on macOS 26 and later, UIKit and Android 9 and later expose a heading without a numeric level. Earlier macOS and Android versions keep the ordinary text role. Decorative text and button children cannot be headings.
 
+## Selectable text and copy feedback
+
+Use `ui.selectable_text` for read-only text that people may want to copy in part. It wraps across lines and follows the same reactive updates as `ui.text`. Place it outside buttons. For a separate Copy button, write the entire value through [system services](system-services.md). Wait for the clipboard callback before announcing success.
+
+```rust
+use eidos::{signal, Ui};
+
+fn version_block(ui: &mut Ui) {
+    let version = signal(String::from("Version 2.4\nBuild 105"));
+    let visible = version.clone();
+    let block = ui.selectable_text(move || visible.get());
+    let system = ui.system();
+    ui.button("Copy version", move || {
+        let source = block.clone();
+        let request = system.write_clipboard_text(version.get(), move |result| {
+            if result.is_ok() {
+                source.windows_announce_polite("Copied");
+            }
+        });
+        if request.is_err() {
+            block.windows_announce_polite("Copy unavailable");
+        }
+    });
+}
+```
+
+Call `button.windows_announce_polite("Copied")` on a button or use a standalone label as the source, as above. Windows queues a UI Automation notification without changing the accessible name or moving focus. The source must still be mounted, visible and enabled when Windows receives the request. Use a localized message of up to 4096 UTF-8 bytes without NUL characters. Empty messages have no effect. Other platforms ignore this call. Provide visible feedback for copy failures on every platform.
+
+On macOS, selectable labels keep native cell insets so selection aligns with the text. If an embedded app has no Edit menu handling Copy and Select All, forward key events to `EidosHost.handleKeyEvent(_:)`. Selection belongs to the native control and can reset when the string changes.
+
 ## Fields and validation
 
 Use `ui.field` to keep the label visible while someone types. Return the editor from the closure so Eidos can associate it with the label, required state and help text. The returned element still accepts `request_focus()` and `on_submit()`.

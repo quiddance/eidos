@@ -570,6 +570,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
         : gtk_label_new(value);
     gtk_label_set_xalign(GTK_LABEL(n->widget), 0.f);
     gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
+    if (c->checked)
+      gtk_label_set_selectable(GTK_LABEL(n->widget), TRUE);
     break;
   case EIDOS_UI_ICON:
     n->widget = gtk_image_new_from_icon_name(symbolic_icon(value));
@@ -1283,7 +1285,10 @@ static void flush(EidosHost *h) {
         switch (n->kind) {
         case EIDOS_UI_BADGE:
         case EIDOS_UI_TEXT:
-          gtk_label_set_text(GTK_LABEL(n->widget), value);
+          // Resetting a selectable label's text can clear its native selection.
+          if (!gtk_label_get_selectable(GTK_LABEL(n->widget)) ||
+              !g_str_equal(gtk_label_get_text(GTK_LABEL(n->widget)), value))
+            gtk_label_set_text(GTK_LABEL(n->widget), value);
           if (n->spoken_label)
             gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
                                            GTK_ACCESSIBLE_PROPERTY_LABEL, n->spoken_label, -1);

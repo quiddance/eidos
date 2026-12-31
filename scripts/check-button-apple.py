@@ -51,6 +51,10 @@ fn app() -> Ui {
     let name = details.clone();
     label.text_accessible_label(move || format!("Status {}", name.get()));
     label.accessible_details(|| ("Available".into(), String::new()));
+    let source = details.clone();
+    let selectable = ui.selectable_text(move || format!("Line {}\n第二 🪴", source.get()));
+    selectable.text_accessible_label(|| "Source".into());
+    selectable.style(|| style! {font_size: 15.});
     let search = ui.labeled_icon(Icon::Search, "Search");
     let standard = ui.button("Standard", || {});
     for item in [&search, &standard] {

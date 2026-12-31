@@ -138,10 +138,29 @@ import UIKit
     try! image.write(to: status.appendingPathComponent("\(index).png"))
     #endif
   }
-  let headingID = host.kinds.first { $0.value == 2 && !children.contains($0.key) }!.key
+  #if os(macOS)
+  let selectable = host.views.values.compactMap { $0 as? NativeTextLabel }.first { $0.isSelectable }!
+  require(!selectable.isEditable && !(text as! NSTextField).isSelectable)
+  #else
+  let selectable = host.views.values.compactMap { $0 as? NativeSelectableText }.first!
+  require(selectable.isSelectable && !selectable.isEditable && !selectable.isScrollEnabled)
+  require(selectable.textContainerInset == .zero && selectable.textContainer.lineFragmentPadding == 0)
+  #endif
+  let headingID = host.kinds.first {
+    $0.value == 2 && !children.contains($0.key) && host.views[$0.key] !== selectable
+  }!.key
   let heading = host.views[headingID]!
   func checkHelp(_ index: Int) {
     require(host.views[headingID] === heading)
+    require(host.views.values.contains { $0 === selectable })
+    let source = "Line \(index)\n第二 🪴"
+    #if os(macOS)
+    require(selectable.stringValue == source && selectable.accessibilityLabel() == "Source")
+    require(selectable.font?.pointSize == 15 && selectable.maximumNumberOfLines == 0)
+    #else
+    require(selectable.text == source && selectable.accessibilityLabel == "Source")
+    require(selectable.measuredSize(CGSize(width: 180, height: 200)).height > selectable.font!.lineHeight)
+    #endif
     #if os(macOS)
     let field = heading as! NSTextField
     require(field.accessibilityLabel() == "Status \(index)")
@@ -268,6 +287,24 @@ import UIKit
     #endif
   }
   require(!button.isEnabled && button.reported == 4)
+  #if os(macOS)
+  let window = NSWindow(contentRect: host.root.bounds, styleMask: .titled, backing: .buffered, defer: false)
+  window.contentView = host.root
+  selectable.selectText(nil)
+  let editor = selectable.currentEditor() as! NSTextView
+  require(!editor.isEditable && editor.isSelectable)
+  editor.setSelectedRange(NSRange(location: 0, length: 0))
+  for key in ["a", "x", "v"] {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+      charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
+    require(host.handleKeyEvent(event))
+    require(editor.selectedRange() == NSRange(location: 0, length: selectable.stringValue.utf16.count))
+    require(editor.string == selectable.stringValue)
+  }
+  window.makeFirstResponder(nil)
+  window.contentView = nil
+  #endif
   if !failures.isEmpty { record("FAIL: lines \(failures)"); exit(1) }
   record("PASS: native buttons, content, accessibility, glass, press, activation, variants, disabled")
   exit(0)

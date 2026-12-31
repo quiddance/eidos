@@ -422,6 +422,21 @@ public final class EidosHost: NSObject {
   #if os(macOS)
   public func handleKeyEvent(_ event: NSEvent) -> Bool {
     if event.keyCode == 53, overlays.escape() { return true }
+    if !closed, !applying, !pumping, event.type == .keyDown,
+       event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+       let window = root.window, event.window === window,
+       let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, !editor.isEditable,
+       let origin = shortcutOrigin(), let label = views[origin.owner] as? NativeTextLabel,
+       label.currentEditor() === editor,
+       label.isSelectable, !label.isEditable, label.isDescendant(of: root),
+       label.isEnabled, !label.isHiddenOrHasHiddenAncestor {
+      switch event.charactersIgnoringModifiers?.lowercased() {
+      case "a": editor.selectAll(nil); return true
+      case "c": editor.copy(nil); return true
+      case "x", "v": return true
+      default: break
+      }
+    }
     if shortcutCoordinator?.handle(event) == true { return true }
     return navigation.handle(event)
   }
@@ -649,6 +664,7 @@ public final class EidosHost: NSObject {
       case 9: view = makeExtension(command)
       case 2:
         let field = NativeTextLabel(labelWithString: text)
+        if command.checked != 0 { field.isSelectable = true }
         field.lineBreakMode = .byWordWrapping
         field.maximumNumberOfLines = 0
         view = field
@@ -704,6 +720,11 @@ public final class EidosHost: NSObject {
       case 19: view = NativeBadge(text, label: label)
       case 16: view = makeSymbol(text, label: label, registry: registry)
       case 9: view = makeExtension(command)
+      case 2 where command.checked != 0:
+        let field = NativeSelectableText(text)
+        // Selection in a read-only view need not emit begin/end editing notifications.
+        field.focusChanged = { [weak self] in self?.focusCoordinator?.attach() }
+        view = field
       case 2:
         let field = UILabel()
         field.numberOfLines = 0
@@ -849,6 +870,7 @@ public final class EidosHost: NSObject {
     #else
       defaultClipping[command.id] = view.clipsToBounds
       if let label = view as? UILabel { defaultFonts[command.id] = label.font }
+      if let label = view as? NativeSelectableText { defaultFonts[command.id] = label.font }
       if let field = view as? UITextField { defaultFonts[command.id] = field.font }
       if let button = view as? UIButton { defaultFonts[command.id] = button.titleLabel?.font }
       if let toggle = view as? NativeToggle { defaultFonts[command.id] = toggle.label.font }
@@ -900,12 +922,17 @@ public final class EidosHost: NSObject {
       if let field = view as? NativeInput {
         (field.cell as? NativeInputCell)?.setInheritedSelection(false, for: field)
       }
+      if let label = view as? NativeTextLabel, label.isSelectable { label.abortEditing() }
       if let field = view as? NSTextField { field.delegate = nil }
       if let control = view as? NSControl {
         control.target = nil
         control.action = nil
       }
     #else
+      if let label = view as? NativeSelectableText {
+        label.focusChanged = nil
+        if label.isFirstResponder { _ = label.resignFirstResponder() }
+      }
       (view as? UITextField)?.delegate = nil
       if let toggle = view as? NativeToggle {
         toggle.control.removeTarget(self, action: nil, for: .allEvents)
@@ -1183,7 +1210,7 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
-        case 51, 55: break // WinUI-only metadata
+        case 51, 55, 59: break // WinUI-only metadata
         case 54:
           guard kinds[command.id] == 2, (1...6).contains(command.index) else { break }
           #if os(macOS)
@@ -1194,7 +1221,7 @@ public final class EidosHost: NSObject {
               }
             #endif
           #else
-            (views[command.id] as? UILabel)?.accessibilityTraits.insert(.header)
+            views[command.id]?.accessibilityTraits.insert(.header)
           #endif
         case 50:
           #if os(macOS)
@@ -1266,6 +1293,10 @@ public final class EidosHost: NSObject {
             if let field = views[command.id] as? NSTextField, field.stringValue != text,
               (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
               field.stringValue = text
+              if let label = field as? NativeTextLabel, label.isSelectable,
+                 let editor = label.currentEditor(), editor.string != text {
+                editor.string = text
+              }
               if !spokenTextLabels.isEmpty, let name = spokenTextLabels[command.id] {
                 field.cell?.setAccessibilityLabel(name)
               }
@@ -1274,6 +1305,9 @@ public final class EidosHost: NSObject {
           #else
             if let field = views[command.id] as? UITextField, field.text != text, field.markedTextRange == nil {
               field.text = text
+            }
+            if let label = views[command.id] as? NativeSelectableText, label.text != text {
+              label.text = text
             }
             if let label = views[command.id] as? UILabel {
               label.text = text
@@ -1393,7 +1427,9 @@ public final class EidosHost: NSObject {
           width: width < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(width),
           height: height < 0 ? CGFloat.greatestFiniteMagnitude : CGFloat(height))
         let size: CGSize
-        if host.kinds[id] == 2, let label = view as? UILabel {
+        if let label = view as? NativeSelectableText {
+          size = label.measuredSize(proposal)
+        } else if host.kinds[id] == 2, let label = view as? UILabel {
           // Taffy places views on whole points. Preserve the last glyph when
           // UIKit measures a line on a fractional point boundary.
           let fit = host.measurements.size(ofPlainLabel: label, fitting: proposal)
@@ -1585,11 +1621,15 @@ public final class EidosHost: NSObject {
       // Leave the complete string and any explicit accessibility name intact.
       #if os(macOS)
         if let label = view as? NativeTextLabel {
-          label.insetFree = has(26)
+          label.insetFree = has(26) && !label.isSelectable
           label.maximumNumberOfLines = has(24) || has(26) ? 1 : 0
           label.lineBreakMode = has(24) ? .byTruncatingTail : (has(26) ? .byClipping : .byWordWrapping)
         }
       #else
+        if let label = view as? NativeSelectableText {
+          label.textContainer.maximumNumberOfLines = has(24) || has(26) ? 1 : 0
+          label.textContainer.lineBreakMode = has(24) ? .byTruncatingTail : (has(26) ? .byClipping : .byWordWrapping)
+        }
         if let label = view as? UILabel {
           label.numberOfLines = has(24) || has(26) ? 1 : 0
           label.lineBreakMode = has(26) && !has(24) ? .byClipping : .byTruncatingTail
@@ -1750,6 +1790,11 @@ public final class EidosHost: NSObject {
       if let editor = (view as? NativeEditorTextView)?.editorOwner {
         editor.appearance(font: styledFont(.systemFont(ofSize: 14), scale: false), foreground: has(1) ? color(style.foreground_rgba) : nil)
       }
+      if let label = view as? NativeSelectableText {
+        label.backgroundColor = has(0) ? color(style.background_rgba) : .clear
+        label.textColor = has(1) ? color(style.foreground_rgba) : has(20) ? .systemRed : secondary ? .secondaryLabel : .label
+        if let base = defaultFonts[id] { label.font = styledFont(base) }
+      }
       if let label = view as? UILabel {
         // UILabel may retain an opaque backing when nil replaces its clear default.
         label.isOpaque = false
@@ -1878,6 +1923,10 @@ public final class EidosHost: NSObject {
           let font = label is NativeBadge ? UIFont.preferredFont(forTextStyle: .caption1) : preferred
           defaultFonts[id] = font
           label.font = font
+        }
+        if let label = view as? NativeSelectableText {
+          defaultFonts[id] = preferred
+          label.font = preferred
         }
         if let input = view as? UITextField {
           defaultFonts[id] = preferred
