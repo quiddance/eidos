@@ -31,6 +31,18 @@ enum TemplateTintCheck {
       logical.size = CGSize(width: 20, height: 0)
       precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == nil)
     }
+    typealias Partition = EidosTemplateOverlay.Partition
+    let symbols: [UInt32: String] = [1: "first", 2: "target", 3: "last"]
+    let ids: [UInt32] = [1, 2, 3]
+    precondition(ids.filter(Partition.all.membership(in: symbols)) == ids)
+    for table in [symbols, [1: "first", 2: "target", 3: "target"], [1: "first", 3: "last"]] {
+      let only = Partition.only("target").membership(in: table)
+      let other = Partition.excluding("target").membership(in: table)
+      precondition(ids.allSatisfy { only($0) != other($0) })
+      precondition(ids.filter(only) == (table == symbols ? [2] : []))
+      precondition(ids.filter(other) == (table == symbols ? [1, 3] : ids))
+      precondition([1, 3].filter(only).isEmpty)
+    }
     typealias Probe = EidosTemplateProbe
     precondition(Probe.uniqueTarget(nil, in: [1: "glyph"]) == nil)
     precondition(Probe.uniqueTarget("glyph", in: [1: "glyph", 2: "glyph"]) == nil)

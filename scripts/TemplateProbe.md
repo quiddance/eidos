@@ -95,3 +95,16 @@ let isolated = EidosIsolatedInput(host: host, automationID: inputID,
 With `primary` enabled, the targeted template uses SwiftUI’s primary color with the image opacity applied once. After layout, check `probe.swiftUIPrimaryCount` against the number of visible targeted overrides. Expect zero when the target is clipped or the switch is off.
 
 With `controlInk` enabled, the isolated field uses AppKit’s control text color. Omit any explicit foreground and check `isolated.usesControlTextColor` after each update. Keep the Rust style `macos_inherit_selection_foreground: true` fixed across runs to test the same text color inside the selection. Check the active editor and selection independently.
+
+### Separate drawing order from color
+
+Keep the same field, image tint, panel size and shadow. For the first comparison, put the whole template overlay below the isolated input by swapping their two overlay modifiers. To move just one template below the field, use a complementary pair with the same probe and unique automation ID.
+
+```swift
+surface
+    .overlay { EidosTemplateOverlay(probe: probe, partition: .only(iconID)) }
+    .overlay { isolated }
+    .overlay { EidosTemplateOverlay(probe: probe, partition: .excluding(iconID)) }
+```
+
+For a control with the same number of layers, put the input first, followed by the two template partitions in the same order. Create a fresh fixture per ordering. Each template must appear in exactly one overlay. Keep checking the total mounted count, tint overrides, field geometry and selection. A clipped template stays absent from both partitions. If you need to test the effect of field color, keep the ordering fixed and change only `usesControlTextColor`.
