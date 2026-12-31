@@ -72,7 +72,7 @@ void EidosHost::service() {
   defer([](EidosHost &h) {
     h.servicePending = false;
     h.services->drain(h.app);
-    h.flush();
+    if (!h.stopped) h.flush();
   });
 }
 void EidosHost::start(EidosUi *application, const EidosNativeRegistry *custom) {
@@ -89,6 +89,28 @@ void EidosHost::start(EidosUi *application, const EidosNativeRegistry *custom) {
   environment = std::make_shared<Environment>(*this);
   services = std::make_shared<EidosServices>(app, owner);
   services->root = root;
+  services->selectCopy = [weak = weak_from_this()](EidosServices::Request const &r) {
+    auto h = weak.lock();
+    if (!h || h->stopped || !h->queue.HasThreadAccess())
+      return false;
+    auto target = [&]() -> controls::TextBlock {
+      if (r.cancelled || h->stopped)
+        return nullptr;
+      auto it = h->nodes.find(r.target);
+      if (it == h->nodes.end())
+        return nullptr;
+      auto const &n = it->second;
+      if (n.kind != EIDOS_UI_TEXT || !n.selectableText || n.disabled ||
+          !eidos_focus::enabled(h.get(), n) || !eidos_focus::active(h.get(), n.view))
+        return nullptr;
+      auto label = n.view.try_as<controls::TextBlock>();
+      if (!label || !label.IsLoaded() || !label.IsTextSelectionEnabled())
+        return nullptr;
+      return label;
+    };
+    auto label = target();
+    return label && eidos_select_copy::run(label, [&] { return target() == label; });
+  };
   services->schedule = [weak = weak_from_this()](std::function<void()> fn) {
     if (auto h = weak.lock())
       h->defer([fn = std::move(fn)](EidosHost &) { fn(); });
@@ -642,6 +664,9 @@ void EidosHost::apply(EidosCommand const &c) {
     break;
   case EIDOS_PLAIN_INPUT:
     eidos_appearance::plainInput(nodes.at(c.id), c.index);
+    break;
+  case EIDOS_CENTER_TEXT:
+    nodes.at(c.id).view.as<controls::TextBlock>().TextAlignment(xaml::TextAlignment::Center);
     break;
   case EIDOS_SET_HEADING:
     xaml::Automation::AutomationProperties::SetHeadingLevel(

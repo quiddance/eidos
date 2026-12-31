@@ -93,7 +93,7 @@
       }
       context.textMatrix = .identity
       context.setFillColor((isEnabled ? textColor ?? .labelColor : .disabledControlTextColor).cgColor)
-      let flush = userInterfaceLayoutDirection == .rightToLeft ? 1.0 : 0.0
+      let flush = alignment == .center ? 0.5 : (userInterfaceLayoutDirection == .rightToLeft ? 1.0 : 0.0)
       let offset = CTLineGetPenOffsetForFlush(shaped, flush, bounds.width)
       // Decorative glyphs center in their slot. Text follows the native cell baseline.
       let baseline = decorative ? bounds.midY - value.baseline : bounds.maxY - firstBaselineOffsetFromTop

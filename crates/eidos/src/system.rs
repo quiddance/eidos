@@ -1,6 +1,7 @@
 //! Scoped, asynchronous operating-system services.
 use super::*;
 
+const WINDOWS_SELECT_ALL_AND_COPY: u32 = 11;
 const TEXT_LIMIT: usize = 1024 * 1024;
 const PREFERENCE_LIMIT: usize = 64 * 1024;
 const FILE_LIMIT: usize = 16 * 1024 * 1024;
@@ -289,6 +290,54 @@ impl System {
         label: String,
         callback: Callback,
     ) -> Result<SystemRequest, SystemError> {
+        self.request_wire(operation as u32, operation, text, label, callback)
+    }
+
+    /// Select the entire [label](Ui::selectable_text) in WinUI and copy the
+    /// selection. The text stays selected. Other platforms return
+    /// [Unsupported](SystemErrorKind::Unsupported) without queuing a request.
+    pub fn windows_select_all_and_copy(
+        &self,
+        label: &Element,
+        callback: impl FnOnce(Result<(), SystemError>) + 'static,
+    ) -> Result<SystemRequest, SystemError> {
+        if !cfg!(any(windows, test)) {
+            return Err(error(SystemErrorKind::Unsupported, "requires WinUI"));
+        }
+        let inner = self
+            .inner
+            .upgrade()
+            .ok_or_else(|| error(SystemErrorKind::Closed, "application is closed"))?;
+        if !self.inner.ptr_eq(&label.inner)
+            || !inner
+                .borrow()
+                .nodes
+                .get(&label.id)
+                .is_some_and(|node| node.kind == 2 && node.checked)
+        {
+            return Err(error(
+                SystemErrorKind::InvalidInput,
+                "expected a live selectable label in this host",
+            ));
+        }
+        // The selection command shares the clipboard write response format.
+        self.request_wire(
+            WINDOWS_SELECT_ALL_AND_COPY,
+            SystemOperation::WriteClipboardText,
+            label.id.to_le_bytes().to_vec(),
+            String::new(),
+            Box::new(move |result| callback(result.map(|_| ()))),
+        )
+    }
+
+    fn request_wire(
+        &self,
+        wire_kind: u32,
+        operation: SystemOperation,
+        text: Vec<u8>,
+        label: String,
+        callback: Callback,
+    ) -> Result<SystemRequest, SystemError> {
         let inner = self
             .inner
             .upgrade()
@@ -328,7 +377,7 @@ impl System {
         state.pending.push(OwnedCommand {
             op: 9,
             id,
-            kind: operation as u32,
+            kind: wire_kind,
             text,
             label,
             ..OwnedCommand::default()
@@ -738,6 +787,80 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn selection_copy_requires_a_live_local_selectable_label() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 100., 100.);
+        let mut peer = Ui::new("Peer", "dev.eidos.peer", 100., 100.);
+        let system = ui.system();
+        let ordinary = ui.text(|| "ordinary".into());
+        let foreign = peer.selectable_text(|| "foreign".into());
+        assert_eq!(ordinary.id, foreign.id);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let handle = Rc::new(RefCell::new(None));
+        let slot = handle.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                slot.replace(Some(ui.selectable_text(|| "stale".into())));
+            },
+        );
+        let stale = handle.take().unwrap();
+        mounted.set(false);
+        for target in [&ordinary, &foreign, &stale] {
+            assert_eq!(
+                system
+                    .windows_select_all_and_copy(target, |_| panic!())
+                    .err()
+                    .unwrap()
+                    .kind,
+                SystemErrorKind::InvalidInput
+            );
+        }
+        assert!(ui.inner.borrow().services.pending.is_empty());
+    }
+
+    #[test]
+    fn selection_copy_sends_only_id_and_scopes_native_replies() {
+        let app = app();
+        let system = unsafe { (*app).system() };
+        let label = unsafe { (*app).selectable_text(|| "line one\nline two".into()) };
+        for (status, bytes, expected) in [
+            (0, &[][..], Ok(())),
+            (4, &[][..], Err(SystemErrorKind::Denied)),
+            (6, &[][..], Err(SystemErrorKind::InvalidInput)),
+            (0, &b"unexpected"[..], Err(SystemErrorKind::Failed)),
+        ] {
+            let seen = Rc::new(RefCell::new(None));
+            let sink = seen.clone();
+            let request = system
+                .windows_select_all_and_copy(&label, move |result| {
+                    assert!(sink.replace(Some(result.map_err(|e| e.kind))).is_none());
+                })
+                .unwrap();
+            unsafe {
+                {
+                    let inner = (*app).inner.borrow();
+                    let command = inner.pending.last().unwrap();
+                    assert_eq!((command.op, command.kind, command.id), (9, 11, request.id));
+                    assert_eq!(command.text, label.id.to_le_bytes());
+                    assert!(command.label.is_empty());
+                }
+                assert_eq!(reply(app, request.id, status, bytes), 1);
+                assert_eq!(reply(app, request.id, 0, &[]), 1);
+            }
+            assert_eq!(seen.take(), Some(expected));
+        }
+        let request = system
+            .windows_select_all_and_copy(&label, |_| panic!("cancelled"))
+            .unwrap();
+        request.cancel();
+        unsafe {
+            assert_eq!(reply(app, request.id, 0, &[]), 1);
+            eidos_ui_destroy(app);
+        }
+    }
+
     #[test]
     fn callbacks_are_once_and_can_enqueue_or_cancel_other_requests() {
         let app = app();

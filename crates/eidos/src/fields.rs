@@ -221,6 +221,12 @@ impl Element {
         self.configure_text(54, u32::from(level), false);
     }
 
+    /// Center each line horizontally within a standalone [Ui::text] or
+    /// [Ui::selectable_text] label. Call this when creating the label.
+    pub fn center_text(&self) {
+        self.configure_text(61, 0, false);
+    }
+
     /// Opt out of Windows text scaling for [Ui::text] or [Ui::decorative_text].
     pub fn windows_disable_text_scaling(&self) {
         self.configure_text(55, 0, true);
@@ -242,14 +248,16 @@ impl Element {
         if op == 55 {
             let layout = node.layout;
             inner.tree.mark_dirty(layout).unwrap();
-        } else if let Some(create) = inner
-            .pending
-            .iter_mut()
-            .rev()
-            .find(|c| c.id == self.id && c.op == 0)
-        {
-            // GTK needs the role before attaching the label to a realized tree.
-            create.index = index;
+        } else if op == 54 {
+            if let Some(create) = inner
+                .pending
+                .iter_mut()
+                .rev()
+                .find(|c| c.id == self.id && c.op == 0)
+            {
+                // GTK needs the role before attaching the label to a realized tree.
+                create.index = index;
+            }
         }
         inner.pending.push(OwnedCommand {
             op,
@@ -415,6 +423,13 @@ mod tests {
     use super::*;
 
     #[test]
+    #[should_panic(expected = "expected standalone ui.text")]
+    fn center_text_rejects_decorative_labels() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).center_text();
+    }
+
+    #[test]
     fn selectable_text_keeps_multiline_updates_style_and_name_on_one_label() {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         let plain = ui.text(|| "Body".into());
@@ -423,6 +438,8 @@ mod tests {
         let read = value.clone();
         let label = ui.selectable_text(move || read.get().into());
         label.accessibility_heading(2);
+        plain.center_text();
+        label.center_text();
         let title = signal("Summary");
         let read = title.clone();
         label.text_accessible_label(move || read.get().into());
@@ -433,6 +450,13 @@ mod tests {
         title.set("Details");
         size.set(16.);
         let inner = ui.inner.borrow();
+        let centered = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 61)
+            .map(|c| (c.id, c.kind))
+            .collect::<Vec<_>>();
+        assert_eq!(centered, [(plain.id, 2), (label.id, 2)]);
         for id in [plain.id, decorative.id, label.id] {
             let mut creates = inner.pending.iter().filter(|c| c.id == id && c.op == 0);
             let cmd = creates.next().unwrap().view();
