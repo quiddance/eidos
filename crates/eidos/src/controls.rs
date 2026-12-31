@@ -118,6 +118,16 @@ pub enum Progress {
     Fraction(f64),
     Indeterminate,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressOptions {
+    /// A measured fraction or an unknown amount of work.
+    pub progress: Progress,
+    /// Let another element announce the status.
+    pub decorative: bool,
+    /// When false, unknown progress stays inactive and is always decorative.
+    pub animate_indeterminate: bool,
+}
+
 impl Progress {
     pub fn validate(self) -> Result<(), String> {
         match self {
@@ -222,6 +232,27 @@ impl NativeExtension for ProgressExtension {
         let (mode, value): (u32, f64) = match state {
             Progress::Fraction(value) => (0, *value),
             Progress::Indeterminate => (1, 0.),
+        };
+        let mut bytes = mode.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes
+    }
+    fn decode_event(_: &[u8]) -> Result<(), String> {
+        Err("progress has no user events".into())
+    }
+}
+struct ProgressOptionsExtension;
+impl NativeExtension for ProgressOptionsExtension {
+    const NAME: &'static str = "dev.eidos.progress-options";
+    const VERSION: u32 = 1;
+    type Properties = ProgressOptions;
+    type Event = ();
+    fn encode(state: &ProgressOptions) -> Vec<u8> {
+        state.progress.validate().expect("invalid progress state");
+        let (mode, value): (u32, f64) = match state.progress {
+            Progress::Fraction(value) => (if state.decorative { 2 } else { 0 }, value),
+            Progress::Indeterminate if !state.animate_indeterminate => (4, 0.),
+            Progress::Indeterminate => (if state.decorative { 3 } else { 1 }, 0.),
         };
         let mut bytes = mode.to_le_bytes().to_vec();
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -402,6 +433,16 @@ impl Ui {
         read: impl Fn() -> Progress + 'static,
     ) -> Element {
         self.native::<ProgressExtension>(label, read, |()| {})
+    }
+
+    /// Bind the value, accessibility and activity of one retained indicator.
+    /// Use [Ui::progress] for the default native behavior.
+    pub fn progress_with_options(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> ProgressOptions + 'static,
+    ) -> Element {
+        self.native::<ProgressOptionsExtension>(label, read, |()| {})
     }
 }
 
@@ -714,13 +755,76 @@ mod tests {
         assert!(result.is_err());
     }
     #[test]
-    fn progress_is_read_only_and_validated() {
+    fn progress_preserves_wire_format_and_updates_one_retained_control() {
+        let mut ui = Ui::new("Controls", "dev.eidos.test", 400., 400.);
+        let options = signal(ProgressOptions {
+            progress: Progress::Fraction(0.25),
+            decorative: false,
+            animate_indeterminate: true,
+        });
+        let read = options.clone();
+        let standard = ui.progress("Standard", move || read.get().progress);
+        let read = options.clone();
+        let custom = ui.progress_with_options("Custom", move || read.get());
+        options.update(|s| s.decorative = true);
+        options.update(|s| s.progress = Progress::Indeterminate);
+        options.update(|s| s.animate_indeterminate = false);
+        options.update(|s| s.decorative = false);
+        options.update(|s| s.animate_indeterminate = true);
+        options.update(|s| s.progress = Progress::Fraction(1.));
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&custom.id].label, "Custom");
+        let updates = |id, name| {
+            inner
+                .pending
+                .iter()
+                .filter(|c| c.id == id && matches!(c.op, 0 | 8))
+                .map(|c| {
+                    let snapshot = c.native_extension.as_ref().unwrap();
+                    assert_eq!((snapshot.name, snapshot.version), (name, 1));
+                    (c.op, snapshot.properties.clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        let bytes = |mode: u32, value: f64| {
+            [
+                mode.to_le_bytes().as_slice(),
+                value.to_le_bytes().as_slice(),
+            ]
+            .concat()
+        };
         assert_eq!(
-            ProgressExtension::encode(&Progress::Indeterminate),
-            [1u32.to_le_bytes().as_slice(), 0f64.to_le_bytes().as_slice()].concat()
+            updates(standard.id, "dev.eidos.progress"),
+            [(0, bytes(0, 0.25)), (8, bytes(1, 0.)), (8, bytes(0, 1.))]
         );
+        assert_eq!(
+            updates(custom.id, "dev.eidos.progress-options"),
+            [
+                (0, bytes(0, 0.25)),
+                (8, bytes(2, 0.25)),
+                (8, bytes(3, 0.)),
+                (8, bytes(4, 0.)),
+                (8, bytes(1, 0.)),
+                (8, bytes(0, 1.))
+            ]
+        );
+    }
+
+    #[test]
+    fn progress_is_read_only_and_validated() {
+        for value in [-0.01, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(
+                std::panic::catch_unwind(|| ProgressOptionsExtension::encode(&ProgressOptions {
+                    progress: Progress::Fraction(value),
+                    decorative: true,
+                    animate_indeterminate: false,
+                }))
+                .is_err()
+            );
+        }
         assert!(Progress::Fraction(1.01).validate().is_err());
         assert!(Progress::Fraction(f64::NAN).validate().is_err());
         assert!(ProgressExtension::decode_event(&[]).is_err());
+        assert!(ProgressOptionsExtension::decode_event(&[]).is_err());
     }
 }

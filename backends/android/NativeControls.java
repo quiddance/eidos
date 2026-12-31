@@ -85,13 +85,16 @@ final class NativeControls {
     byte[] event(int index) { return ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putLong(revision).putInt(index).array(); }
   }
   static final class ProgressState {
-    final boolean indeterminate;
+    final boolean indeterminate, decorative, animated;
     final double fraction;
-    ProgressState(byte[] bytes) {
+    ProgressState(byte[] bytes, boolean options) {
       ByteBuffer in = input(bytes); require(in.remaining() == 12);
       int mode = in.getInt(); fraction = in.getDouble();
-      require(mode >= 0 && mode <= 1 && Double.isFinite(fraction) && fraction >= 0 && fraction <= 1 && (mode == 0 || fraction == 0));
-      indeterminate = mode == 1;
+      indeterminate = mode == 1 || mode == 3 || mode == 4;
+      decorative = mode >= 2;
+      animated = mode == 1 || mode == 3;
+      require(mode >= 0 && mode <= (options ? 4 : 1) && Double.isFinite(fraction) && fraction >= 0 &&
+              fraction <= 1 && (!indeterminate || fraction == 0));
     }
   }
   private abstract static class Component implements EidosNativeRegistry.Component {
@@ -234,16 +237,24 @@ final class NativeControls {
     @Override protected void onDetachedFromWindow() { dismiss(); super.onDetachedFromWindow(); }
   }
   static final class Progress extends ProgressBar {
-    boolean spinning, disposed, suspended;
+    boolean spinning, unknown, disposed, suspended;
     double fraction;
-    Progress(Context context) {
+    final boolean options;
+    Progress(Context context, boolean options) {
       super(context, null, android.R.attr.progressBarStyleHorizontal); setMax(RESOLUTION);
+      this.options = options;
       setMinimumWidth((int) (200 * getResources().getDisplayMetrics().density));
     }
     void update(byte[] bytes) {
-      ProgressState model = new ProgressState(bytes); spinning = model.indeterminate; fraction = model.fraction;
+      ProgressState model = new ProgressState(bytes, options);
+      if (options) setImportantForAccessibility(model.decorative ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+      // ProgressBar may restart its own indeterminate drawable on attach. An
+      // inactive indicator uses the empty horizontal track instead.
+      unknown = model.indeterminate;
+      spinning = model.animated;
+      fraction = model.fraction;
+      if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(unknown ? "In progress" : Math.round(model.fraction * 100) + "%");
       setIndeterminate(spinning); setProgress((int) Math.round(model.fraction * RESOLUTION));
-      if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(spinning ? "In progress" : Math.round(model.fraction * 100) + "%");
       refresh();
     }
     void refresh() {
@@ -255,13 +266,13 @@ final class NativeControls {
     }
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
       super.onInitializeAccessibilityNodeInfo(info);
-      info.setRangeInfo(spinning ? null : AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, 0, 1, (float) fraction));
-      info.setText(spinning ? "In progress" : Double.toString(fraction));
+      info.setRangeInfo(unknown ? null : AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, 0, 1, (float) fraction));
+      info.setText(unknown ? "In progress" : Double.toString(fraction));
     }
     @Override public void onInitializeAccessibilityEvent(AccessibilityEvent event) {
       super.onInitializeAccessibilityEvent(event);
       event.setItemCount(0); event.setCurrentItemIndex(-1); event.setFromIndex(-1); event.setToIndex(-1);
-      event.getText().clear(); event.getText().add(spinning ? "In progress" : Double.toString(fraction));
+      event.getText().clear(); event.getText().add(unknown ? "In progress" : Double.toString(fraction));
     }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refresh(); }
     @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); refresh(); }
@@ -310,11 +321,12 @@ final class NativeControls {
       };
       component.update(properties); return component;
     };
-    case "dev.eidos.progress": return (context, label, properties, emit, invalidate) -> {
-      Progress control = new Progress(context);
+    case "dev.eidos.progress":
+    case "dev.eidos.progress-options": return (context, label, properties, emit, invalidate) -> {
+      Progress control = new Progress(context, name.equals("dev.eidos.progress-options"));
       Component component = new Component(control, label) {
         public void update(byte[] bytes) { control.update(bytes); }
-        public void dispose() { control.disposed = true; control.refresh(); }
+        public void dispose() { control.disposed = true; control.setIndeterminate(false); control.refresh(); }
       };
       component.update(properties); return component;
     };

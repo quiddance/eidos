@@ -103,6 +103,7 @@ struct Control {
   uint64_t revision = 0;
   double min = 0, max = 1, value = 0, step = 0;
   bool updating = false, suspended = false, indeterminate = false;
+  bool progressOptions = false, decorative = false;
   float choiceWidth = 0;
   double choiceFontSize = 0;
   winrt::hstring choiceFamily;
@@ -197,15 +198,24 @@ inline bool update(void *data, EidosBytes bytes) {
   } else if (c.kind == Kind::Progress) {
     auto mode = reader.integer(4);
     double value = reader.number();
-    if (!reader.done() || mode > 1 || !std::isfinite(value) || value < 0 ||
-        value > 1 || (mode == 1 && value != 0))
+    const bool unknown = mode == 1 || mode == 3 || mode == 4;
+    if (!reader.done() || mode > (c.progressOptions ? 4u : 1u) ||
+        !std::isfinite(value) || value < 0 || value > 1 || (unknown && value != 0))
       return false;
 
+    using AX = xaml::Automation::AutomationProperties;
     auto progress = c.view.as<ui::ProgressBar>();
+    // Hide the range peer before showing an empty track, and restore it
+    // only after the new value or indeterminate state is in place.
+    if (mode >= 2 && !c.decorative)
+      AX::SetAccessibilityView(progress, xaml::Automation::Peers::AccessibilityView::Raw);
     progress.Maximum(1);
-    c.indeterminate = mode == 1;
+    c.indeterminate = mode == 1 || mode == 3;
     progress.IsIndeterminate(!c.suspended && c.indeterminate);
     progress.Value(value);
+    if (mode < 2 && c.decorative)
+      progress.ClearValue(AX::AccessibilityViewProperty());
+    c.decorative = mode >= 2;
   } else {
     auto revision = reader.integer(8), count = reader.integer(4),
          selected = reader.integer(4);
@@ -335,8 +345,10 @@ inline void suspend(void *data, bool suspended) {
     c.view.as<ui::ProgressBar>().IsIndeterminate(!suspended && c.indeterminate);
 }
 inline bool create(Kind kind, EidosBytes name, EidosBytes properties,
-                   EidosNativeCallbacks callbacks, EidosNativeView *out) {
+                   EidosNativeCallbacks callbacks, EidosNativeView *out,
+                   bool progressOptions = false) {
   auto c = std::make_shared<Control>();
+  c->progressOptions = progressOptions;
   c->kind = kind;
   c->callbacks = callbacks;
   std::weak_ptr<Control> weak = c;
@@ -404,6 +416,10 @@ inline bool progress(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
                      EidosNativeView *o) {
   return create(Kind::Progress, l, b, c, o);
 }
+inline bool progressOptions(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
+                            EidosNativeView *o) {
+  return create(Kind::Progress, l, b, c, o, true);
+}
 inline bool segmented(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
                       EidosNativeView *o) {
   return create(Kind::Segmented, l, b, c, o);
@@ -430,6 +446,7 @@ inline void registerBuiltins(EidosNativeRegistry &registry,
                              eidos_images::Pool *images) {
   registry.add("dev.eidos.slider", 1, eidos_controls::slider);
   registry.add("dev.eidos.progress", 1, eidos_controls::progress);
+  registry.add("dev.eidos.progress-options", 1, eidos_controls::progressOptions);
   registry.add("dev.eidos.segmented", 1, eidos_controls::segmented);
   registry.add("dev.eidos.tabs", 1, eidos_controls::tabs);
   registry.add("dev.eidos.toolbar", 1, eidos_controls::toolbar);

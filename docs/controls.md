@@ -598,6 +598,29 @@ ui.progress("Download", move || {
 
 Fractions must be finite and between zero and one. Progress has no edit callback. Native hosts own indeterminate animation and stop it when the control is removed or the host closes. The Rust application does not run an animation loop.
 
+If a row already announces the status, make the indicator decorative to avoid a second announcement. Use `progress_with_options` to stop indeterminate animation while paused or when the reader prefers reduced motion.
+
+```rust
+use eidos::{Progress, ProgressOptions, Signal, Ui};
+
+fn transfer(ui: &mut Ui, fraction: Signal<Option<f64>>, paused: Signal<bool>) {
+    let environment = ui.environment();
+    ui.progress_with_options("Transfer", move || {
+        let value = fraction.get();
+        let reduce = environment.get().and_then(|e| e.reduced_motion);
+        ProgressOptions {
+            progress: value.map_or(Progress::Indeterminate, Progress::Fraction),
+            decorative: value.is_none(),
+            animate_indeterminate: !paused.get() && reduce == Some(false),
+        }
+    });
+}
+```
+
+Have the row announce “Size unknown” until a fraction arrives. The example waits for an explicit motion preference before animating. Inactive indeterminate indicators are always decorative. They keep their layout slot and can appear as an empty track or a stopped activity indicator. Keep the unknown state in your model. A fraction of zero means a known total with no work completed.
+
+When the fraction becomes available, the same control exposes its measured value. Set `decorative: true` for every state if the row also announces percentages. The animation flag only affects indeterminate progress.
+
 ## Appearance and native behavior
 
 Use `style` for layout, outer decoration and enabled state. An ancestor's disabled state prevents interaction with its controls. Native keyboard and accessibility behavior remain available. Sliders report values in the units of your range. Android can publish a numeric accessibility range only when its Float endpoints and value remain finite and distinct. For wider or narrower double ranges, it announces the semantic value/range and provides increment and decrement actions. Continuous accessibility increments use one hundredth of the span. If rounding leaves the value unchanged, they advance to the next representable value toward the endpoint.

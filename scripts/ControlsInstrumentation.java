@@ -153,6 +153,24 @@ public final class ControlsInstrumentation extends Instrumentation {
             throw new AssertionError(names[i] + " constrained expected width 0..24 positive height, actual " + java.util.Arrays.toString(constrained));
           component.dispose();
         }
+        byte[] mode = new byte[12];
+        mode[0] = 3;
+        EidosNativeRegistry.Component indicator = registry.create("dev.eidos.progress-options", 1,
+            activity, "Status", mode, ignored -> {}, () -> {});
+        NativeControls.Progress bar = (NativeControls.Progress)indicator.view();
+        require(bar.isIndeterminate() && bar.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        mode[0] = 4; indicator.update(mode);
+        bar.suspended = true; bar.refresh(); bar.suspended = false; bar.refresh();
+        require(!bar.isIndeterminate() && !bar.spinning && bar.getProgress() == 0);
+        AccessibilityNodeInfo inactive = bar.createAccessibilityNodeInfo();
+        require(inactive.getRangeInfo() == null && "In progress".contentEquals(inactive.getText()));
+        inactive.recycle();
+        mode[0] = 2; ByteBuffer.wrap(mode).order(ByteOrder.LITTLE_ENDIAN).putDouble(4, .5);
+        indicator.update(mode);
+        require(bar.getProgress() == bar.getMax() / 2);
+        mode[0] = 0; indicator.update(mode);
+        require(bar.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        indicator.dispose();
         ArrayList<byte[]> events = new ArrayList<>();
         android.content.Context rtlContext = new android.content.ContextWrapper(activity) {
           @Override public android.content.pm.ApplicationInfo getApplicationInfo() {

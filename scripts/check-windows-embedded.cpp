@@ -1,4 +1,5 @@
 #include "host.h"
+#include "controls.h"
 #include "environment.h"
 #include "windows-fixture-watchdog.h"
 #include <cstring>
@@ -68,6 +69,46 @@ static void checked(int ok) {
   if (!ok)
     finish(1, eidos_windows_host_error());
 }
+static void checkProgress() {
+  using AX = xaml::Automation::AutomationProperties;
+  using View = xaml::Automation::Peers::AccessibilityView;
+  uint8_t data[12] = {4};
+  EidosBytes bytes{data, sizeof data};
+  EidosNativeView view{};
+  expect(!eidos_controls::progress(nullptr, {}, bytes, {}, &view), "legacy progress accepted mode 4");
+  expect(eidos_controls::progressOptions(nullptr, {}, bytes, {}, &view), "missing progress options");
+  auto bar = view.view.as<controls::ProgressBar>();
+  auto check = [&](bool running, bool hidden) {
+    expect(bar.IsIndeterminate() == running && (AX::GetAccessibilityView(bar) == View::Raw) == hidden,
+           "incorrect progress activity or automation visibility");
+  };
+  auto apply = [&](uint8_t mode, double value = 0) {
+    data[0] = mode;
+    std::memcpy(data + 4, &value, sizeof value);
+    return view.update(view.state, bytes);
+  };
+  check(false, true);
+  view.suspend(view.state, true);
+  view.suspend(view.state, false);
+  check(false, true);
+  expect(apply(3), "decorative activity rejected");
+  check(true, true);
+  view.suspend(view.state, true);
+  check(false, true);
+  expect(apply(4), "pause rejected");
+  view.suspend(view.state, false);
+  check(false, true);
+  expect(!apply(4, 0.5) && !apply(5), "invalid progress accepted");
+  check(false, true);
+  expect(apply(2, 0.5) && bar.Value() == 0.5, "decorative fraction rejected");
+  check(false, true);
+  expect(apply(0, 0.25) && bar.Value() == 0.25, "fraction did not recover");
+  check(false, false);
+  expect(apply(1), "indeterminate did not recover");
+  check(true, false);
+  view.dispose(view.state);
+}
+
 static controls::Button findButton(xaml::DependencyObject const &root) {
   using Tree = xaml::Media::VisualTreeHelper;
   if (auto button = root.try_as<controls::Button>())
@@ -294,6 +335,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
       window = xaml::Window();
       panel = controls::StackPanel();
       window.Content(panel);
+      checkProgress();
       one.mount(panel, "one");
       two.mount(panel, "two");
       window.Activate();

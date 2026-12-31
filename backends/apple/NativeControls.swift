@@ -98,13 +98,17 @@ struct NativeChoiceState {
 
 struct NativeProgressState {
   let indeterminate: Bool
+  let decorative: Bool
+  let animated: Bool
   let fraction: Double
-  init(_ bytes: Data) {
+  init(_ bytes: Data, options: Bool) {
     var input = NativeControlReader(bytes)
     let mode = input.u32(); fraction = input.number(); input.end()
-    precondition(mode <= 1 && fraction.isFinite && (0...1).contains(fraction)
-      && (mode == 0 || fraction == 0), "Invalid progress properties")
-    indeterminate = mode == 1
+    indeterminate = mode != 0 && mode != 2
+    decorative = mode >= 2
+    animated = mode == 1 || mode == 3
+    precondition(mode <= (options ? 4 : 1) && fraction.isFinite && (0...1).contains(fraction)
+      && (!indeterminate || fraction == 0), "Invalid progress properties")
   }
 }
 
@@ -186,14 +190,19 @@ private final class ChoiceAction: NSObject {
   @objc func run() { action() }
 }
 final class BuiltinProgress: NSProgressIndicator {
+  private lazy var defaultDisplayWhenStopped = isDisplayedWhenStopped
   var spinning = false
   var disposed = false
   var suspended = false
   override init(frame: NSRect) { super.init(frame: frame); minValue = 0; maxValue = 1; style = .bar }
   required init?(coder: NSCoder) { fatalError("init(coder:)") }
-  func update(_ bytes: Data) {
-    let model = NativeProgressState(bytes)
-    spinning = model.indeterminate; isIndeterminate = spinning; doubleValue = model.fraction; refresh()
+  func update(_ model: NativeProgressState) {
+    spinning = model.animated
+    isIndeterminate = model.indeterminate
+    isDisplayedWhenStopped = defaultDisplayWhenStopped || (model.indeterminate && !spinning)
+    doubleValue = model.fraction
+    setAccessibilityElement(!model.decorative)
+    refresh()
   }
   func refresh() {
     if spinning && !disposed && !suspended && window != nil && !isHiddenOrHasHiddenAncestor { startAnimation(nil) }
@@ -303,12 +312,16 @@ final class BuiltinProgress: UIControl {
   }
   required init?(coder: NSCoder) { fatalError("init(coder:)") }
   deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
-  func update(_ bytes: Data) {
-    let model = NativeProgressState(bytes)
-    spinning = model.indeterminate; bar.progress = Float(model.fraction)
-    bar.isHidden = spinning; spinner.isHidden = !spinning
-    bar.isAccessibilityElement = !spinning; spinner.isAccessibilityElement = spinning
-    spinner.accessibilityValue = spinning ? "In progress" : nil
+  func update(_ model: NativeProgressState) {
+    spinning = model.animated
+    bar.progress = Float(model.fraction)
+    bar.isHidden = model.indeterminate
+    spinner.hidesWhenStopped = !model.indeterminate || spinning
+    spinner.isHidden = !model.indeterminate
+    accessibilityElementsHidden = model.decorative
+    bar.isAccessibilityElement = !model.decorative && !model.indeterminate
+    spinner.isAccessibilityElement = !model.decorative && model.indeterminate
+    spinner.accessibilityValue = spinner.isAccessibilityElement ? "In progress" : nil
     refresh()
   }
   override func layoutSubviews() { super.layoutSubviews(); bar.frame = CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2); spinner.center = CGPoint(x: bounds.midX, y: bounds.midY) }
@@ -369,7 +382,7 @@ func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegi
         return CGSize(width: min(size.width, max(80, intrinsic.width)), height: max(32, intrinsic.height))
       }, dispose: view.dispose)
     }
-  case "dev.eidos.progress":
+  case "dev.eidos.progress", "dev.eidos.progress-options":
     return { label, properties, _, _ in
       let view = BuiltinProgress(frame: .zero)
       #if os(macOS)
@@ -377,8 +390,11 @@ func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegi
       #else
         view.accessibilityLabel = label
       #endif
-      view.update(properties)
-      return EidosNativeComponent(view: view, update: view.update, measure: { size in CGSize(width: min(200, size.width), height: 24) }, dispose: view.dispose)
+      func update(_ bytes: Data) {
+        view.update(NativeProgressState(bytes, options: name == "dev.eidos.progress-options"))
+      }
+      update(properties)
+      return EidosNativeComponent(view: view, update: update, measure: { size in CGSize(width: min(200, size.width), height: 24) }, dispose: view.dispose)
     }
   default: return nil
   }
