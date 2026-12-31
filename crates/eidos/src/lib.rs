@@ -1443,7 +1443,12 @@ impl Element {
                         layout_style.position = taffy::Position::Absolute;
                     }
                     let family_changed = node.font_family != style.font_family;
-                    if inner.tree.style(layout).unwrap() != &layout_style {
+                    let current = inner.tree.style(layout).unwrap();
+                    // The native viewport owns the scrollbar reservation.
+                    if kind == 6 {
+                        layout_style.scrollbar_width = current.scrollbar_width;
+                    }
+                    if current != &layout_style {
                         inner.tree.set_style(layout, layout_style).unwrap();
                     }
                     // Keep this input-only property out of every native appearance record.
@@ -1873,6 +1878,36 @@ pub unsafe extern "C" fn eidos_ui_invalidate_measurements(app: *mut Ui) -> i32 {
         let nodes: Vec<_> = inner.nodes.values().map(|n| n.layout).collect();
         for node in nodes {
             inner.tree.mark_dirty(node).unwrap();
+        }
+        Ok(())
+    })
+}
+/// Reserve horizontal space for a vertical scrollbar in an ordinary [Ui::scroll].
+/// Pass zero when the scrollbar overlays the content or is absent.
+///
+/// # Safety
+/// Use a live app on its owning thread outside layout and borrowed batches.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_set_scrollbar_width(app: *mut Ui, id: u32, width: f32) -> i32 {
+    boundary(app, |ui| {
+        if !width.is_finite() || width < 0. {
+            return Err("invalid scrollbar width".into());
+        }
+        let mut inner = ui.inner.borrow_mut();
+        let layout = inner
+            .nodes
+            .get(&id)
+            .filter(|node| node.kind == 6)
+            .ok_or("scrollbar width requires a mounted scroll view")?
+            .layout;
+        let current = inner.tree.style(layout).map_err(|e| e.to_string())?;
+        if current.scrollbar_width != width {
+            let mut style = current.clone();
+            style.scrollbar_width = width;
+            inner
+                .tree
+                .set_style(layout, style)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     })

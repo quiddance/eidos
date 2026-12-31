@@ -283,6 +283,9 @@ int32_t eidos_ui_layout_intrinsic(EidosUi *app, float width, EidosUiMeasure meas
 typedef struct { float left, right; } EidosHorizontalOverflow;
 int32_t eidos_ui_horizontal_overflow(EidosUi *app, EidosHorizontalOverflow *out);
 int32_t eidos_ui_invalidate_measurements(EidosUi *app);
+/* Report the width reserved by a SCROLL's vertical scrollbar in logical units
+ * before layout. Use zero for overlay or absent scrollbars. */
+int32_t eidos_ui_set_scrollbar_width(EidosUi *app, uint32_t id, float width);
 /* Scroll offsets are logical f64 values, not the bounded native scrollbar offset.
  * Report actual viewport width/height. Layout can enqueue new rows and corrected
  * offsets after native measurement; apply updates and repeat layout until settled.

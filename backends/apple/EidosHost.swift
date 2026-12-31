@@ -490,6 +490,8 @@ public final class EidosHost: NSObject {
   private var imagePool: NativeImages?
   var images: NativeImages { if imagePool == nil { imagePool = NativeImages(host: self) }; return imagePool! }
   #if os(macOS)
+    var dirtyViewports = Set<UInt32>()
+    var viewportUpdateScheduled = false
     private var labelMeasurements: [UInt32: (width: Float, size: NSSize)] = [:]
   #else
     let measurements = LabelMeasurements()
@@ -747,9 +749,10 @@ public final class EidosHost: NSObject {
       case 7: view = NativeVirtualList(frame: .zero)
       case 8: view = NativeCanvas(frame: .zero)
       case 6:
-        let scroll = NSScrollView()
+        let scroll = NativeScrollViewport(frame: .zero)
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        trackViewport(scroll, id: command.id)
         view = scroll
       case 0, 1, 10: view = FlippedView()
       default: preconditionFailure("Unsupported native node kind")
@@ -935,6 +938,10 @@ public final class EidosHost: NSObject {
   func remove(_ id: UInt32) {
     cancelReveals(in: id)
     #if os(macOS)
+      if let scroll = views[id] as? NativeScrollViewport {
+        scroll.viewportChanged = nil
+        dirtyViewports.remove(id)
+      }
       searchPopups.removeValue(forKey: id)?.close()
     #endif
     overlays.remove(id)
@@ -1526,6 +1533,22 @@ public final class EidosHost: NSObject {
     }
     let width = intrinsicWidth ?? root.bounds.width
     guard width > 0 else { return }
+    var preferred = EidosUiSize()
+    guard layoutFrames(width, preferred: &preferred) else { return }
+    #if os(macOS)
+      // Finish consuming the borrowed frame batch before reporting widths.
+      // Bound retries in case a native layout oscillates between two sizes.
+      for _ in 0..<2 {
+        guard updateScrollbarWidths() else { break }
+        guard layoutFrames(width, preferred: &preferred) else { return }
+      }
+    #endif
+    if intrinsicWidth != nil {
+      preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
+    }
+    overlays.layout()
+  }
+  private func layoutFrames(_ width: CGFloat, preferred: inout EidosUiSize) -> Bool {
     var frames = EidosFrames()
     let measure: EidosUiMeasure = { context, id, width, height in
       let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
@@ -1599,10 +1622,8 @@ public final class EidosHost: NSObject {
     }
     let context = Unmanaged.passUnretained(self).toOpaque()
     if intrinsicWidth != nil {
-      var preferred = EidosUiSize()
       check(eidos_ui_layout_intrinsic(app, Float(width), measure, context, &frames, &preferred))
-      guard preferred.height >= 0 else { return }
-      preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
+      guard preferred.height >= 0 else { return false }
     } else {
       check(eidos_ui_layout(app, Float(width), Float(root.bounds.height), measure, context, &frames))
     }
@@ -1637,6 +1658,7 @@ public final class EidosHost: NSObject {
             rect = rect.insetBy(dx: -field.editorOutset, dy: 0)
           }
           views[frame.id]?.frame = rect
+          if kinds[frame.id] == 6 { dirtyViewports.insert(frame.id) }
         #endif
         #if !os(macOS)
           if parentID >= 0, kinds[UInt32(parentID)] != 7,
@@ -1647,7 +1669,7 @@ public final class EidosHost: NSObject {
         #endif
       }
     }
-    overlays.layout()
+    return true
   }
   func reportViewports() -> Bool {
     for (id, view) in views where kinds[id] == 7 {

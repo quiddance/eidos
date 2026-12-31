@@ -248,3 +248,20 @@ pub extern "C" fn switch_admission_create() -> *mut Ui {
         ui
     })
 }
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn scroll_viewport_create() -> *mut Ui {
+    eidos::create_app(|| {
+        let mut ui = Ui::new("Scroll viewport", "dev.eidos.viewport", 480., 300.);
+        ui.scroll(style! { grow: 1, shrink: 1, min_height: 0 }, |ui| {
+            ui.text(|| "Viewport heading".into());
+            ui.row(style! { gap: 8 }, |ui| {
+                ui.text(|| "Action".into()).style(|| style! { grow: 1 });
+                ui.button("Trailing", || {});
+            });
+            ui.column(style! { min_height: 600 }, |_| {});
+        });
+        ui
+    })
+}

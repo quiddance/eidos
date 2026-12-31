@@ -379,3 +379,35 @@ do {
   replacement.state = .on
   deliver(replacement)
 }
+
+@_silgen_name("scroll_viewport_create") func scrollViewportCreate() -> OpaquePointer?
+do {
+  let host = EidosHost(application: scrollViewportCreate()!, registry: EidosNativeRegistry())
+  host.lifecycle(0)
+  host.resize(CGSize(width: 480, height: 300))
+  let title = label("Viewport heading", in: host.root)!
+  let trailing = button(in: host.root)!
+  let scroll = title.enclosingScrollView!
+  let document = scroll.documentView!
+  precondition(document.frame.width == scroll.contentView.bounds.width)
+  for style in [NSScroller.Style.legacy, .overlay] {
+    scroll.scrollerStyle = style
+    settle()
+    precondition(document.frame.width == scroll.contentView.bounds.width)
+    for width: CGFloat in [480, 370, 480] {
+      host.resize(CGSize(width: width, height: 300))
+      host.root.layoutSubtreeIfNeeded()
+      settle()
+      let clip = scroll.contentView.bounds
+      let heading = title.convert(title.bounds, to: document)
+      let action = trailing.convert(trailing.bounds, to: document)
+      precondition(scroll.scrollerStyle == style && scroll.frame.width == width)
+      precondition(clip.width > 0 && document.frame.height > clip.height)
+      precondition(style == .legacy ? clip.width < width : clip.width == width)
+      precondition(document.frame.width == clip.width)
+      precondition(heading.minX == 0 && heading.width == clip.width)
+      precondition(action.width > 0 && action.minX >= 0 && action.maxX == clip.width)
+    }
+  }
+  precondition(host.close() == nil)
+}
