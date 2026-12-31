@@ -1,4 +1,5 @@
 #include "host.h"
+#include "environment.h"
 #include "windows-fixture-watchdog.h"
 #include <cstring>
 #include <filesystem>
@@ -38,6 +39,31 @@ static void expect(bool condition, const char *message) {
   if (!condition)
     finish(1, message);
 }
+static void checkOptionalEvents() {
+  using eidos_environment::optionalSubscription;
+  auto unavailable = []() -> winrt::event_token {
+    throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+  };
+  expect(!optionalSubscription("missing event", unavailable),
+         "unavailable event returned a revocation token");
+  auto token = optionalSubscription("available event", [] {
+    return winrt::event_token{17};
+  });
+  expect(token && token->value == 17, "lost independent event registration");
+  try {
+    optionalSubscription("denied event", []() -> winrt::event_token {
+      throw winrt::hresult_error(E_ACCESSDENIED);
+    });
+    finish(1, "unexpected subscription error was swallowed");
+  } catch (winrt::hresult_error const &error) {
+    auto detail = winrt::to_string(error.message());
+    expect(error.code() == E_ACCESSDENIED &&
+               detail.find("denied event") != std::string::npos &&
+               detail.find("0x80070005") != std::string::npos,
+           "missing operation in subscription failure");
+  }
+}
+
 static void checked(int ok) {
   if (!ok)
     finish(1, eidos_windows_host_error());
@@ -350,6 +376,7 @@ int wmain() {
   OwnedFixtureWatchdog watchdog;
   try {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    checkOptionalEvents();
     trace("STA initialized, entering Application::Start");
     xaml::Application::Start([](auto const &) { winrt::make<Smoke>(); });
   } catch (...) {

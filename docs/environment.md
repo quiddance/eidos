@@ -53,6 +53,8 @@ fn status(ui: &mut Ui) {
 
 `WindowsPalette` reports the system foreground and background as packed RGBA colors, alongside the `high_contrast` flag. These values follow Windows even if the app overrides its XAML theme. Keep the app’s regular palette when high contrast is off. For a custom button, bind the foreground on the button so its glyph can inherit the native disabled appearance. Read the same memo in `button_feedback` and focus border bindings if your app supplies those colors. WinUI continues to resolve native theme resources, including high-contrast placeholder brushes.
 
+If Windows reports that a contrast or color notification is unavailable during registration, Eidos still reads the palette at startup and on load, lifecycle and other environment events. A change that only triggers the unavailable notification may reach the view on the next refresh.
+
 ### Platform behavior
 
 Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode. Windows reports the effective XAML theme and the system animation preference. GTK reports color preference on version 4.20 or later. Older supported GTK versions return `None`.

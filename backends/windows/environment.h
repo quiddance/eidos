@@ -1,8 +1,40 @@
 #pragma once
 #include "runtime.h"
+#include <cstdio>
 #include <optional>
+#include <string>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+
+namespace eidos_environment {
+template <class F>
+auto withContext(char const *operation, F call) {
+  try {
+    return call();
+  } catch (winrt::hresult_error const &error) {
+    char code[11];
+    std::snprintf(code, sizeof code, "0x%08X", static_cast<unsigned>(error.code()));
+    auto detail = std::string(operation) + " (" + code + "): " +
+                  winrt::to_string(error.message());
+    throw winrt::hresult_error(error.code(), winrt::to_hstring(detail));
+  }
+}
+
+template <class F>
+std::optional<winrt::event_token> optionalSubscription(char const *operation,
+                                                       F subscribe) {
+  return withContext(operation, [&]() -> std::optional<winrt::event_token> {
+    try {
+      return subscribe();
+    } catch (winrt::hresult_error const &error) {
+      if (error.code() == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+        return std::nullopt;
+      throw;
+    }
+  });
+}
+} // namespace eidos_environment
+
 struct Environment {
   winrt::Windows::UI::ViewManagement::UISettings settings;
   winrt::Windows::UI::ViewManagement::AccessibilitySettings accessibility;
@@ -69,8 +101,12 @@ struct Environment {
       theme = root.ActualThemeChanged(invalidate);
       motion = settings.AnimationsEnabledChanged(invalidate);
       scale = settings.TextScaleFactorChanged(invalidate);
-      contrast = accessibility.HighContrastChanged(invalidate);
-      colors = settings.ColorValuesChanged(invalidate);
+      contrast = eidos_environment::optionalSubscription(
+          "AccessibilitySettings.HighContrastChanged",
+          [&] { return accessibility.HighContrastChanged(invalidate); });
+      colors = eidos_environment::optionalSubscription(
+          "UISettings.ColorValuesChanged",
+          [&] { return settings.ColorValuesChanged(invalidate); });
     } catch (...) {
       unsubscribe();
       throw;
@@ -80,14 +116,19 @@ struct Environment {
   void report(EidosHost &host) {
     using winrt::Windows::UI::ViewManagement::UIColorType;
     auto rgba = [this](UIColorType type) {
-      auto c = settings.GetColorValue(type);
+      auto c = eidos_environment::withContext(
+          type == UIColorType::Foreground ? "UISettings.GetColorValue(Foreground)"
+                                          : "UISettings.GetColorValue(Background)",
+          [&] { return settings.GetColorValue(type); });
       return (uint32_t(c.R) << 24) | (uint32_t(c.G) << 16) |
              (uint32_t(c.B) << 8) | uint32_t(c.A);
     };
+    auto highContrast = eidos_environment::withContext(
+        "AccessibilitySettings.HighContrast", [&] { return accessibility.HighContrast(); });
     uint32_t data[] = {2,
                        root.ActualTheme() == xaml::ElementTheme::Dark ? 2u : 1u,
                        settings.AnimationsEnabled() ? 1u : 2u,
-                       accessibility.HighContrast() ? 1u : 0u,
+                       highContrast ? 1u : 0u,
                        rgba(UIColorType::Foreground),
                        rgba(UIColorType::Background)};
     host.check(eidos_ui_environment(
