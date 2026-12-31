@@ -9,6 +9,7 @@
 #include <vector>
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.h>
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace controls = xaml::Controls;
@@ -48,6 +49,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     controls::TextBlock caption{nullptr};
     bool buttonObserved = false, buttonPending = false, buttonContent = false;
     bool buttonFeedback = false;
+    xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
     std::shared_ptr<eidos_otp::Code> otp;
     xaml::FrameworkElement mounted() const {

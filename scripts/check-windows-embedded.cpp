@@ -57,6 +57,26 @@ static void checkAccelerator(controls::Button const &button, wchar_t const *hint
          "incorrect button accelerator hint");
 }
 
+static xaml::Media::SolidColorBrush checkInk(controls::Button const &button, bool enabled,
+                                            uint32_t rgba) {
+  expect(button.IsEnabled() == enabled, "incorrect button enabled state");
+  expect(xaml::Automation::Peers::ButtonAutomationPeer(button).GetName() == L"Refresh",
+         "button palette changed the spoken label");
+  auto local = button.ReadLocalValue(controls::Control::ForegroundProperty())
+                   .as<xaml::Media::SolidColorBrush>();
+  auto color = local.Color();
+  expect(color.R == (rgba >> 24) && color.G == ((rgba >> 16) & 255) &&
+             color.B == ((rgba >> 8) & 255) && color.A == (rgba & 255),
+         "incorrect button foreground color");
+  return local;
+}
+
+static winrt::Windows::UI::Color labelInk(controls::Button const &button) {
+  auto content = button.Content().as<controls::Canvas>();
+  auto label = content.Children().GetAt(0).as<controls::TextBlock>();
+  return label.Foreground().as<xaml::Media::SolidColorBrush>().Color();
+}
+
 static void checkFeedback(controls::Button const &button, bool enabled) {
   auto resources = button.Resources();
   auto check = [&](wchar_t const *name, uint32_t rgba) {
@@ -238,11 +258,22 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     auto button = findButton(one.root);
     checkFeedback(button, true);
     checkAccelerator(button, L"Ctrl+R");
+    auto initialInk = checkInk(button, false, 0x183452ff);
+    auto disabledInk = labelInk(button);
+    one.snapshot("Loading\xe2\x80\xa6");
+    one.measure(180);
+    expect(findButton(one.root) == button && checkInk(button, false, 0x385a7ccc) == initialInk,
+           "disabled palette update replaced the button or its foreground brush");
+    checkInk(findButton(two.root), false, 0x183452ff);
+    expect(labelInk(button) == disabledInk && labelInk(findButton(two.root)) == disabledInk,
+           "disabled label inherited the enabled palette");
     one.snapshot(message);
     float wide = one.measure(480);
     wrapped = one.measure(180);
     checkFill(one.root, false);
     expect(findButton(one.root) == button, "feedback replaced native button");
+    expect(checkInk(button, true, 0x385a7ccc) == initialInk && button.Foreground() == initialInk,
+           "enabling did not restore the updated foreground");
     checkFeedback(button, false);
     checkAccelerator(button, L"Ctrl+Shift+R");
     checkAccelerator(findButton(two.root), L"Ctrl+R");
@@ -259,6 +290,10 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     checkFill(one.root, true);
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
+    expect(button.IsEnabled() &&
+               button.ReadLocalValue(controls::Control::ForegroundProperty()) ==
+                   xaml::DependencyProperty::UnsetValue(),
+           "clearing the foreground did not restore the native default");
     checkFeedback(button, true);
     checkAccelerator(button, L"Ctrl+R");
     for (auto const &root : {one.root, two.root}) {

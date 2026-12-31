@@ -4,11 +4,17 @@ fn details(title: &'static str) -> Ui {
     let mut ui = Ui::new(title, "dev.eidos.embedded", 360., 160.);
     let message = signal(String::new());
     let incoming = message.clone();
+    #[cfg(target_os = "windows")]
+    let ready = signal(false);
+    #[cfg(target_os = "windows")]
+    let loaded = ready.clone();
     ui.on_snapshot(move |bytes| {
         let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
         if text.contains('\0') {
             return Err("A label cannot contain NUL".into());
         }
+        #[cfg(target_os = "windows")]
+        loaded.set(text != "Loading…");
         incoming.set(text.to_owned());
         Ok(())
     });
@@ -16,6 +22,8 @@ fn details(title: &'static str) -> Ui {
     let feedback = message.clone();
     #[cfg(target_os = "windows")]
     let shortcut = message.clone();
+    #[cfg(target_os = "windows")]
+    let palette = message.clone();
     let visible = message.clone();
     let status = message.clone();
     let intents = ui.host_intents();
@@ -56,7 +64,18 @@ fn details(title: &'static str) -> Ui {
                     let button = ui.button_content("Refresh", refresh, |ui| {
                         ui.text(|| "Refresh".into());
                     });
-                    button.style(|| style! {button_variant:eidos::ButtonVariant::Plain});
+                    button.style(move || {
+                        let enabled = ready.get();
+                        let mut style = style! {button_variant:eidos::ButtonVariant::Plain, enabled:enabled};
+                        style.foreground = if !palette.with(String::is_empty) {
+                            Some(eidos::Color(0x385a7ccc))
+                        } else if !enabled {
+                            Some(eidos::Color(0x183452ff))
+                        } else {
+                            None
+                        };
+                        style
+                    });
                     button.button_feedback(move || feedback.with(|text| text.is_empty()).then_some(
                         eidos::ButtonFeedback {
                             hover: eidos::Color(0x10203040),

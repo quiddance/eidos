@@ -433,7 +433,23 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   // Independent opacity animation needs only the mounted element.
   if (changed & (Text | Stroke | Background | InnerBorderBackground)) {
     if (auto control = node.view.try_as<controls::Control>()) {
-      text(control, changed, value);
+      auto textChanges = changed;
+      if (node.kind == EIDOS_UI_CONTENT_BUTTON && (changed & Foreground)) {
+        // Keep the template's disabled foreground in effect during palette
+        // changes. Only mutate a brush we created for this button.
+        if (value.mask & Foreground) {
+          if (node.buttonForeground &&
+              control.ReadLocalValue(controls::Control::ForegroundProperty()) == node.buttonForeground)
+            node.buttonForeground.Color(unpackColor(value.foreground_rgba));
+          else {
+            node.buttonForeground = brush(value.foreground_rgba);
+            control.Foreground(node.buttonForeground);
+          }
+          textChanges &= ~Foreground;
+        } else
+          node.buttonForeground = nullptr;
+      }
+      text(control, textChanges, value);
       if (changed & Background) {
         if (node.listSelected && !(value.mask & Background))
           listBackground(control, true);
