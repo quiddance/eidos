@@ -38,6 +38,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     bool disabled = false, navigationBack = false, listSelected = false;
     bool selectableText = false;
     bool plainInput = false, decorativeText = false, placeholderOverride = false;
+    bool plainTabEnabled = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
     uint32_t overlayKind{};
@@ -82,6 +83,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   std::vector<uint32_t> overlays;
   uint32_t modal{};
   void overlayEvent(uint32_t, uint32_t);
+  bool dispatchingTab = false;
   bool stopped = false, applying = false, pumping = false;
   bool intrinsic = false, sizePending = false, servicePending = false;
   controls::Canvas root;

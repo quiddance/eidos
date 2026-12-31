@@ -605,6 +605,35 @@ fn alerts(ui: &mut Ui) {
 
 The example uses one byte for the new value. The action runs after the signal changes. Setting the value from Rust or applying a [host snapshot](native-integration.md#exchange-snapshots-and-intents) updates the switch without sending an intent. An `effect` would also run on initialization and programmatic writes.
 
+## Tab completion and held Return
+
+For an ordinary `ui.input` on macOS or Windows, use `on_plain_tab` to accept a completion only when one is available. Decide synchronously. Return `true` to consume Tab or `false` to leave focus navigation to the platform. Shift-Tab and other modified Tab combinations bypass the callback. While the input method has marked text, it keeps control of these keys.
+
+```rust
+use eidos::{signal, Signal, Ui};
+
+pub fn title_input(
+    ui: &mut Ui,
+    completion: Signal<Option<String>>,
+    mut save: impl FnMut(String, bool) + 'static,
+) {
+    let title = signal(String::new());
+    let field = ui.input("Title", title.clone());
+    let edit = title.clone();
+    field.on_plain_tab(move || {
+        let Some(text) = completion.get() else { return false };
+        edit.set(text);
+        completion.set(None);
+        true
+    });
+    field.on_submit_once_with_modifiers(move |keys| save(title.get(), keys.alt));
+}
+```
+
+Use `on_submit_once_with_modifiers` for one submission per Return press. Holding Return suppresses repeats on macOS and Windows. Releasing and pressing again submits again. Option on macOS and Alt on Windows both set `keys.alt`. This handler replaces any previous submit handler. The independent `on_committed_edit` callback still receives committed user edits. If you set the text from the Tab callback, update your completion state there too.
+
+Both methods target `ui.input`. Other platforms ignore the Tab registration and use their ordinary modified-submit behavior. Rebuild the native host and Rust library together when adding these callbacks.
+
 ## Secure fields and keyboard submission
 
 `ui.input` and `ui.secure_input` both bind to a `Signal<String>`. The secure field uses the platform's masked editor. Register `on_submit` on either field to handle Return or Done. Reading the signal in the callback gives you the current text. For a fixed number of digits, use a [grouped code field](#grouped-codes).

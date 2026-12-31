@@ -59,7 +59,8 @@ int32_t eidos_ui_service_result(EidosUi *app, uint32_t id, uint32_t status, Eido
  * Both modes carry sensitive text. Accept ASCII digits only, never submit
  * automatically on reaching capacity. OTP_DISPLAY shares the group mask and
  * text updates, but has only a static accessibility value and no editor.
- * ENABLE_SUBMIT opts into Return/Done (index 1 also requests modified Return). Deliver
+ * ENABLE_SUBMIT opts into Return/Done. Index bit 0 requests modified Return,
+ * bit 1 suppresses repeats on macOS and Windows INPUT. Deliver
  * its final TEXT_EDIT first, then SUBMIT with empty text and checked bits
  * Shift=1 Control=2 Alt=4 Command=8. TEXT_EDIT checked is 0 for an ordinary
  * edit, 1 for preedit and 2 to finish a pending preedit without another change. */
@@ -151,6 +152,7 @@ enum { EIDOS_ANNOUNCE_POLITE=59 };
 enum { EIDOS_MACOS_SWIFTUI_TEXT=60 };
 /* Standalone TEXT. Center each line horizontally within the label. */
 enum { EIDOS_CENTER_TEXT=61 };
+enum { EIDOS_ENABLE_PLAIN_TAB=62 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,
@@ -264,6 +266,9 @@ EidosBytes eidos_ui_last_error(EidosUi *app);
 enum { EIDOS_HOST_INTENT=30 };
 int32_t eidos_ui_snapshot(EidosUi *app, EidosBytes payload);
 int32_t eidos_ui_updates(EidosUi *app, EidosCommands *out);
+/* After ENABLE_PLAIN_TAB, ask synchronously on plain Tab outside composition.
+ * Consume only on success with handled=1. Otherwise keep native navigation. */
+int32_t eidos_ui_plain_tab(EidosUi *app, uint32_t id, uint8_t *handled);
 int32_t eidos_ui_event(EidosUi *app, uint32_t id, uint32_t kind, EidosBytes text, uint8_t checked);
 int32_t eidos_ui_layout(EidosUi *app, float width, float height, EidosUiMeasure measure, void *context, EidosFrames *out);
 /* Commits changed frames at the proposed width. The reactive viewport height is

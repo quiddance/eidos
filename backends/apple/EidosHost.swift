@@ -366,6 +366,9 @@ public final class EidosHost: NSObject {
   private var modifiedSubmitInputs = Set<UInt32>()
   private var markedInputs = Set<UInt32>()
   #if os(macOS)
+    private var plainTabInputs = Set<UInt32>()
+    private var nonrepeatingInputs = Set<UInt32>()
+    private var confirmationKeys: [UInt32: (TimeInterval, UInt16)] = [:]
     private var selectionObservers: [UInt32: NSObjectProtocol] = [:]
     private var spokenTextLabels: [UInt32: String] = [:]
   #endif
@@ -924,6 +927,11 @@ public final class EidosHost: NSObject {
     help.removeValue(forKey: id)
     submitInputs.remove(id)
     modifiedSubmitInputs.remove(id)
+    #if os(macOS)
+      plainTabInputs.remove(id)
+      nonrepeatingInputs.remove(id)
+      confirmationKeys.removeValue(forKey: id)
+    #endif
     clearMarked(id)
     shortcutCoordinator?.removedNode(id)
     focusCoordinator?.removed(id, view)
@@ -1060,7 +1068,16 @@ public final class EidosHost: NSObject {
             }
           #endif
         }
-      } else if markedInputs.contains(id) { clearMarked(id) }
+      } else if markedInputs.contains(id) {
+        #if os(macOS)
+          // An IME may commit before dispatching a command for this same key.
+          if plainTabInputs.contains(id) || nonrepeatingInputs.contains(id),
+            let event = NSApp.currentEvent, event.type == .keyDown {
+            confirmationKeys[id] = (event.timestamp, event.keyCode)
+          }
+        #endif
+        clearMarked(id)
+      }
     }
     let bytes = Array(text.utf8)
     bytes.withUnsafeBufferPointer { buffer in
@@ -1297,8 +1314,16 @@ public final class EidosHost: NSObject {
               if eidos_ui_event(self.app, id, 4, EidosBytes(), bits) == 1 { self.flush() }
             }
           }
+        case 62:
+          #if os(macOS)
+            if kinds[command.id] == 4 { plainTabInputs.insert(command.id) }
+          #endif
         case 31:
           submitInputs.insert(command.id)
+          #if os(macOS)
+            if command.index == 3 && kinds[command.id] == 4 { nonrepeatingInputs.insert(command.id) }
+            else { nonrepeatingInputs.remove(command.id) }
+          #endif
           if command.index == 1 { modifiedSubmitInputs.insert(command.id) }
           else { modifiedSubmitInputs.remove(command.id) }
           #if !os(macOS)
@@ -2029,14 +2054,47 @@ public final class EidosHost: NSObject {
       }
       let event = NSApp.currentEvent
       let flags = event.flatMap { $0.type == .keyDown ? $0.modifierFlags : nil } ?? []
-      let shiftedReturn = modifiedSubmitInputs.contains(UInt32(control.tag)) && flags.contains(.shift) && (event?.keyCode == 36 || event?.keyCode == 76)
-      guard commandSelector == #selector(NSResponder.insertNewline(_:)) ||
-        (shiftedReturn && (commandSelector == #selector(NSResponder.insertLineBreak(_:)) ||
-          commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))),
-        control.isEnabled, !textView.hasMarkedText() else { return false }
       let bits: UInt8 = (flags.contains(.shift) ? 1 : 0) | (flags.contains(.control) ? 2 : 0)
         | (flags.contains(.option) ? 4 : 0) | (flags.contains(.command) ? 8 : 0)
       let id = UInt32(control.tag)
+      let tab = commandSelector == #selector(NSResponder.insertTab(_:))
+      let lineBreak = commandSelector == #selector(NSResponder.insertLineBreak(_:)) ||
+        commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+      let newline = commandSelector == #selector(NSResponder.insertNewline(_:))
+      if (tab && plainTabInputs.contains(id)) || ((newline || lineBreak) && nonrepeatingInputs.contains(id)) {
+        guard let field = control as? NativeInput, let window = field.window else { return false }
+        func active() -> Bool {
+          !closed && !applying && !pumping && views[id] === field && kinds[id] == 4
+            && field.window === window && field.isDescendant(of: root)
+            && !field.isHiddenOrHasHiddenAncestor && field.isEnabled && field.isEditable
+            && window.firstResponder === textView && field.currentEditor() === textView
+            && textView.isEditable
+        }
+        let key = event.flatMap { $0.type == .keyDown ? $0 : nil }
+        let confirming = key.map { event in
+          confirmationKeys[id].map { $0 == (event.timestamp, event.keyCode) } ?? false
+        } ?? false
+        switch FieldKeyRoute.resolve(command: tab ? .tab : lineBreak ? .lineBreak : .newline,
+          keyCode: key?.keyCode, modifiers: bits, repeating: key?.isARepeat ?? false,
+          active: active(), composing: textView.hasMarkedText() || markedInputs.contains(id),
+          confirming: confirming, tab: plainTabInputs.contains(id),
+          nonrepeatingSubmit: nonrepeatingInputs.contains(id)) {
+        case .native: return false
+        case .consume: return true
+        case .plainTab:
+          var handled: UInt8 = 0
+          guard eidos_ui_plain_tab(app, id, &handled) == 1 else { return false }
+          flush()
+          // A callback can retire this editor even when declining the command.
+          return handled != 0 || !active()
+        case .submit: break
+        }
+      } else {
+        let shiftedReturn = modifiedSubmitInputs.contains(id) && flags.contains(.shift)
+          && (event?.keyCode == 36 || event?.keyCode == 76)
+        guard newline || (shiftedReturn && lineBreak),
+          control.isEnabled, !textView.hasMarkedText() else { return false }
+      }
       func canSelect(_ field: NativeInput, in window: NSWindow) -> Bool {
         !closed && !markedInputs.contains(id) && kinds[id] == 4 && views[id] === field
           && (appearances[id]?.mask ?? 0) & (1 << 31) != 0

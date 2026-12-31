@@ -3,6 +3,7 @@
 #include "canvas.h"
 #include "controls.h"
 #include "environment.h"
+#include "field_keys.h"
 #include "interactions.h"
 #include "otp.h"
 #include "runtime.h"
@@ -187,9 +188,9 @@ void EidosHost::close() {
   root.Children().Clear();
 }
 
-static uint8_t submitModifiers() {
+static uint8_t submitModifiers(uint8_t unavailable = 0) {
   BYTE keys[256]{};
-  if (!GetKeyboardState(keys)) return 0;
+  if (!GetKeyboardState(keys)) return unavailable;
   return ((keys[VK_SHIFT] & 128) ? 1 : 0) | ((keys[VK_CONTROL] & 128) ? 2 : 0) |
          ((keys[VK_MENU] & 128) ? 4 : 0) | (((keys[VK_LWIN] | keys[VK_RWIN]) & 128) ? 8 : 0);
 }
@@ -813,6 +814,41 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT:
     eidos_controls::searchPresentation(nodes.at(c.id).view.as<controls::AutoSuggestBox>(), c);
     break;
+  case EIDOS_ENABLE_PLAIN_TAB: {
+    auto &node = nodes.at(c.id);
+    if (node.kind != EIDOS_UI_INPUT || node.plainTabEnabled)
+      break;
+    node.view.PreviewKeyDown(
+        [weak = weak_from_this(), id = c.id](
+            auto const &sender, xaml::Input::KeyRoutedEventArgs const &args) {
+          if (args.Handled() || uint32_t(args.Key()) != VK_TAB)
+            return;
+          auto h = weak.lock();
+          if (!h || h->stopped || h->applying || h->pumping)
+            return;
+          try {
+            auto it = h->nodes.find(id);
+            if (it == h->nodes.end() || it->second.view != sender ||
+                !eidos_focus::enabled(h.get(), it->second) ||
+                eidos_focus::focused(h.get()) != it->second.view ||
+                !eidos_focus::active(h.get(), it->second.view))
+              return;
+            // Unknown modifier state must preserve native focus navigation.
+            eidos_field_keys::plainTab(
+                h->dispatchingTab, submitModifiers(0xff),
+                h->input->shortcuts->composition.blockCommand(id),
+                [&](uint8_t *handled) {
+                  return eidos_ui_plain_tab(h->app, id, handled);
+                },
+                [&] { args.Handled(true); },
+                [&] { h->flush(); });
+          } catch (...) {
+            recordException();
+          }
+        });
+    node.plainTabEnabled = true;
+    break;
+  }
   case EIDOS_ENABLE_SUBMIT: {
     auto &node = nodes.at(c.id);
     if (node.kind == EIDOS_UI_SEARCH_FIELD) {

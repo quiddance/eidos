@@ -254,6 +254,10 @@ MainActor.assumeIsolated {
   let marked = editor.markedRange()
   let selection = editor.selectedRange()
   let composing = editor.string
+  @MainActor func tab(_ field: NSTextField) -> Bool {
+    fields.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+  }
+  precondition(!tab(ordinary) && !tab(aligned))
   precondition(!submit(aligned))
   for mode in ["default", "preserve"] {
     precondition(fields.updateSnapshot(Data(mode.utf8)))
@@ -295,6 +299,22 @@ MainActor.assumeIsolated {
   settle()
   precondition(aligned.isHiddenOrHasHiddenAncestor && aligned.currentEditor() == nil)
   precondition(submits == ["aligned", "aligned", "aligned", "ordinary", "aligned"])
+  precondition(hidden.makeFirstResponder(ordinary))
+  precondition(!tab(ordinary))
+  settle()
+  precondition(submits.count == 5)
+  precondition(fields.updateSnapshot(Data("preserve".utf8)))
+  settle()
+  precondition(tab(ordinary))
+  settle()
+  precondition(ordinary.currentEditor() === editor && submits.count == 6 && submits.last == "completion")
+  precondition(!fields.control(ordinary, textView: editor, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+  editor.setMarkedText("語", selectedRange: NSRange(location: 0, length: 1),
+                       replacementRange: NSRange(location: 0, length: 1))
+  precondition(editor.hasMarkedText() && !tab(ordinary) && !submit(ordinary))
+  editor.unmarkText()
+  settle()
+  precondition(submits.count == 6)
   precondition(fields.updateSnapshot(Data("preserve".utf8)))
   settle()
   precondition(hidden.makeFirstResponder(aligned))

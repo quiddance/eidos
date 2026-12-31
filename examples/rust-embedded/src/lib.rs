@@ -151,8 +151,15 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
             ordinary.plain_input(0, 0);
             ordinary.automation_id("ordinary");
             let ordinary_intents = ui.host_intents();
-            ordinary.on_submit_with_modifiers(move |_| {
-                ordinary_intents.send(b"ordinary");
+            let accept_tab = preserve.clone();
+            let completion = ui.host_intents();
+            ordinary.on_plain_tab(move || accept_tab.get() && completion.send(b"completion"));
+            ordinary.on_submit_once_with_modifiers(move |keys| {
+                ordinary_intents.send(if keys.alt {
+                    b"alternate".as_slice()
+                } else {
+                    b"ordinary"
+                });
             });
             let aligned = ui.input("Subtitle", signal("Sample".to_owned()));
             aligned.plain_input_content_bounds(0, 0);

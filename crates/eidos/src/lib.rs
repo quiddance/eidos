@@ -303,6 +303,7 @@ impl SubmitModifiers {
         }
     }
 }
+type PlainTabAction = Rc<RefCell<dyn FnMut() -> bool>>;
 type SubmitAction = Rc<RefCell<dyn FnMut(SubmitModifiers)>>;
 struct CommittedEdit {
     before: Option<String>,
@@ -319,7 +320,8 @@ enum ControlBinding {
     Number(Rc<number::NumberBinding>),
     Input {
         value: Signal<String>,
-        submit: Option<(SubmitAction, bool)>,
+        submit: Option<(SubmitAction, u32)>,
+        plain_tab: Option<PlainTabAction>,
         committed: Option<Rc<RefCell<CommittedEdit>>>,
         suggestions: Option<Rc<suggestions::Binding>>,
         placeholder_color: Option<Color>,
@@ -961,6 +963,7 @@ impl Ui {
                 ControlBinding::Input {
                     value: value.clone(),
                     submit: None,
+                    plain_tab: None,
                     committed: None,
                     suggestions: None,
                     placeholder_color: None,
@@ -1201,7 +1204,7 @@ impl Element {
     /// Panics if the mounted element is not a single-line field.
     #[track_caller]
     pub fn on_submit(&self, mut action: impl FnMut() + 'static) {
-        self.register_submit(false, move |_| action());
+        self.register_submit(0, move |_| action());
     }
 
     /// Sets a stable identifier on the native automation peer. This leaves the spoken name intact.
@@ -1257,19 +1260,67 @@ impl Element {
 
     /// Replaces any previous submit handler, including one set by `on_submit`.
     pub fn on_submit_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
-        self.register_submit(true, action);
+        self.register_submit(1, action);
+    }
+
+    /// Like `on_submit_with_modifiers` for ordinary inputs, ignoring held Return
+    /// repeats on macOS and Windows. Other platforms keep native submit behavior.
+    pub fn on_submit_once_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
+        self.register_submit(3, action);
+    }
+
+    /// Handles unmodified Tab in an ordinary input on macOS and Windows.
+    /// Return true to consume it or false to keep native focus navigation.
+    /// A later registration replaces this callback.
+    /// Other platforms keep native navigation and ignore this registration.
+    pub fn on_plain_tab(&self, action: impl FnMut() -> bool + 'static) {
+        if cfg!(not(any(target_os = "macos", windows, test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get_mut(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 4, "on_plain_tab requires an ordinary input");
+        let Some(ControlBinding::Input { plain_tab, .. }) = &mut node.binding else {
+            unreachable!()
+        };
+        let previous = plain_tab.replace(Rc::new(RefCell::new(action)));
+        if previous.is_none() {
+            inner.pending.push(OwnedCommand {
+                op: 62,
+                id: self.id,
+                ..Default::default()
+            });
+        }
+        drop(inner);
+        drop(previous);
     }
 
     #[track_caller]
-    fn register_submit(&self, modified: bool, action: impl FnMut(SubmitModifiers) + 'static) {
+    fn register_submit(&self, mode: u32, action: impl FnMut(SubmitModifiers) + 'static) {
         let Some(inner) = self.inner.upgrade() else {
             return;
+        };
+        let mode_supported = if cfg!(any(target_os = "macos", windows)) {
+            mode
+        } else {
+            mode & 1
         };
         let previous = {
             let mut inner = inner.borrow_mut();
             let Some(node) = inner.nodes.get_mut(&self.id) else {
                 return;
             };
+            if mode == 3 {
+                assert_eq!(
+                    node.kind, 4,
+                    "on_submit_once_with_modifiers requires an ordinary input"
+                );
+            }
             if let Some(ControlBinding::Number(binding)) = &node.binding {
                 let binding = binding.clone();
                 drop(inner);
@@ -1279,12 +1330,15 @@ impl Element {
             let Some(ControlBinding::Input { submit, .. }) = &mut node.binding else {
                 panic!("on_submit requires a single-line field");
             };
-            submit.replace((Rc::new(RefCell::new(action)), modified))
+            submit.replace((Rc::new(RefCell::new(action)), mode_supported))
         };
-        if previous.as_ref().is_none_or(|(_, old)| *old != modified) {
+        if previous
+            .as_ref()
+            .is_none_or(|(_, old)| *old != mode_supported)
+        {
             inner.borrow_mut().pending.push(OwnedCommand {
                 op: 31,
-                index: u32::from(modified),
+                index: mode_supported,
                 id: self.id,
                 ..Default::default()
             });
@@ -1591,6 +1645,38 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         Ok(())
     })
 }
+/// Synchronously asks a mounted input whether to consume plain Tab.
+///
+/// # Safety
+/// Use a live app on its owning thread and a writable byte for `handled`.
+/// Callbacks must not reenter the host boundary.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_plain_tab(app: *mut Ui, id: u32, handled: *mut u8) -> i32 {
+    if handled.is_null() {
+        return 0;
+    }
+    *handled = 0;
+    boundary(app, |ui| {
+        let action = {
+            let inner = ui.inner.borrow();
+            if inner.dispatcher.is_closing()
+                || inner.focus.composing.contains(&id)
+                || !interactions::enabled(&inner, id)
+            {
+                return Ok(());
+            }
+            let Some(ControlBinding::Input { plain_tab, .. }) = &inner.nodes[&id].binding else {
+                return Ok(());
+            };
+            plain_tab.clone()
+        };
+        if let Some(action) = action {
+            *handled = u8::from(action.borrow_mut()());
+        }
+        Ok(())
+    })
+}
+
 /// # Safety
 /// `app` must be null or a live app from `create_app`, used only on its owning thread.
 /// Input/output pointers must address valid buffers; callbacks must not reenter.
@@ -2414,6 +2500,131 @@ mod tests {
             }
             assert_eq!(commits.borrow().len(), 3);
         }
+    }
+
+    #[test]
+    fn ordinary_submit_once_replaces_and_resets_repeat_policy() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let field = ui.input("Title", signal(String::new()));
+        field.on_submit_with_modifiers(|_| panic!("replaced"));
+        field.on_submit_once_with_modifiers(|_| panic!("replaced"));
+        let called = signal(false);
+        let capture = called.clone();
+        field.on_submit_once_with_modifiers(move |m| {
+            assert!(m.alt && !m.shift && !m.control && !m.command);
+            capture.set(true);
+        });
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 4) },
+            1
+        );
+        assert!(called.get());
+        field.on_submit_with_modifiers(|_| {});
+        field.on_submit(|| {});
+        let modes: Vec<_> = ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .filter(|c| c.op == 31)
+            .map(|c| c.index)
+            .collect();
+        if cfg!(any(target_os = "macos", windows)) {
+            assert_eq!(modes, [1, 3, 1, 0]);
+        } else {
+            assert_eq!(modes, [1, 0]);
+        }
+    }
+
+    #[test]
+    fn plain_tab_queries_live_handler_only_for_eligible_inputs() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let value = signal(String::new());
+        let field = ui.input("Title", value.clone());
+        let tab = |ui: &mut Ui, id| {
+            let mut handled = 99;
+            assert_eq!(unsafe { eidos_ui_plain_tab(ui, id, &mut handled) }, 1);
+            handled
+        };
+        assert_eq!(tab(&mut ui, field.id), 0);
+        field.on_plain_tab(|| panic!("replaced"));
+        let ready = signal(false);
+        let read = ready.clone();
+        let write = value.clone();
+        field.on_plain_tab(move || {
+            if !read.get() {
+                return false;
+            }
+            write.set("completed".into());
+            true
+        });
+        assert_eq!(
+            ui.inner
+                .borrow()
+                .pending
+                .iter()
+                .filter(|c| c.op == 62)
+                .count(),
+            1
+        );
+        assert_eq!(tab(&mut ui, field.id), 0);
+        ready.set(true);
+        assert_eq!(tab(&mut ui, field.id), 1);
+        assert_eq!(value.get(), "completed");
+        field.on_plain_tab(|| panic!("ineligible"));
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("あ"), 1) },
+            1
+        );
+        assert_eq!(tab(&mut ui, field.id), 0);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("あ"), 2) },
+            1
+        );
+        let visible = signal(false);
+        let read = visible.clone();
+        field.visible(move || read.get());
+        assert_eq!(tab(&mut ui, field.id), 0);
+        visible.set(true);
+        let enabled = signal(false);
+        let read = enabled.clone();
+        field.style(move || style! { enabled: read.get() });
+        assert_eq!(tab(&mut ui, field.id), 0);
+        enabled.set(true);
+        assert_eq!(unsafe { dispatch::eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        assert_eq!(tab(&mut ui, field.id), 0);
+    }
+
+    #[test]
+    fn plain_tab_releases_unmounted_handler_and_passes_stale_events() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let held = Rc::new(());
+        let weak = Rc::downgrade(&held);
+        let id = Rc::new(Cell::new(0));
+        let target = id.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let field = ui.input("Title", signal(String::new()));
+                target.set(field.id);
+                let guard = weak.upgrade().unwrap();
+                field.on_plain_tab(move || {
+                    let _ = &guard;
+                    true
+                });
+            },
+        );
+        assert_eq!(Rc::strong_count(&held), 2);
+        mounted.set(false);
+        assert_eq!(Rc::strong_count(&held), 1);
+        let mut handled = 1;
+        assert_eq!(
+            unsafe { eidos_ui_plain_tab(&mut ui, id.get(), &mut handled) },
+            1
+        );
+        assert_eq!(handled, 0);
     }
 
     #[test]
