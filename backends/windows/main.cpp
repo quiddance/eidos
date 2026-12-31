@@ -585,6 +585,15 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_SET_BUTTON_HINT: {
+    using AX = xaml::Automation::AutomationProperties;
+    auto &view = nodes.at(c.id).view;
+    if (c.text.len)
+      AX::SetHelpText(view, wide(c.text));
+    else
+      view.ClearValue(AX::HelpTextProperty());
+    break;
+  }
   case EIDOS_SET_ACCELERATOR_KEY: {
     using AX = xaml::Automation::AutomationProperties;
     auto &view = nodes.at(c.id).view;
@@ -700,7 +709,8 @@ void EidosHost::apply(EidosCommand const &c) {
     auto &view = nodes.at(c.id).view;
     AX::SetName(view, wide(c.label));
     AX::SetItemType(view, c.index == 3 ? L"Row" : c.index == 1 || c.index == 2 ? L"Tree item" : L"");
-    AX::SetHelpText(view, c.index == 2 ? (c.checked ? L"Expanded" : L"Collapsed") : L"");
+    if (c.index != 3) // Content button labels have independent help text.
+      AX::SetHelpText(view, c.index == 2 ? (c.checked ? L"Expanded" : L"Collapsed") : L"");
     break;
   }
   case EIDOS_SET_LIST_ITEM: {

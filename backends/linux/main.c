@@ -1179,6 +1179,17 @@ static void flush(EidosHost *h) {
         gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_SELECTED, !!c->checked, -1);
         continue;
       }
+      if (c->op == EIDOS_SET_BUTTON_HINT) {
+        GtkAccessible *button = GTK_ACCESSIBLE(n->widget);
+        if (c->text.len) {
+          char *hint = text(c->text);
+          gtk_accessible_update_property(button, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint, -1);
+          g_free(hint);
+        } else {
+          gtk_accessible_reset_property(button, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+        }
+        continue;
+      }
       if (c->op == EIDOS_SET_TOOLTIP) {
         char *tip = text(c->text);
         gtk_widget_set_tooltip_text(n->widget, c->text.len ? tip : NULL);

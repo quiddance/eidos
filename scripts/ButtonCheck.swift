@@ -115,6 +115,22 @@ import UIKit
     try! image.write(to: status.appendingPathComponent("\(index).png"))
     #endif
   }
+  func checkHelp(_ index: Int) {
+    let hint: String? = ["Review first", "Review again", "Create", nil][index]
+    let name = index == 1 ? "New task" : "Add task"
+    require(host.views[id] === button)
+    #if os(macOS)
+    require(button.toolTip == ["Add", "Create", "Create", nil][index])
+    require(button.accessibilityLabel() == name)
+    require(button.accessibilityHelp() == hint)
+    require(button.cell?.accessibilityHelp() == hint)
+    #else
+    require(button.accessibilityLabel == name)
+    require(button.accessibilityHint == hint)
+    require(button.interactions.contains { $0 is UIToolTipInteraction } == (index != 3))
+    #endif
+  }
+  checkHelp(0)
   snapshot(0)
   for child in [icon as NativeView, text] {
     require(!child.bounds.isEmpty && button.bounds.contains(child.frame))
@@ -182,6 +198,7 @@ import UIKit
     await settle()
     for _ in 0..<8 where button.isHighlighted { await settle() }
     await settle()
+    checkHelp(count)
     snapshot(count)
     require(has("count=\(count) pressed=false disabled=\(count == 3)"))
     #if os(macOS)

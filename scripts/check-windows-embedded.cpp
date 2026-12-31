@@ -81,6 +81,9 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
 static void checkAccelerator(controls::Button const &button, wchar_t const *hint) {
   expect(xaml::Automation::AutomationProperties::GetAcceleratorKey(button) == hint,
          "incorrect button accelerator hint");
+  auto expected = !*hint ? L"" : std::wstring_view(hint) == L"Ctrl+R" ? L"Check for updates" : L"Check again";
+  expect(xaml::Automation::AutomationProperties::GetHelpText(button) == expected,
+         "incorrect retained button help");
 }
 
 static xaml::Media::SolidColorBrush checkInk(controls::Button const &button, bool enabled,

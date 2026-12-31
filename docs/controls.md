@@ -324,6 +324,24 @@ fn basket(ui: &mut Ui) {
 }
 ```
 
+### Button accessibility hints
+
+Use `button_accessible_hint` on a regular or content button to explain the action without changing its name. A content button can show text that changes while its name stays the same.
+
+```rust
+use eidos::{Signal, Ui};
+
+fn review(ui: &mut Ui, title: Signal<String>, warning: Signal<String>,
+          open: impl FnMut() + 'static) {
+    let button = ui.button_content("Review document", open, |ui| {
+        ui.text(move || title.get());
+    });
+    button.button_accessible_hint(move || warning.get());
+}
+```
+
+Return an empty string to clear the hint. The visible tooltip stays independent. On Apple platforms, clearing the hint restores the current tooltip as accessibility help. WinUI clears the local UI Automation HelpText value. Screen readers can omit hints, so show important warnings visibly too.
+
 ### Shortcut hints for Windows screen readers
 
 Bind `windows_accelerator_key` to the localized shortcut your app already handles. WinUI exposes the string through `AutomationProperties.AcceleratorKey`. Return an empty string to clear it when the binding goes away. The accessible name and tooltip stay independent. This property installs no key handler and has no effect on other platforms.

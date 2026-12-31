@@ -938,7 +938,9 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 49) {
+      if (op == 52) {
+        ((NativeButton)node.view).accessibilityHint(text);
+      } else if (op == 49) {
         node.placeholderColor = checked ? argb(index) : null;
         applyPlaceholder(node);
       } else if (op == 48) {

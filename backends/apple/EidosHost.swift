@@ -1191,7 +1191,7 @@ public final class EidosHost: NSObject {
                                  duration: TimeInterval(command.parent) / 1000)
             }
           #endif
-        case 33, 34:
+        case 33, 34, 52:
           if let view = views[command.id] {
             help[command.id, default: NativeHelp()].apply(command, to: view)
           }

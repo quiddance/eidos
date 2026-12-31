@@ -236,6 +236,19 @@ impl Element {
         self.describe(33, String::new(), move || (read(), false, false));
     }
 
+    /// Binds a button's accessibility hint independently of its name and tooltip.
+    /// An empty string clears the hint.
+    pub fn button_accessible_hint(&self, read: impl Fn() -> String + 'static) {
+        if let Some(inner) = self.inner.upgrade() {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(matches!(node.kind, 3 | CONTENT_BUTTON), "expected a button");
+        }
+        self.describe(52, String::new(), move || (read(), false, false));
+    }
+
     /// Sets the shortcut description exposed to Windows UI Automation.
     /// An empty string clears it. This does not register a keyboard shortcut.
     pub fn windows_accelerator_key(&self, read: impl Fn() -> String + 'static) {
@@ -456,6 +469,47 @@ mod tests {
         message.set(None);
         check(false, false, "Full name");
         assert!(!ui.inspect().iter().any(|n| n.text == "Name *"));
+    }
+
+    #[test]
+    fn button_accessible_hints_update_and_clear_independently_of_names() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.button("Open", || {});
+        let content = ui.button_content("Details", || {}, |_| {});
+        let name = signal("Details");
+        let read = name.clone();
+        content.button_accessible_label(move || read.get().into());
+        let hint = signal("Review first");
+        for button in [&plain, &content] {
+            let read = hint.clone();
+            button.button_accessible_hint(move || read.get().into());
+            button.tooltip(|| "Show details".into());
+        }
+        name.set("More details");
+        hint.set("Review changes");
+        hint.set("Review changes");
+        hint.set("");
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&plain.id].text, "Open");
+        for (id, kind, label) in [
+            (plain.id, 3, ""),
+            (content.id, CONTENT_BUTTON, "More details"),
+        ] {
+            assert_eq!(inner.nodes[&id].label, label);
+            let commands = inner.pending.iter().filter(|c| c.id == id);
+            assert_eq!(commands.clone().filter(|c| c.op == 33).count(), 1);
+            let hints = commands
+                .filter(|c| c.op == 52)
+                .map(|c| {
+                    assert_eq!(c.kind, kind);
+                    c.text.as_slice()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                hints,
+                ["Review first".as_bytes(), "Review changes".as_bytes(), b""]
+            );
+        }
     }
 
     #[test]

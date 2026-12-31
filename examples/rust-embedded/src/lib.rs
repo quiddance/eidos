@@ -84,6 +84,12 @@ fn details(title: &'static str) -> Ui {
                         }
                     ));
                     button.tooltip(|| "Reload".into());
+                    let help = shortcut.clone();
+                    button.button_accessible_hint(move || help.with(|text| match text.as_str() {
+                        "" => "Check for updates".into(),
+                        "clear" => String::new(),
+                        _ => "Check again".into(),
+                    }));
                     button.windows_accelerator_key(move || shortcut.with(|text| match text.as_str() {
                         "" => "Ctrl+R".into(),
                         "clear" => String::new(),

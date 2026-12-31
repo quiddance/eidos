@@ -112,6 +112,15 @@ final class NativeButton extends Button {
   boolean toggleAction;
   boolean actionState;
 
+  private String accessibilityHint;
+
+  void accessibilityHint(String text) {
+    String hint = text.isEmpty() ? null : text;
+    if (android.text.TextUtils.equals(accessibilityHint, hint)) return;
+    accessibilityHint = hint;
+    sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+  }
+
   void itemInfo(String label, int role, boolean expanded) {
     branch = role == 2;
     this.expanded = expanded;
@@ -120,6 +129,7 @@ final class NativeButton extends Button {
 
   @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
     super.onInitializeAccessibilityNodeInfo(info);
+    info.setHintText(accessibilityHint);
     if (opensMenu()) info.setCanOpenPopup(true);
     if (role == SPLIT_PRIMARY || role == SPLIT_MENU)
       info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(

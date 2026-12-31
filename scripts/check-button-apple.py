@@ -35,6 +35,12 @@ fn app() -> Ui {
         apple::glass: mode.get() == 0,
         enabled: mode.get() < 3
     });
+    let warning = count.clone();
+    button.button_accessible_hint(move || ["Review first", "Review again", "", ""][warning.get() as usize].into());
+    let tip = count.clone();
+    button.tooltip(move || ["Add", "Create", "Create", ""][tip.get() as usize].into());
+    let name = count.clone();
+    button.button_accessible_label(move || if name.get() == 1 { "New task" } else { "Add task" }.into());
     let state = button.button_state();
     ui.text(move || {
         let s = state.get();

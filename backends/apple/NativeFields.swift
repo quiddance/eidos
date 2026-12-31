@@ -186,12 +186,16 @@ final class SegmentBinding: NSObject {
 struct NativeHelp {
   var tip = ""
   var message = ""
+  var buttonHint = ""
   #if !os(macOS)
     var interaction: UIToolTipInteraction?
   #endif
   mutating func apply(_ command: EidosCommand, to view: NativeView) {
     let target = (view as? NativeOTP)?.field ?? view
-    if command.op == 33 {
+    if command.op == 52 {
+      guard target is NativeButton else { return }
+      buttonHint = string(command.text)
+    } else if command.op == 33 {
       tip = string(command.text)
       #if os(macOS)
         target.toolTip = tip.isEmpty ? nil : tip
@@ -215,9 +219,11 @@ struct NativeHelp {
         target.accessibilityLabel = label
       #endif
     }
-    let hint = [message, tip].filter { !$0.isEmpty }.joined(separator: ". ")
+    let hint = buttonHint.isEmpty
+      ? [message, tip].filter { !$0.isEmpty }.joined(separator: ". ") : buttonHint
     #if os(macOS)
       target.setAccessibilityHelp(hint.isEmpty ? nil : hint)
+      (target as? NativeButton)?.cell?.setAccessibilityHelp(hint.isEmpty ? nil : hint)
     #else
       target.accessibilityHint = hint.isEmpty ? nil : hint
     #endif
