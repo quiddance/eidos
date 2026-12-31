@@ -48,6 +48,11 @@ fn app() -> Ui {
         format!("count={} pressed={} disabled={}", count.get(), s.pressed, s.disabled)
     });
     label.accessibility_heading(2);
+    #[cfg(target_os = "macos")]
+    {
+        label.macos_swiftui_text();
+        label.style(|| style! {inset_free_text:true, tabular_digits:true});
+    }
     let name = details.clone();
     label.text_accessible_label(move || format!("Status {}", name.get()));
     label.accessible_details(|| ("Available".into(), String::new()));

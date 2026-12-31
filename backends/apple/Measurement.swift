@@ -1,6 +1,33 @@
 #if os(macOS)
   import AppKit
   import CoreText
+  import SwiftUI
+
+  struct NativeLabelInk: View {
+    let text: String
+    let font: NSFont
+    let color: Color
+    let truncate: Bool
+    let alignment: Alignment
+
+    var body: some View {
+      Text(verbatim: text)
+        .font(Font(font))
+        .foregroundColor(color)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .fixedSize(horizontal: !truncate, vertical: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+
+  final class NativeLabelHostingView: NSHostingView<NativeLabelInk> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var acceptsFirstResponder: Bool { false }
+  }
 
   // Keep the native label cell for accessibility. Only the opt-in single line
   // bypasses the cell's horizontal padding, in both layout and drawing.
@@ -15,6 +42,50 @@
     var spokenValue: String?
     override func accessibilityValue() -> String? { spokenValue ?? super.accessibilityValue() }
 
+    private var swiftUIRequested = false
+    private var ink: NativeLabelHostingView?
+
+    func requestSwiftUIText() {
+      swiftUIRequested = true
+      refreshInk()
+    }
+
+    func refreshInk() {
+      guard swiftUIRequested else { return }
+      guard insetFree, !decorative, !isSelectable, maximumNumberOfLines == 1 else {
+        ink?.removeFromSuperview()
+        ink = nil
+        needsDisplay = true
+        return
+      }
+      let foreground = isEnabled ? textColor ?? .labelColor : NSColor.disabledControlTextColor
+      let color: Color = foreground == .labelColor ? .primary
+        : foreground == .secondaryLabelColor ? .secondary : Color(nsColor: foreground)
+      let rtl = userInterfaceLayoutDirection == .rightToLeft
+      let placement: Alignment
+      switch alignment {
+      case .center: placement = .center
+      case .left: placement = rtl ? .trailing : .leading
+      case .right: placement = rtl ? .leading : .trailing
+      default: placement = .leading
+      }
+      let content = NativeLabelInk(text: stringValue, font: line().font, color: color,
+        truncate: lineBreakMode == .byTruncatingTail, alignment: placement)
+      if let ink {
+        ink.rootView = content
+      } else {
+        let host = NativeLabelHostingView(rootView: content)
+        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        host.setAccessibilityElement(false)
+        host.setAccessibilityChildren([])
+        ink = host
+        addSubview(host)
+        needsDisplay = true
+      }
+    }
+
     var insetFree = false {
       didSet {
         guard insetFree != oldValue else { return }
@@ -27,6 +98,7 @@
     var decorative = false {
       didSet {
         guard decorative != oldValue, insetFree else { return }
+        refreshInk()
         invalidateIntrinsicContentSize()
         needsDisplay = true
       }
@@ -75,6 +147,7 @@
     override var fittingSize: NSSize { insetFree ? intrinsicContentSize : super.fittingSize }
 
     override func draw(_ dirtyRect: NSRect) {
+      guard ink == nil else { return }
       guard insetFree else { return super.draw(dirtyRect) }
       guard let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
       let value = line()

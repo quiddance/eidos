@@ -218,6 +218,10 @@ fn query_bar(ui: &mut Ui) {
 }
 ```
 
+If a single-line label needs to match nearby SwiftUI text on macOS, call `count.macos_swiftui_text()` when you create it and set `inset_free_text: true` as above. SwiftUI draws the string using the label’s font and foreground. AppKit still measures the label and exposes its accessibility name and value. Turning off `inset_free_text` restores AppKit drawing.
+
+Use this option only on standalone `ui.text` labels. Each opted-in label adds a hosting view. Other platforms keep their native rendering. This option leaves the surrounding views and shadows in their existing composition group.
+
 Keep the border width constant so focus changes leave the editor in place. `focus_border` uses the platform focus color on rows, columns and stacks. `secondary_text` uses the platform secondary foreground for text. An explicit `border_color` or `foreground` takes precedence. Error text takes precedence over secondary text.
 
 The hosts resolve these colors from the active native theme. Apple and WinUI use dynamic system colors or theme resources. GTK uses the theme’s dim label and selected background. Android uses theme attributes and switches to primary text color for increased contrast on Android 14 and later. Check the result with your actual background and contrast settings.

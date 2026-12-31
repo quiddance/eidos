@@ -159,6 +159,11 @@ import UIKit
     $0.value == 2 && !children.contains($0.key) && host.views[$0.key] !== selectable
   }!.key
   let heading = host.views[headingID]!
+  #if os(macOS)
+  let ink = heading.subviews.compactMap { $0 as? NativeLabelHostingView }.first!
+  require(!ink.isAccessibilityElement() && !ink.acceptsFirstResponder && ink.hitTest(.zero) == nil)
+  require(!selectable.subviews.contains { $0 is NativeLabelHostingView })
+  #endif
   func checkHelp(_ index: Int) {
     require(host.views[headingID] === heading)
     require(host.views.values.contains { $0 === selectable })
@@ -172,6 +177,8 @@ import UIKit
     #endif
     #if os(macOS)
     let field = heading as! NSTextField
+    require(ink.superview === field && ink.rootView.text == field.stringValue)
+    require(ink.rootView.font == field.font && ink.frame == field.bounds)
     require(field.accessibilityLabel() == "Status \(index)")
     require(field.cell?.accessibilityLabel() == "Status \(index)")
     require(field.accessibilityValue() == "Available")

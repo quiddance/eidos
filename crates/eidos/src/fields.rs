@@ -221,6 +221,52 @@ impl Element {
         self.configure_text(54, u32::from(level), false);
     }
 
+    /// Use SwiftUI to draw a standalone, inset-free, single-line [Ui::text]
+    /// label on macOS. Set `inset_free_text: true` in the label's style.
+    /// Other platforms keep their native label.
+    ///
+    /// # Panics
+    /// On macOS the label must be nondecorative and nonselectable. Call this
+    /// method while building the label, before the first native update.
+    #[track_caller]
+    pub fn macos_swiftui_text(&self) {
+        if cfg!(not(any(target_os = "macos", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert!(
+            node.kind == 2 && !node.decorative && !node.checked,
+            "expected standalone nonselectable ui.text"
+        );
+        let create = inner
+            .pending
+            .iter()
+            .rposition(|c| c.id == self.id && c.op == 0)
+            .expect("macos_swiftui_text must be set at creation");
+        if inner
+            .pending
+            .get(create + 1)
+            .is_some_and(|c| c.id == self.id && c.op == 60)
+        {
+            return;
+        }
+        inner.pending.insert(
+            create + 1,
+            OwnedCommand {
+                op: 60,
+                id: self.id,
+                kind: 2,
+                ..Default::default()
+            },
+        );
+    }
+
     /// Opt out of Windows text scaling for [Ui::text] or [Ui::decorative_text].
     pub fn windows_disable_text_scaling(&self) {
         self.configure_text(55, 0, true);
@@ -413,6 +459,63 @@ impl Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_swiftui_text_retains_heading_and_reactive_label() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.text(|| "Body".into());
+        let value = signal("1");
+        let read = value.clone();
+        let label = ui.text(move || read.get().into());
+        label.style(|| style! {inset_free_text:true,tabular_digits:true});
+        label.accessibility_heading(2);
+        label.macos_swiftui_text();
+        label.macos_swiftui_text();
+        let name = signal("One");
+        let read = name.clone();
+        label.text_accessible_label(move || read.get().into());
+        value.set("2");
+        name.set("Two");
+        let inner = ui.inner.borrow();
+        assert!(!inner.pending.iter().any(|c| c.id == plain.id && c.op == 60));
+        let commands: Vec<_> = inner.pending.iter().filter(|c| c.id == label.id).collect();
+        assert_eq!((commands[0].op, commands[0].index), (0, 2));
+        assert_eq!((commands[1].op, commands[1].kind), (60, 2));
+        let updates = |op| {
+            commands
+                .iter()
+                .filter(|c| c.op == op)
+                .map(|c| c.text.as_slice())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(updates(0).len(), 1);
+        assert_eq!(updates(60).len(), 1);
+        assert_eq!(updates(2), [b"1", b"2"]);
+        assert_eq!(updates(47), [b"One", b"Two"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "standalone nonselectable ui.text")]
+    fn macos_swiftui_text_rejects_decorations() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).macos_swiftui_text();
+    }
+
+    #[test]
+    #[should_panic(expected = "standalone nonselectable ui.text")]
+    fn macos_swiftui_text_rejects_selection() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.selectable_text(|| "Body".into()).macos_swiftui_text();
+    }
+
+    #[test]
+    #[should_panic(expected = "must be set at creation")]
+    fn macos_swiftui_text_rejects_late_opt_in() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let label = ui.text(|| "Body".into());
+        ui.inner.borrow_mut().pending.clear();
+        label.macos_swiftui_text();
+    }
 
     #[test]
     fn selectable_text_keeps_multiline_updates_style_and_name_on_one_label() {

@@ -144,6 +144,9 @@ enum { EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT=58 };
 /* Windows BUTTON, CONTENT_BUTTON or standalone TEXT. Each command requests
  * a polite announcement of text (1..4096 UTF-8 bytes). Other hosts ignore it. */
 enum { EIDOS_ANNOUNCE_POLITE=59 };
+/* macOS standalone nonselectable TEXT. Immediately follows CREATE.
+ * Use SwiftUI for inset-free single-line text. Other hosts ignore it. */
+enum { EIDOS_MACOS_SWIFTUI_TEXT=60 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10 };

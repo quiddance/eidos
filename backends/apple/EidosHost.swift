@@ -1213,6 +1213,12 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
+        case 60:
+          #if os(macOS)
+            if decorationOwners[command.id] == nil {
+              (views[command.id] as? NativeTextLabel)?.requestSwiftUIText()
+            }
+          #endif
         case 51, 55, 59: break // WinUI-only metadata
         case 54:
           guard kinds[command.id] == 2, (1...6).contains(command.index) else { break }
@@ -1296,6 +1302,7 @@ public final class EidosHost: NSObject {
             if let field = views[command.id] as? NSTextField, field.stringValue != text,
               (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
               field.stringValue = text
+              (field as? NativeTextLabel)?.refreshInk()
               if let label = field as? NativeTextLabel, label.isSelectable,
                  let editor = label.currentEditor(), editor.string != text {
                 editor.string = text
@@ -1727,6 +1734,7 @@ public final class EidosHost: NSObject {
         let ink = tint ??
           (field.isEditable ? NSColor.textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
         if !input || field.textColor != ink { field.textColor = ink }
+        (field as? NativeTextLabel)?.refreshInk()
         let plain = (field as? NativeInput)?.plainInsets != nil
         let bezeled = plain || style.mask & 53 != 0 ? false : (defaultBorders[id] ?? false)
         if !input || field.isBezeled != bezeled { field.isBezeled = bezeled }
@@ -1904,6 +1912,7 @@ public final class EidosHost: NSObject {
         (view as? BuiltinProgress)?.setAccessibilityEnabled(enabled)
         if let control = view as? NSControl, control.isEnabled != enabled {
           control.isEnabled = enabled
+          (control as? NativeTextLabel)?.refreshInk()
         }
       #else
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
