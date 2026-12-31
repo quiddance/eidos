@@ -200,6 +200,7 @@ import Foundation
   final class NativeInput: NSTextField {
     #if EIDOS_COMPOSITION_PROBE
       var alignsToPhysicalFrame = false
+      var probeControlTextColor = false
       override var alignmentRectInsets: NSEdgeInsets {
         alignsToPhysicalFrame ? NSEdgeInsets() : super.alignmentRectInsets
       }
@@ -1802,7 +1803,13 @@ public final class EidosHost: NSObject {
       if let field = view as? NSTextField {
         // Avoid reconfiguring a live input editor on selection-only changes.
         let input = field is NativeInput
-        let ink = tint ??
+        #if EIDOS_COMPOSITION_PROBE
+          let fieldTint: NSColor? = !has(1) && (field as? NativeInput)?.probeControlTextColor == true
+            ? .controlTextColor : tint
+        #else
+          let fieldTint = tint
+        #endif
+        let ink = fieldTint ??
           (field.isEditable ? NSColor.textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
         if !input || field.textColor != ink { field.textColor = ink }
         (field as? NativeTextLabel)?.refreshInk()

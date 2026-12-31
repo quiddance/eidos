@@ -79,3 +79,19 @@ After each snapshot, size the root and both overlays to the final fitted size. I
 Compare `currentFrame` with the expected native field rectangle in root coordinates, including the editor outset. `originalFrame` stays fixed. Reject a sample if `isAligned` stays false. A detached, replaced, hidden or clipped field cannot provide a reliable comparison.
 
 Tracking never requests focus or restores selection. For a selected-text sample, check `isolated.activeSelection` against the expected UTF-16 range. A nil result means the geometry is unsettled, the field has no active editor or the editor has marked text. Skip that sample and record the failure. Use the ordinary grouped host for keyboard and IME tests.
+
+### Compare semantic colors
+
+Start each run with a fresh host and the same fitted layout. Change one switch at a time, then try both together.
+
+```swift
+let probe = EidosTemplateProbe(host: host, tintOpacityFor: iconID,
+                               usesSwiftUIPrimary: primary)
+let isolated = EidosIsolatedInput(host: host, automationID: inputID,
+                                  tracksLayout: true,
+                                  usesControlTextColor: controlInk)!
+```
+
+With `primary` enabled, the targeted template uses SwiftUI’s primary color with the image opacity applied once. After layout, check `probe.swiftUIPrimaryCount` against the number of visible targeted overrides. Expect zero when the target is clipped or the switch is off.
+
+With `controlInk` enabled, the isolated field uses AppKit’s control text color. Omit any explicit foreground and check `isolated.usesControlTextColor` after each update. Keep the Rust style `macos_inherit_selection_foreground: true` fixed across runs to test the same text color inside the selection. Check the active editor and selection independently.
