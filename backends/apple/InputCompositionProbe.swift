@@ -99,6 +99,8 @@ public struct EidosIsolatedInput: View {
     originalFrame = frame
     // Keep the actual native cell, font, value and delegate. No second editor.
     field.removeFromSuperview()
+    // The captured frame already includes the editor outset. SwiftUI must use it once.
+    field.alignsToPhysicalFrame = true
   }
 
   public var currentFrame: CGRect { layout.placement.frame }
