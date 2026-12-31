@@ -116,6 +116,19 @@ impl Element {
     }
 }
 
+impl Tokens {
+    /// Reads the current layout and presentation defaults for [Ui::list_item_content].
+    pub fn list_item_style(&self) -> Style {
+        style! {
+            align_self: Align::Stretch, align: Align::Center, justify: Justify::Start,
+            shrink: 1, min_width: 0, button_variant: ButtonVariant::Plain,
+            gap: self.number("list-item/gap").unwrap_or(8.).max(0.),
+            padding_x: self.number("list-item/inset").unwrap_or(10.).max(0.),
+            padding_y: self.number("list-item/padding").unwrap_or(6.).max(0.)
+        }
+    }
+}
+
 fn fill() -> Style {
     style! {grow:1,shrink:1,min_width:0,min_height:0}
 }
@@ -182,21 +195,14 @@ impl Ui {
     ) -> Element {
         let row = self.selectable_row(label, selected, clicked, build);
         let tokens = self.tokens();
-        row.style(move || {
-            style! {
-                align_self: Align::Stretch, align: Align::Center, justify: Justify::Start,
-                shrink: 1, min_width: 0, button_variant: ButtonVariant::Plain,
-                gap: tokens.number("list-item/gap").unwrap_or(8.).max(0.),
-                padding_x: tokens.number("list-item/inset").unwrap_or(10.).max(0.),
-                padding_y: tokens.number("list-item/padding").unwrap_or(6.).max(0.)
-            }
-        });
+        row.style(move || tokens.list_item_style());
         row
     }
 
-    // Tables and search results own their layout. A second list-item style
-    // subscription could overwrite it when an unrelated theme token changes.
-    pub(super) fn selectable_row(
+    /// Builds a selectable content button without installing a style binding.
+    /// Use [Tokens::list_item_style] inside a single [Element::style] closure
+    /// to combine the list defaults with application state.
+    pub fn selectable_row(
         &mut self,
         label: impl Into<String>,
         selected: impl Fn() -> bool + 'static,
@@ -758,6 +764,91 @@ mod tests {
             .unwrap()
             .id;
         click(ui, target);
+    }
+
+    #[test]
+    fn selectable_row_retains_selection_and_enabled_binding_across_theme_changes() {
+        let mut ui = app();
+        let selected = signal(false);
+        let enabled = signal(true);
+        let label = signal("Inbox");
+        let clicks = signal(0);
+        let read = selected.clone();
+        let count = clicks.clone();
+        let row = ui.selectable_row(
+            "Inbox",
+            move || read.get(),
+            move || count.update(|n| *n += 1),
+            |ui| {
+                ui.text(|| "Mail".into());
+                ui.text(|| "Unread".into());
+            },
+        );
+        let read = label.clone();
+        row.button_accessible_label(move || read.get().into());
+        let tokens = ui.tokens();
+        let read = enabled.clone();
+        row.style(move || Style {
+            enabled: Some(read.get()),
+            ..tokens.list_item_style()
+        });
+        let first = id(&ui, "Mail");
+        let second = id(&ui, "Unread");
+        layout(&mut ui, 320.);
+        let geometry = |ui: &Ui| {
+            let inner = ui.inner.borrow();
+            let a = inner.previous[&first];
+            let b = inner.previous[&second];
+            (a.x, b.x - a.x - a.width, inner.previous[&row.id].height)
+        };
+        assert_eq!(geometry(&ui), (10., 8., 36.));
+        selected.set(true);
+        enabled.set(false);
+        label.set("Inbox, selected");
+        let mut theme = DesignTokens::new();
+        theme.set("list-item/gap", 12.);
+        theme.set("list-item/inset", 14.);
+        theme.set("list-item/padding", 9.);
+        ui.set_tokens(theme).unwrap();
+        layout(&mut ui, 320.);
+        assert_eq!(geometry(&ui), (14., 12., 42.));
+        assert_eq!(id(&ui, "Inbox, selected"), row.id);
+        {
+            let inner = ui.inner.borrow();
+            let changes = &inner.outgoing;
+            assert!(changes.iter().all(|c| !matches!(c.op, 0 | 1)));
+            assert!(changes
+                .iter()
+                .any(|c| c.id == row.id && c.op == 41 && c.label == "Inbox, selected"));
+            assert_eq!(
+                changes
+                    .iter()
+                    .filter(|c| c.id == row.id && c.op == 35)
+                    .map(|c| c.checked)
+                    .collect::<Vec<_>>(),
+                [true]
+            );
+            assert_eq!(inner.nodes[&row.id].appearance.enabled, 0);
+        }
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, row.id, 0, Bytes::default(), 0) },
+            0
+        );
+        assert_eq!(clicks.get(), 0);
+        ui.set_tokens(DesignTokens::new()).unwrap();
+        layout(&mut ui, 320.);
+        assert_eq!(geometry(&ui), (10., 8., 36.));
+        assert_eq!(ui.inner.borrow().nodes[&row.id].appearance.enabled, 0);
+        assert!(ui
+            .inner
+            .borrow()
+            .outgoing
+            .iter()
+            .all(|c| !matches!(c.op, 0 | 1 | 35)));
+        enabled.set(true);
+        click(&mut ui, row.id);
+        assert_eq!(clicks.get(), 1);
+        assert!(selected.get());
     }
 
     #[test]
