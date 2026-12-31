@@ -122,6 +122,9 @@ enum { EIDOS_SET_BUTTON_FEEDBACK=50 };
 enum { EIDOS_SET_ACCELERATOR_KEY=51 };
 /* BUTTON and CONTENT_BUTTON accessibility hint in text. Empty clears it. */
 enum { EIDOS_SET_BUTTON_HINT=52 };
+/* Buttons, standalone text, labeled icons and images. text=value, label=hint. Each empty
+ * string clears that property. The accessible name stays independent. */
+enum { EIDOS_SET_ACCESSIBLE_DETAILS=53 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
 /* Complete appearance snapshot. Unset bits restore native defaults.

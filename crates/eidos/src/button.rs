@@ -71,6 +71,14 @@ pub struct ButtonFeedback {
     pub macos_hover_ms: u16,
 }
 
+#[track_caller]
+fn validate_template_key(key: &str) {
+    assert!(
+        !key.trim().is_empty() && !key.chars().any(char::is_control),
+        "a template icon needs a nonblank key without control characters"
+    );
+}
+
 impl Ui {
     /// Creates an icon with no separate accessibility stop.
     #[track_caller]
@@ -83,16 +91,40 @@ impl Ui {
     /// The key must contain non-whitespace text and no control characters.
     #[track_caller]
     pub fn template_icon(&mut self, key: impl Into<String>, fallback: Icon) -> Element {
+        self.labeled_template_icon(key, fallback, "")
+    }
+
+    /// Displays a template icon with an accessible name. An empty name makes it decorative.
+    #[track_caller]
+    pub fn labeled_template_icon(
+        &mut self,
+        key: impl Into<String>,
+        fallback: Icon,
+        label: impl Into<String>,
+    ) -> Element {
         let key = key.into();
-        assert!(
-            !key.trim().is_empty() && !key.chars().any(char::is_control),
-            "a template icon needs a nonblank key without control characters"
-        );
+        validate_template_key(&key);
         #[cfg(target_vendor = "apple")]
         let name = format!("{}:{key}", fallback.name());
         #[cfg(not(target_vendor = "apple"))]
         let name = fallback.name();
-        self.symbol(name, String::new())
+        self.symbol(name, label.into())
+    }
+
+    /// Requests an Apple host template without a semantic fallback.
+    /// An empty label makes the icon decorative. Check the key with
+    /// `EidosNativeRegistry.hasTemplateImage` before mounting. A missing image
+    /// triggers a native precondition failure.
+    #[cfg(target_vendor = "apple")]
+    #[track_caller]
+    pub fn required_template_icon(
+        &mut self,
+        key: impl Into<String>,
+        label: impl Into<String>,
+    ) -> Element {
+        let key = key.into();
+        validate_template_key(&key);
+        self.symbol(format!("required:{key}"), label.into())
     }
 
     /// Creates an icon with an accessible description.
@@ -413,6 +445,20 @@ mod tests {
             } else {
                 assert_eq!(icon.text, "search");
             }
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn required_template_icon_preserves_key_and_optional_name() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        for label in ["Status", ""] {
+            let icon = ui.required_template_icon("catalog:🔎", label);
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&icon.id];
+            assert_eq!(node.kind, ICON);
+            assert_eq!(node.text, "required:catalog:🔎");
+            assert_eq!(node.label, label);
         }
     }
 

@@ -65,6 +65,10 @@ public final class EidosNativeRegistry {
     }
   #endif
   public init() {}
+  public func hasTemplateImage(_ key: String) -> Bool {
+    precondition(Thread.isMainThread)
+    return templateImages[key] != nil
+  }
   public func register(_ name: String, version: UInt32, factory: @escaping Factory) {
     precondition(Thread.isMainThread)
     precondition(factories[name]?[version] == nil, "Duplicate native extension registration")

@@ -187,12 +187,29 @@ struct NativeHelp {
   var tip = ""
   var message = ""
   var buttonHint = ""
+  // An explicitly empty hint suppresses automatic tooltip help.
+  private var detailHint: String?
   #if !os(macOS)
     var interaction: UIToolTipInteraction?
   #endif
   mutating func apply(_ command: EidosCommand, to view: NativeView) {
     let target = (view as? NativeOTP)?.field ?? view
-    if command.op == 52 {
+    if command.op == 53 {
+      detailHint = string(command.label)
+      let value = string(command.text)
+      #if os(macOS)
+        // Keep the editable control value and button state independent of speech.
+        if let button = target as? NativeButton {
+          button.spokenValue = value.isEmpty ? nil : value
+        } else if let label = target as? NativeTextLabel {
+          label.spokenValue = value.isEmpty ? nil : value
+        } else if let image = target as? NativeSymbol {
+          image.spokenValue = value.isEmpty ? nil : value
+        }
+      #else
+        target.accessibilityValue = value.isEmpty ? nil : value
+      #endif
+    } else if command.op == 52 {
       guard target is NativeButton else { return }
       buttonHint = string(command.text)
     } else if command.op == 33 {
@@ -219,11 +236,14 @@ struct NativeHelp {
         target.accessibilityLabel = label
       #endif
     }
-    let hint = buttonHint.isEmpty
-      ? [message, tip].filter { !$0.isEmpty }.joined(separator: ". ") : buttonHint
+    let hint = detailHint ?? (buttonHint.isEmpty
+      ? [message, tip].filter { !$0.isEmpty }.joined(separator: ". ") : buttonHint)
     #if os(macOS)
-      target.setAccessibilityHelp(hint.isEmpty ? nil : hint)
-      (target as? NativeButton)?.cell?.setAccessibilityHelp(hint.isEmpty ? nil : hint)
+      let help = hint.isEmpty && detailHint == nil ? nil : hint
+      target.setAccessibilityHelp(help)
+      if target is NativeButton || detailHint != nil {
+        (target as? NSControl)?.cell?.setAccessibilityHelp(help)
+      }
     #else
       target.accessibilityHint = hint.isEmpty ? nil : hint
     #endif

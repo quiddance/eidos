@@ -79,6 +79,28 @@ import UIKit
       failures.append(line)
     }
   }
+  let registry = EidosNativeRegistry()
+  let key = "badge:connected"
+  require(!registry.hasTemplateImage(key))
+  #if os(macOS)
+  registry.registerTemplateImage(key, image: NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)!)
+  #else
+  registry.registerTemplateImage(key, image: UIImage(systemName: "circle.fill")!)
+  #endif
+  require(registry.hasTemplateImage(key))
+  require(!registry.hasTemplateImage("badge"))
+  let named = makeSymbol("required:" + key, label: "Connected", registry: registry)
+  let decoration = makeSymbol("required:" + key, label: "", registry: registry)
+  require(named.image === registry.templateImages[key])
+  require(decoration.image === registry.templateImages[key])
+  #if os(macOS)
+  require(named.isAccessibilityElement() && named.accessibilityLabel() == "Connected")
+  require(named.cell?.accessibilityLabel() == "Connected" && !named.acceptsFirstResponder)
+  require(!decoration.isAccessibilityElement() && decoration.cell?.isAccessibilityElement() == false)
+  #else
+  require(named.isAccessibilityElement && named.accessibilityLabel == "Connected")
+  require(!decoration.isAccessibilityElement)
+  #endif
   func settle() async { try? await Task.sleep(nanoseconds: 100_000_000) }
   func has(_ text: String) -> Bool {
     #if os(macOS)
@@ -95,7 +117,8 @@ import UIKit
   let text = host.views[children.first { host.kinds[$0] == 2 }!]!
   let search = host.views[host.kinds.first { $0.value == 16 && !children.contains($0.key) }!.key] as! NativeSymbol
   require(button.isEnabled && button.observe != nil)
-  require((host.views[host.kinds.first { $0.value == 3 }!.key] as! NativeButton).observe == nil)
+  let standard = host.views[host.kinds.first { $0.value == 3 }!.key] as! NativeButton
+  require(standard.observe == nil)
   require(icon.image != nil && search.image != nil && !icon.frame.intersects(text.frame))
   require(button.decoration?.bounds.size == button.bounds.size)
   func snapshot(_ index: Int) {
@@ -119,6 +142,21 @@ import UIKit
     let hint: String? = ["Review first", "Review again", "Create", nil][index]
     let name = index == 1 ? "New task" : "Add task"
     require(host.views[id] === button)
+    let detail = ["Ready", "Busy", "", ""][index]
+    let help = index == 0 ? "More" : ""
+    for view in [search as NativeView, standard] {
+      #if os(macOS)
+      let control = view as! NSControl
+      require(control.toolTip == "Pointer \(index)")
+      require((control.accessibilityValue() as? String ?? "") == detail)
+      require((control.cell?.accessibilityValue() as? String ?? "") == detail)
+      require((control.accessibilityHelp() ?? "") == help)
+      require((control.cell?.accessibilityHelp() ?? "") == help)
+      #else
+      require((view.accessibilityValue ?? "") == detail)
+      require((view.accessibilityHint ?? "") == help)
+      #endif
+    }
     #if os(macOS)
     require(button.toolTip == ["Add", "Create", "Create", nil][index])
     require(button.accessibilityLabel() == name)

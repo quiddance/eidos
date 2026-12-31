@@ -129,7 +129,7 @@ final class NativeButton extends Button {
 
   @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
     super.onInitializeAccessibilityNodeInfo(info);
-    info.setHintText(accessibilityHint);
+    if (info.getHintText() == null) info.setHintText(accessibilityHint);
     if (opensMenu()) info.setCanOpenPopup(true);
     if (role == SPLIT_PRIMARY || role == SPLIT_MENU)
       info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(

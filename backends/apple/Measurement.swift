@@ -4,7 +4,17 @@
 
   // Keep the native label cell for accessibility. Only the opt-in single line
   // bypasses the cell's horizontal padding, in both layout and drawing.
+  final class NativeTextLabelCell: NSTextFieldCell {
+    override func accessibilityValue() -> Any? {
+      (controlView as? NativeTextLabel)?.spokenValue ?? super.accessibilityValue()
+    }
+  }
+
   final class NativeTextLabel: NSTextField {
+    override class var cellClass: AnyClass? { get { NativeTextLabelCell.self } set {} }
+    var spokenValue: String?
+    override func accessibilityValue() -> String? { spokenValue ?? super.accessibilityValue() }
+
     var insetFree = false {
       didSet {
         guard insetFree != oldValue else { return }

@@ -249,6 +249,28 @@ impl Element {
         self.describe(52, String::new(), move || (read(), false, false));
     }
 
+    /// Binds the accessibility value and hint for a button, standalone text, labeled icon or image.
+    /// An empty string clears the corresponding property.
+    pub fn accessible_details(&self, read: impl Fn() -> (String, String) + 'static) {
+        if let Some(inner) = self.inner.upgrade() {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(
+                matches!(node.kind, 3 | CONTENT_BUTTON)
+                    || (node.kind == 2 && !node.decorative)
+                    || (node.kind == ICON && !node.decorative && !node.label.is_empty())
+                    || node.image.is_some(),
+                "expected a button, standalone text, labeled icon or image"
+            );
+        }
+        self.describe_pair(53, move || {
+            let (value, hint) = read();
+            (value, hint, false, false)
+        });
+    }
+
     /// Sets the shortcut description exposed to Windows UI Automation.
     /// An empty string clears it. This does not register a keyboard shortcut.
     pub fn windows_accelerator_key(&self, read: impl Fn() -> String + 'static) {
@@ -256,6 +278,13 @@ impl Element {
     }
 
     fn describe(&self, op: u32, label: String, read: impl Fn() -> (String, bool, bool) + 'static) {
+        self.describe_pair(op, move || {
+            let (text, checked, indexed) = read();
+            (text, label.clone(), checked, indexed)
+        });
+    }
+
+    fn describe_pair(&self, op: u32, read: impl Fn() -> (String, String, bool, bool) + 'static) {
         let weak = self.inner.clone();
         let id = self.id;
         let mut last = None;
@@ -265,7 +294,7 @@ impl Element {
                 return;
             }
             assert!(
-                !next.0.contains('\0'),
+                !next.0.contains('\0') && !next.1.contains('\0'),
                 "native help text cannot contain NUL"
             );
             let Some(inner) = weak.upgrade() else { return };
@@ -279,9 +308,9 @@ impl Element {
                 id,
                 kind,
                 text: next.0.as_bytes().to_vec(),
-                label: label.clone(),
-                checked: next.1,
-                index: u32::from(next.2),
+                label: next.1.clone(),
+                checked: next.2,
+                index: u32::from(next.3),
                 ..Default::default()
             });
             last = Some(next);
@@ -510,6 +539,82 @@ mod tests {
                 ["Review first".as_bytes(), "Review changes".as_bytes(), b""]
             );
         }
+    }
+
+    #[test]
+    fn accessible_details_retain_names_and_send_each_distinct_pair() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.button("Open", || {});
+        let content = ui.button_content("Details", || {}, |_| {});
+        let icon = ui.labeled_template_icon("status", Icon::Check, "Status");
+        let image = ui.image(
+            || Image {
+                source: ImageSource::from_static(&[0xff, 0xd8, 0xff]).unwrap(),
+                fit: ImageFit::Contain,
+                description: Some("Image".into()),
+            },
+            |_| {},
+        );
+        let details = signal(("Ready", "Open details"));
+        let text = ui.text(|| "OK".into());
+        text.text_accessible_label(|| "Connection".into());
+        let elements = [&plain, &content, &icon, &image, &text];
+        for element in elements {
+            let read = details.clone();
+            element.accessible_details(move || {
+                let (value, hint) = read.get();
+                (value.into(), hint.into())
+            });
+        }
+        details.set(("Résumé", "Open details"));
+        details.set(("Résumé", "Review"));
+        details.set(("Résumé", "Review"));
+        details.set(("Résumé", ""));
+        details.set(("", ""));
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&icon.id].label, "Status");
+        assert!(inner.pending.iter().any(|command| command.id == text.id
+            && command.op == 47
+            && command.text == b"Connection"));
+        assert_eq!(inner.nodes[&content.id].label, "Details");
+        assert_eq!(inner.nodes[&plain.id].text, "Open");
+        for element in elements {
+            let updates = inner
+                .pending
+                .iter()
+                .filter(|cmd| cmd.op == 53 && cmd.id == element.id)
+                .map(|cmd| {
+                    let view = cmd.view();
+                    assert_eq!(view.kind, inner.nodes[&element.id].kind);
+                    // The pending commands own both buffers for this entire iteration.
+                    unsafe {
+                        (
+                            std::slice::from_raw_parts(view.text.data, view.text.len),
+                            std::slice::from_raw_parts(view.label.data, view.label.len),
+                        )
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                updates,
+                [
+                    ("Ready", "Open details"),
+                    ("Résumé", "Open details"),
+                    ("Résumé", "Review"),
+                    ("Résumé", ""),
+                    ("", "")
+                ]
+                .map(|(v, h)| (v.as_bytes(), h.as_bytes()))
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "native help text cannot contain NUL")]
+    fn accessible_details_reject_invalid_hint() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.button("Open", || {})
+            .accessible_details(|| ("Ready".into(), "Bad\0hint".into()));
     }
 
     #[test]

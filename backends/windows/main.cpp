@@ -585,11 +585,17 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_REMOVE:
     remove(c.id);
     break;
+  case EIDOS_SET_ACCESSIBLE_DETAILS:
   case EIDOS_SET_BUTTON_HINT: {
     using AX = xaml::Automation::AutomationProperties;
-    auto &view = nodes.at(c.id).view;
-    if (c.text.len)
-      AX::SetHelpText(view, wide(c.text));
+    auto &node = nodes.at(c.id);
+    auto &view = node.view;
+    if (node.kind != EIDOS_UI_BUTTON && node.kind != EIDOS_UI_CONTENT_BUTTON)
+      view.IsTabStop(false);
+    // UI Automation exposes one help string. Prefer explicit help to the value.
+    auto help = c.op == EIDOS_SET_ACCESSIBLE_DETAILS && c.label.len ? c.label : c.text;
+    if (help.len)
+      AX::SetHelpText(view, wide(help));
     else
       view.ClearValue(AX::HelpTextProperty());
     break;

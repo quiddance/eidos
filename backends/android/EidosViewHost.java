@@ -938,7 +938,22 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 52) {
+      if (op == 53) {
+        // Override only the exposed node so clearing restores native state descriptions.
+        node.view.setAccessibilityDelegate(text.isEmpty() && label.isEmpty() ? null :
+            new View.AccessibilityDelegate() {
+              @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                  if (!text.isEmpty()) info.setStateDescription(text);
+                } else if (label.isEmpty() && !text.isEmpty()) {
+                  info.setHintText(text);
+                }
+                if (!label.isEmpty()) info.setHintText(label);
+              }
+            });
+        node.view.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+      } else if (op == 52) {
         ((NativeButton)node.view).accessibilityHint(text);
       } else if (op == 49) {
         node.placeholderColor = checked ? argb(index) : null;

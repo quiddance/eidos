@@ -78,6 +78,27 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
   return nullptr;
 }
 
+static controls::TextBlock findHeading(xaml::DependencyObject const &root) {
+  using Tree = xaml::Media::VisualTreeHelper;
+  if (auto text = root.try_as<controls::TextBlock>())
+    if (xaml::Automation::AutomationProperties::GetAutomationId(text) == L"details.heading")
+      return text;
+  for (int i = 0; i < Tree::GetChildrenCount(root); ++i)
+    if (auto text = findHeading(Tree::GetChild(root, i)))
+      return text;
+  return nullptr;
+}
+
+static void checkHeading(xaml::FrameworkElement const &root, wchar_t const *help, bool populated) {
+  using AX = xaml::Automation::AutomationProperties;
+  auto text = findHeading(root);
+  expect(text && text.Text() == L"Overview" && !text.IsTabStop(), "passive heading changed");
+  expect(AX::GetName(text) == (populated ? L"Overview, message available" : L"") &&
+             AX::GetHelpText(text) == help, "incorrect heading name or help");
+  expect(winrt::unbox_value<winrt::hstring>(controls::ToolTipService::GetToolTip(text)) ==
+             L"Summary", "heading tooltip changed");
+}
+
 static void checkAccelerator(controls::Button const &button, wchar_t const *hint) {
   expect(xaml::Automation::AutomationProperties::GetAcceleratorKey(button) == hint,
          "incorrect button accelerator hint");
@@ -284,6 +305,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     one.sizes = 0;
     expect(two.measure(180) == empty, "different initial heights");
     checkFill(one.root, true);
+    checkHeading(one.root, L"Ready", false);
     auto button = findButton(one.root);
     checkFeedback(button, true);
     checkAccelerator(button, L"Ctrl+R");
@@ -303,6 +325,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(overflow.left == 0 && overflow.right == 0, "wide surface overflows");
     wrapped = one.measure(180);
     checkFill(one.root, false);
+    checkHeading(one.root, L"Read message", true);
     expect(findButton(one.root) == button, "feedback replaced native button");
     expect(checkInk(button, true, 0x385a7ccc) == initialInk && button.Foreground() == initialInk,
            "enabling did not restore the updated foreground");
@@ -350,6 +373,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
            "missing size change on hide");
     one.snapshot("clear");
     one.measure(180);
+    checkHeading(one.root, L"", true);
     checkAccelerator(findButton(one.root), L"");
     checkAccelerator(findButton(two.root), L"Ctrl+R");
     one.snapshot(message);

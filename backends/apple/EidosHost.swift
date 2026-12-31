@@ -3,6 +3,9 @@ import Foundation
 #if os(macOS)
   import AppKit
   final class NativeButtonCell: NSButtonCell {
+    override func accessibilityValue() -> Any? {
+      (controlView as? NativeButton)?.spokenValue ?? super.accessibilityValue()
+    }
     override var isHighlighted: Bool {
       didSet { (controlView as? NativeButton)?.refreshState(pressed: isHighlighted) }
     }
@@ -35,6 +38,8 @@ import Foundation
     }
   }
   final class NativeButton: NSButton {
+    var spokenValue: String?
+    override func accessibilityValue() -> Any? { spokenValue ?? super.accessibilityValue() }
     var arrows: NativeArrows?
     override var acceptsFirstResponder: Bool { arrows == nil ? super.acceptsFirstResponder : isEnabled }
     override func keyDown(with event: NSEvent) {
@@ -1191,7 +1196,7 @@ public final class EidosHost: NSObject {
                                  duration: TimeInterval(command.parent) / 1000)
             }
           #endif
-        case 33, 34, 52:
+        case 33, 34, 52, 53:
           if let view = views[command.id] {
             help[command.id, default: NativeHelp()].apply(command, to: view)
           }

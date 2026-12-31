@@ -18,7 +18,18 @@ private final class ButtonContent: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func accessibilityChildren() -> [Any]? { [] }
 }
-typealias NativeSymbol = NSImageView
+final class NativeSymbolCell: NSImageCell {
+  override func accessibilityValue() -> Any? {
+    (controlView as? NativeSymbol)?.spokenValue ?? super.accessibilityValue()
+  }
+}
+
+class NativeSymbol: NSImageView {
+  override class var cellClass: AnyClass? { get { NativeSymbolCell.self } set {} }
+  var spokenValue: String?
+  override func accessibilityValue() -> Any? { spokenValue ?? super.accessibilityValue() }
+  override var acceptsFirstResponder: Bool { false }
+}
 
 private func hideDecorativeSymbol(_ view: NSImageView) {
   // AppKit may expose the image cell directly in the window's AX children.
@@ -58,9 +69,13 @@ func nativeSymbolName(_ name: String) -> String {
 func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = nil) -> NativeSymbol {
   let parts = name.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
   let symbol = nativeSymbolName(String(parts[0]))
-  let template = parts.count == 2 ? registry?.templateImages[String(parts[1])] : nil
+  let key = parts.count == 2 ? String(parts[1]) : ""
+  let template = registry?.templateImages[key]
+  if parts[0] == "required", template == nil {
+    preconditionFailure("Missing required template image: \(key)")
+  }
   #if os(macOS)
-    let view = NSImageView()
+    let view = NativeSymbol()
     view.image = template ?? NSImage(
       systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown
@@ -124,7 +139,10 @@ extension EidosHost {
     decorationOwners[id] = owner
     if kinds[id] == 2 { hideDecorativeText(id) }
     #if os(macOS)
-      if kinds[id] == 16, let symbol = views[id] as? NSImageView {
+      if let image = views[id] as? NativeImageView {
+        image.buttonDecoration = true
+        hideDecorativeSymbol(image)
+      } else if kinds[id] == 16, let symbol = views[id] as? NSImageView {
         hideDecorativeSymbol(symbol)
       } else {
         views[id]?.setAccessibilityElement(false)

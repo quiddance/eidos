@@ -93,7 +93,13 @@ fn inspect(ui: &mut Ui, available: Signal<bool>, open: impl FnMut() + 'static) {
 }
 ```
 
+When a substitute would change the meaning of an icon, call `registry.hasTemplateImage("status")` on the main thread after registration and before creating the host. If it returns false, handle the missing asset before mounting. Check every key the surface can use, including later states.
+
+On Apple targets, `ui.required_template_icon("status", "Sync status")` requires that exact registered image. A missing registration is a precondition failure. The registry checks the key only. Your app must verify that the image is correct. Inside `button_content`, use `ui.required_template_icon("status", "")` so the button owns the accessible name. Choose the artwork separately on other platforms.
+
 The image supplies the shape. The button supplies the tint unless the icon has its own foreground. On macOS, `macos_label_foreground` uses the system label color for a regular input, icon or content button. An explicit `foreground` wins.
+
+On macOS, bind `button_feedback` to `Some(ButtonFeedback { .. })` to show press feedback through the background fill and keep the artwork at full opacity. Without that binding, pressing dims the artwork to 70% opacity.
 
 Apple hosts dim disabled button content by default. Use `apple_preserve_disabled_content` when the surrounding UI already communicates that the action is unavailable. The button remains disabled for keyboard, pointer and accessibility actions.
 
@@ -341,6 +347,31 @@ fn review(ui: &mut Ui, title: Signal<String>, warning: Signal<String>,
 ```
 
 Return an empty string to clear the hint. The visible tooltip stays independent. On Apple platforms, clearing the hint restores the current tooltip as accessibility help. WinUI clears the local UI Automation HelpText value. Screen readers can omit hints, so show important warnings visibly too.
+
+### Give a status a name, value and help
+
+Use `accessible_details` to bind a pair of strings in the order `(value, hint)`. Keep the name stable as the status changes. For a passive symbol, use a labeled icon. For an action, put the name and details on the button and keep the artwork decorative.
+
+```rust
+use eidos::{Icon, Signal, Ui};
+
+fn status(ui: &mut Ui, state: Signal<String>) {
+    let mark = ui.labeled_template_icon("sync", Icon::Check, "Sync status");
+    mark.tooltip(|| "Last sync".into());
+    mark.accessible_details(move || (state.get(), String::new()));
+}
+
+fn action(ui: &mut Ui, state: Signal<String>, open: impl FnMut() + 'static) {
+    let button = ui.button_content("Sync status", open, |ui| {
+        ui.template_icon("sync", Icon::Check);
+    });
+    button.accessible_details(move || (state.get(), "Show sync history".into()));
+}
+```
+
+For a standalone font glyph, use `ui.text` and bind its name with `text_accessible_label`. For `ui.image`, supply the name in `Image::description`. You can also use `accessible_details` on a regular button or a labeled icon. Use one details binding per element. On buttons it replaces the need for `button_accessible_hint`.
+
+Apple exposes the value and hint separately. An empty hint keeps the tooltip visual only. WinUI HelpText and GTK description each take one string, so they use the hint when present and otherwise the value. If both facts matter on those platforms, supply the complete localized help string as the hint. Android 30 and later expose state and hint separately. Older Android versions use the same fallback as WinUI. Return two empty strings to clear the details.
 
 ### Shortcut hints for Windows screen readers
 

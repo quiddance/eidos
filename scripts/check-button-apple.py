@@ -41,13 +41,24 @@ fn app() -> Ui {
     button.tooltip(move || ["Add", "Create", "Create", ""][tip.get() as usize].into());
     let name = count.clone();
     button.button_accessible_label(move || if name.get() == 1 { "New task" } else { "Add task" }.into());
+    let details = count.clone();
     let state = button.button_state();
     ui.text(move || {
         let s = state.get();
         format!("count={} pressed={} disabled={}", count.get(), s.pressed, s.disabled)
     });
-    ui.labeled_icon(Icon::Search, "Search");
-    ui.button("Standard", || {});
+    let search = ui.labeled_icon(Icon::Search, "Search");
+    let standard = ui.button("Standard", || {});
+    for item in [&search, &standard] {
+        let detail = details.clone();
+        item.accessible_details(move || match detail.get() {
+            0 => ("Ready".into(), "More".into()),
+            1 => ("Busy".into(), String::new()),
+            _ => (String::new(), String::new()),
+        });
+        let tip = details.clone();
+        item.tooltip(move || format!("Pointer {}", tip.get()));
+    }
     ui
 }
 eidos::app!(app);

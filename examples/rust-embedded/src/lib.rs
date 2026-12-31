@@ -40,6 +40,17 @@ fn details(title: &'static str) -> Ui {
                     });
                 }
                 let heading = ui.text(move || title.to_owned());
+                #[cfg(target_os = "windows")]
+                {
+                    let detail = message.clone();
+                    heading.automation_id("details.heading");
+                    heading.tooltip(|| "Summary".into());
+                    heading.accessible_details(move || detail.with(|text| match text.as_str() {
+                        "" => ("Ready".into(), String::new()),
+                        "clear" => Default::default(),
+                        _ => ("Available".into(), "Read message".into()),
+                    }));
+                }
                 heading.style(|| style! {
                     inset_free_text:true, character_ellipsis:true, align_self:Align::Start
                 });
