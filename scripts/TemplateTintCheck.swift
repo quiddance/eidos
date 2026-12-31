@@ -4,6 +4,21 @@ import AppKit
 @main
 enum TemplateTintCheck {
   static func main() {
+    typealias Placement = IsolatedInputLayout.Placement
+    var last: Placement?
+    for width: CGFloat in [360, 276, 330, 276] {
+      let bounds = CGRect(x: 0, y: 0, width: width, height: 40)
+      var logical = CGRect(x: 30, y: 8, width: width - 160, height: 24)
+      let next = Placement.resolve(logical, outset: 2, bounds: bounds)!
+      precondition(next != last && next.frame == CGRect(x: 28, y: 8, width: width - 156, height: 24))
+      last = next
+      logical.origin.x += 1
+      precondition(Placement.resolve(logical, outset: 2, bounds: bounds)!.frame == next.frame.offsetBy(dx: 1, dy: 0))
+      logical.origin.x = 1
+      precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == nil)
+      logical.size.width = 0
+      precondition(Placement.resolve(logical, outset: 0, bounds: bounds) == nil)
+    }
     typealias Probe = EidosTemplateProbe
     precondition(Probe.uniqueTarget(nil, in: [1: "glyph"]) == nil)
     precondition(Probe.uniqueTarget("glyph", in: [1: "glyph", 2: "glyph"]) == nil)

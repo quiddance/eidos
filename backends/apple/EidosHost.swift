@@ -352,6 +352,7 @@ public final class EidosHost: NSObject {
   let app: OpaquePointer
   #if os(macOS) && EIDOS_COMPOSITION_PROBE
     weak var templateProbe: EidosTemplateProbe?
+    weak var inputProbe: IsolatedInputLayout?
   #endif
   #if os(macOS)
     public let root: NativeView = HostRootView()
@@ -394,6 +395,7 @@ public final class EidosHost: NSObject {
   private func updateWindowAppearance() {
     #if os(macOS) && EIDOS_COMPOSITION_PROBE
       templateProbe?.schedule()
+      inputProbe?.schedule()
     #endif
     guard managesWindows, let window = root.window else { return }
     #if os(macOS)
@@ -1549,6 +1551,9 @@ public final class EidosHost: NSObject {
             views[frame.id]?.frame = rect
           }
         #else
+          #if EIDOS_COMPOSITION_PROBE
+            if let isolated = inputProbe?.field, views[frame.id] === isolated { continue }
+          #endif
           if let field = views[frame.id] as? NativeInput, field.editorOutset > 0, rect.width > 0 {
             rect = rect.insetBy(dx: -field.editorOutset, dy: 0)
           }
@@ -1566,6 +1571,7 @@ public final class EidosHost: NSObject {
     overlays.layout()
     #if os(macOS) && EIDOS_COMPOSITION_PROBE
       templateProbe?.schedule()
+      inputProbe?.schedule()
     #endif
   }
   func reportViewports() -> Bool {

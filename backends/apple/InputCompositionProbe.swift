@@ -2,18 +2,78 @@
 import AppKit
 import SwiftUI
 
-/// One static comparison, with a fresh host already laid out at its final size.
+final class IsolatedInputLayout: ObservableObject {
+  struct Placement: Equatable {
+    let frame: CGRect
+    let bounds: CGRect
+
+    static func resolve(_ logical: CGRect, outset: CGFloat, bounds: CGRect) -> Placement? {
+      guard logical.size.width > 0, logical.size.height > 0 else { return nil }
+      let frame = logical.insetBy(dx: -outset, dy: 0)
+      guard bounds.contains(frame) else { return nil }
+      return Placement(frame: frame, bounds: bounds)
+    }
+  }
+
+  @Published private(set) var placement: Placement
+  private weak var host: EidosHost?
+  private weak var parent: NSView?
+  weak var field: NativeInput?
+  private let id: UInt32
+  private var pending = false
+
+  init(host: EidosHost, id: UInt32, field: NativeInput, frame: CGRect) {
+    self.host = host
+    self.id = id
+    self.field = field
+    parent = field.superview
+    placement = Placement(frame: frame, bounds: host.root.bounds)
+  }
+
+  func schedule() {
+    guard !pending else { return }
+    pending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.pending = false
+      if let next = self.expected, next != self.placement { self.placement = next }
+    }
+  }
+
+  var expected: Placement? {
+    guard let host, !host.closed, host.inputProbe === self,
+          let field, host.views[id] === field, field.plainInsets != nil,
+          let window = host.root.window, field.window === window,
+          !field.isDescendant(of: host.root), !field.isHiddenOrHasHiddenAncestor,
+          let parent, parent === host.root || parent.isDescendant(of: host.root),
+          !parent.isHiddenOrHasHiddenAncestor, let layout = host.frames[id],
+          layout.width > 0, layout.height > 0 else { return nil }
+    var ancestor: NSView? = parent
+    while let view = ancestor, view !== host.root {
+      guard view.alphaValue == 1, view.frameRotation == 0,
+            view.boundsRotation == 0 else { return nil }
+      ancestor = view.superview
+    }
+    // Rust frames are absolute. The real editor extends beyond its logical content.
+    let logical = CGRect(x: CGFloat(layout.x), y: CGFloat(layout.y),
+                       width: CGFloat(layout.width), height: CGFloat(layout.height))
+    return Placement.resolve(logical, outset: field.editorOutset, bounds: host.root.bounds)
+  }
+}
+
+/// One comparison with a fresh, already laid out host. Tracking is geometry-only.
 /// Prepare once in the fixture owner before mounting either representable.
 @MainActor
 public struct EidosIsolatedInput: View {
   private let host: EidosHost
   private let field: NativeInput
   private let id: UInt32
-  private let originalBounds: CGRect
+  @ObservedObject private var layout: IsolatedInputLayout
+  private let tracksLayout: Bool
   public let originalFrame: CGRect
 
-  public init?(host: EidosHost, automationID: String) {
-    guard !host.closed, host.root.window == nil, !host.root.bounds.isEmpty,
+  public init?(host: EidosHost, automationID: String, tracksLayout: Bool = false) {
+    guard !host.closed, (!tracksLayout || host.inputProbe == nil), host.root.window == nil, !host.root.bounds.isEmpty,
           !automationID.isEmpty else { return nil }
     let matches = host.views.filter { $0.value.accessibilityIdentifier() == automationID }
     guard matches.count == 1, let (id, view) = matches.first, host.kinds[id] == 4,
@@ -32,27 +92,46 @@ public struct EidosIsolatedInput: View {
     self.host = host
     self.field = field
     self.id = id
-    originalBounds = host.root.bounds
+    self.tracksLayout = tracksLayout
+    let layout = IsolatedInputLayout(host: host, id: id, field: field, frame: frame)
+    _layout = ObservedObject(wrappedValue: layout)
+    if tracksLayout { host.inputProbe = layout }
     originalFrame = frame
     // Keep the actual native cell, font, value and delegate. No second editor.
     field.removeFromSuperview()
+  }
+
+  public var currentFrame: CGRect { layout.placement.frame }
+
+  /// UTF-16 selection of the active editor, excluding marked text.
+  public var activeSelection: NSRange? {
+    guard isAligned, let editor = field.currentEditor() as? NSTextView,
+          field.window?.firstResponder === editor, !editor.hasMarkedText() else { return nil }
+    return editor.selectedRange()
+  }
+
+  /// Queue a fresh placement after the fixture changes the external root bounds.
+  public func refresh() {
+    if tracksLayout { layout.schedule() }
   }
 
   /// Reject a capture if SwiftUI changed the field geometry or host identity.
   public var isAligned: Bool {
     guard !host.closed, host.views[id] === field, let window = host.root.window,
           field.window === window, !field.isDescendant(of: host.root),
-          !field.isHiddenOrHasHiddenAncestor, host.root.bounds == originalBounds else { return false }
-    return field.convert(field.bounds, to: host.root) == originalFrame
+          !field.isHiddenOrHasHiddenAncestor, host.root.bounds == layout.placement.bounds
+    else { return false }
+    if tracksLayout && layout.expected != layout.placement { return false }
+    return field.convert(field.bounds, to: host.root) == currentFrame
   }
 
   public var body: some View {
     GeometryReader { geometry in
-      let x = originalFrame.midX - originalBounds.minX
+      let x = currentFrame.midX - layout.placement.bounds.minX
       InputSurface(field: field)
-        .frame(width: originalFrame.width, height: originalFrame.height)
+        .frame(width: currentFrame.width, height: currentFrame.height)
         .position(x: direction == .rightToLeft ? geometry.size.width - x : x,
-                  y: originalFrame.midY - originalBounds.minY)
+                  y: currentFrame.midY - layout.placement.bounds.minY)
     }
   }
 
