@@ -4,15 +4,39 @@ import SwiftUI
 
 @MainActor
 public struct EidosTemplateOverlay: View {
-  @ObservedObject private var probe: EidosTemplateProbe
+  public enum Partition {
+    case all, only(String), excluding(String)
 
-  public init(probe: EidosTemplateProbe) {
+    func membership(in symbols: [UInt32: String]) -> (UInt32) -> Bool {
+      switch self {
+      case .all: return { _ in true }
+      case .only(let name):
+        let target = EidosTemplateProbe.uniqueTarget(name, in: symbols)
+        return { $0 == target }
+      case .excluding(let name):
+        let target = EidosTemplateProbe.uniqueTarget(name, in: symbols)
+        return { $0 != target }
+      }
+    }
+  }
+
+  @ObservedObject private var probe: EidosTemplateProbe
+  private let partition: Partition
+
+  public init(probe: EidosTemplateProbe, partition: Partition = .all) {
     self.probe = probe
+    self.partition = partition
+  }
+
+  private var items: [EidosTemplateProbe.Item] {
+    if case .all = partition { return probe.items }
+    let includes = partition.membership(in: probe.symbols)
+    return probe.items.filter { includes($0.id) }
   }
 
   public var body: some View {
     GeometryReader { _ in
-      ForEach(probe.items) { item in
+      ForEach(items) { item in
         TemplateMirror(probe: probe, item: item)
           .frame(width: item.frame.width, height: item.frame.height)
           .position(x: item.frame.midX, y: item.frame.midY)

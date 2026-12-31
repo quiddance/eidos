@@ -48,6 +48,7 @@ public final class EidosTemplateProbe: ObservableObject {
   }
 
   @Published private(set) var items: [Item] = []
+  private(set) var symbols: [UInt32: String] = [:]
   private weak var host: EidosHost?
   private let mirrors = NSMapTable<NSNumber, NSImageView>.strongToWeakObjects()
   private var pending = false
@@ -112,11 +113,12 @@ public final class EidosTemplateProbe: ObservableObject {
   public func refresh() {
     precondition(Thread.isMainThread)
     guard let host, !host.closed else { return }
-    let target = tintID.flatMap { identifier in
-      Self.uniqueTarget(identifier, in: host.views.compactMapValues {
-        ($0 as? NativeSymbol)?.accessibilityIdentifier()
-      })
+    let identifiers = host.views.compactMapValues {
+      ($0 as? NativeSymbol)?.accessibilityIdentifier()
     }
+    let changed = symbols != identifiers
+    symbols = identifiers
+    let target = Self.uniqueTarget(tintID, in: symbols)
     let next = host.root.window == nil ? [] : host.views.keys.sorted().compactMap {
       item(host, $0, target: target)
     }
@@ -125,7 +127,7 @@ public final class EidosTemplateProbe: ObservableObject {
       (host.views[old.id] as? NativeSymbol)?.projectsTemplate = false
       mirrors.object(forKey: NSNumber(value: old.id))?.isHidden = true
     }
-    if next != items { items = next }
+    if changed || next != items { items = next }
     for entry in next {
       if let mirror = mirrors.object(forKey: NSNumber(value: entry.id)) {
         mount(entry.id, view: mirror)
@@ -163,6 +165,7 @@ public final class EidosTemplateProbe: ObservableObject {
     restore()
     host?.templateProbe = nil
     host = nil
+    symbols = [:]
     if !items.isEmpty { items = [] }
   }
 }

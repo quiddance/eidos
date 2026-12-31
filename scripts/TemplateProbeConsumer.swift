@@ -45,3 +45,12 @@ func semanticCapture(host: EidosHost, iconID: String, inputID: String,
   precondition(probe.swiftUIPrimaryCount == 0)
   return (probe, field)
 }
+
+@MainActor
+func orderedCapture<Surface: View>(_ surface: Surface, input: EidosIsolatedInput,
+                                   probe: EidosTemplateProbe, iconID: String) -> some View {
+  surface
+    .overlay { EidosTemplateOverlay(probe: probe, partition: .only(iconID)) }
+    .overlay { input }
+    .overlay { EidosTemplateOverlay(probe: probe, partition: .excluding(iconID)) }
+}
