@@ -198,6 +198,12 @@ import Foundation
     override func hitTest(_ point: NSPoint) -> NSView? { ignoresPointer ? nil : super.hitTest(point) }
   }
   final class NativeInput: NSTextField {
+    #if EIDOS_COMPOSITION_PROBE
+      var alignsToPhysicalFrame = false
+      override var alignmentRectInsets: NSEdgeInsets {
+        alignsToPhysicalFrame ? NSEdgeInsets() : super.alignmentRectInsets
+      }
+    #endif
     override class var cellClass: AnyClass? {
       get { NativeInputCell.self }
       set {}

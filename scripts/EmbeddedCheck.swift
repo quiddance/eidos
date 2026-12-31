@@ -161,7 +161,13 @@ MainActor.assumeIsolated {
   let rect = original.convert(original.bounds, to: fixture.root)
   precondition(EidosIsolatedInput(host: fixture, automationID: "missing") == nil)
   precondition(EidosIsolatedInput(host: fixture, automationID: "decorative.search") == nil)
+  let ordinary = input("ordinary", in: fixture.root)!
+  let ordinaryAlignment = ordinary.alignmentRect(forFrame: ordinary.frame)
   let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned", tracksLayout: true)!
+  // SwiftUI positions the alignment rect. The probe already supplies the full native frame.
+  precondition(original.alignmentRect(forFrame: rect) == rect)
+  precondition(original.frame(forAlignmentRect: rect) == rect)
+  precondition(ordinary.alignmentRect(forFrame: ordinary.frame) == ordinaryAlignment)
   precondition(isolated.originalFrame == rect && !isolated.isAligned)
   precondition(original.superview == nil && input("ordinary", in: fixture.root) != nil)
   precondition(EidosIsolatedInput(host: fixture, automationID: "aligned") == nil)
