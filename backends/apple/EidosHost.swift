@@ -1183,7 +1183,19 @@ public final class EidosHost: NSObject {
           }
         case 37:
           navigation.register(command.id, self)
-        case 51: break // WinUI accelerator metadata
+        case 51, 55: break // WinUI-only metadata
+        case 54:
+          guard kinds[command.id] == 2, (1...6).contains(command.index) else { break }
+          #if os(macOS)
+            #if compiler(>=6.2)
+              if #available(macOS 26.0, *), let field = views[command.id] as? NativeTextLabel {
+                field.setAccessibilityRole(.headingRole)
+                field.cell?.setAccessibilityRole(.headingRole)
+              }
+            #endif
+          #else
+            (views[command.id] as? UILabel)?.accessibilityTraits.insert(.header)
+          #endif
         case 50:
           #if os(macOS)
             if let button = views[command.id] as? NativeButton {

@@ -563,7 +563,11 @@ static void create(EidosHost *h, const EidosCommand *c) {
     appearance(n, &(EidosAppearance){0});
     break;
   case EIDOS_UI_TEXT:
-    n->widget = gtk_label_new(value);
+    // GTK roles must be set before the accessibility context is realized.
+    n->widget = c->index >= 1 && c->index <= 6
+        ? g_object_new(GTK_TYPE_LABEL, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING,
+                       "label", value, NULL)
+        : gtk_label_new(value);
     gtk_label_set_xalign(GTK_LABEL(n->widget), 0.f);
     gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
     break;
@@ -1177,6 +1181,14 @@ static void flush(EidosHost *h) {
         else
           gtk_widget_unset_state_flags(n->widget, GTK_STATE_FLAG_SELECTED);
         gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_SELECTED, !!c->checked, -1);
+        continue;
+      }
+      if (c->op == EIDOS_SET_HEADING) {
+        GtkAccessible *target = GTK_ACCESSIBLE(n->widget);
+        if (!gtk_widget_get_realized(n->widget) &&
+            gtk_accessible_get_accessible_role(target) != GTK_ACCESSIBLE_ROLE_HEADING)
+          g_object_set(n->widget, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING, NULL);
+        gtk_accessible_update_property(target, GTK_ACCESSIBLE_PROPERTY_LEVEL, (int)c->index, -1);
         continue;
       }
       if (c->op == EIDOS_SET_BUTTON_HINT || c->op == EIDOS_SET_ACCESSIBLE_DETAILS) {

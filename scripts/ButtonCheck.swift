@@ -138,7 +138,27 @@ import UIKit
     try! image.write(to: status.appendingPathComponent("\(index).png"))
     #endif
   }
+  let headingID = host.kinds.first { $0.value == 2 && !children.contains($0.key) }!.key
+  let heading = host.views[headingID]!
   func checkHelp(_ index: Int) {
+    require(host.views[headingID] === heading)
+    #if os(macOS)
+    let field = heading as! NSTextField
+    require(field.accessibilityLabel() == "Status \(index)")
+    require(field.cell?.accessibilityLabel() == "Status \(index)")
+    require(field.accessibilityValue() == "Available")
+    require(field.cell?.accessibilityValue() as? String == "Available")
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *) {
+      require(field.accessibilityRole() == .headingRole)
+      require(field.cell?.accessibilityRole() == .headingRole)
+    }
+    #endif
+    #else
+    require(heading.accessibilityTraits.contains(.header))
+    require(heading.accessibilityLabel == "Status \(index)")
+    require(heading.accessibilityValue == "Available")
+    #endif
     let hint: String? = ["Review first", "Review again", "Create", nil][index]
     let name = index == 1 ? "New task" : "Add task"
     require(host.views[id] === button)

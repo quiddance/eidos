@@ -618,6 +618,16 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_PLAIN_INPUT:
     eidos_appearance::plainInput(nodes.at(c.id), c.index);
     break;
+  case EIDOS_SET_HEADING:
+    xaml::Automation::AutomationProperties::SetHeadingLevel(
+        nodes.at(c.id).view, static_cast<xaml::Automation::Peers::AutomationHeadingLevel>(c.index));
+    break;
+  case EIDOS_DISABLE_TEXT_SCALING: {
+    auto &node = nodes.at(c.id);
+    node.view.as<controls::TextBlock>().IsTextScaleFactorEnabled(false);
+    node.measuredEpoch = 0;
+    break;
+  }
   case EIDOS_DECORATIVE_TEXT: {
     auto &node = nodes.at(c.id);
     node.decorativeText = true;

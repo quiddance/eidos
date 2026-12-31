@@ -93,6 +93,9 @@ static void checkHeading(xaml::FrameworkElement const &root, wchar_t const *help
   using AX = xaml::Automation::AutomationProperties;
   auto text = findHeading(root);
   expect(text && text.Text() == L"Overview" && !text.IsTabStop(), "passive heading changed");
+  expect(text.IsTextScaleFactorEnabled() &&
+             AX::GetHeadingLevel(text) == xaml::Automation::Peers::AutomationHeadingLevel::Level2,
+         "heading semantics or default scaling changed");
   expect(AX::GetName(text) == (populated ? L"Overview, message available" : L"") &&
              AX::GetHelpText(text) == help, "incorrect heading name or help");
   expect(winrt::unbox_value<winrt::hstring>(controls::ToolTipService::GetToolTip(text)) ==
@@ -124,6 +127,9 @@ static xaml::Media::SolidColorBrush checkInk(controls::Button const &button, boo
 static winrt::Windows::UI::Color labelInk(controls::Button const &button) {
   auto content = button.Content().as<controls::Canvas>();
   auto label = content.Children().GetAt(0).as<controls::TextBlock>();
+  auto glyph = content.Children().GetAt(1).as<controls::TextBlock>();
+  expect(label.IsTextScaleFactorEnabled() && !glyph.IsTextScaleFactorEnabled(),
+         "fixed glyph scaling must be local to that glyph");
   return label.Foreground().as<xaml::Media::SolidColorBrush>().Color();
 }
 

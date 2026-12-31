@@ -43,10 +43,14 @@ fn app() -> Ui {
     button.button_accessible_label(move || if name.get() == 1 { "New task" } else { "Add task" }.into());
     let details = count.clone();
     let state = button.button_state();
-    ui.text(move || {
+    let label = ui.text(move || {
         let s = state.get();
         format!("count={} pressed={} disabled={}", count.get(), s.pressed, s.disabled)
     });
+    label.accessibility_heading(2);
+    let name = details.clone();
+    label.text_accessible_label(move || format!("Status {}", name.get()));
+    label.accessible_details(|| ("Available".into(), String::new()));
     let search = ui.labeled_icon(Icon::Search, "Search");
     let standard = ui.button("Standard", || {});
     for item in [&search, &standard] {

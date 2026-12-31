@@ -117,9 +117,22 @@ glyph.style(|| eidos::style! {
 });
 ```
 
+If a WinUI icon font must fit a fixed slot, call `glyph.windows_disable_text_scaling()` when you create the glyph. This turns off `TextBlock.IsTextScaleFactorEnabled` for that element only. It works on `ui.text` and `ui.decorative_text`. Leave scaling enabled for words and numbers so they follow the reader’s text size setting. Other hosts ignore this call.
+
 Package your font with the application and use its family name and code point. This example uses a WinUI package URI. Inside `button_content`, ordinary `ui.text` is already decorative. Put the accessible name, tooltip and activation callback on the button. Keep meaningful text, such as a match count, accessible with `ui.text`.
 
 For a floating action on Apple platforms, try `style! { apple::glass: true }`. See [materials and effects](platform-design.md#materials-and-effects) for availability, fallbacks and when to use this style.
+
+### Section headings
+
+Mark a standalone text label as a heading when you create it. Choose a level from 1 to 6 to reflect the section’s place in the document. The heading keeps its font, visible text and accessible name.
+
+```rust
+let heading = ui.text(|| "Notifications".into());
+heading.accessibility_heading(2);
+```
+
+WinUI and GTK expose the level. GTK needs the role before the label is realized, so set it in the builder. AppKit on macOS 26 and later, UIKit and Android 9 and later expose a heading without a numeric level. Earlier macOS and Android versions keep the ordinary text role. Decorative text and button children cannot be headings.
 
 ## Fields and validation
 

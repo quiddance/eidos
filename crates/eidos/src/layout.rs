@@ -1288,6 +1288,75 @@ mod tests {
     }
 
     #[test]
+    fn heading_and_scaling_are_opt_in_and_remeasure_retained_text() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let label = ui.text(|| "Section".into());
+        let glyph = ui.decorative_text(|| "◆".into());
+        ui.text(|| "Body".into());
+        label.accessibility_heading(1);
+        glyph.windows_disable_text_scaling();
+        drain(&mut ui);
+        {
+            let inner = ui.inner.borrow();
+            let options = inner
+                .outgoing
+                .iter()
+                .filter(|c| matches!(c.op, 54 | 55))
+                .map(|c| (c.id, c.kind, c.op, c.index))
+                .collect::<Vec<_>>();
+            assert_eq!(options, [(label.id, 2, 54, 1), (glyph.id, 2, 55, 0)]);
+            assert!(inner
+                .outgoing
+                .iter()
+                .any(|c| c.id == label.id && c.op == 0 && c.index == 1));
+        }
+        intrinsic(&mut ui, 200., &metrics);
+        for (op, index) in [(54, 6), (55, 0)] {
+            let before = metrics.calls.get();
+            if op == 54 {
+                label.accessibility_heading(6);
+            } else {
+                label.windows_disable_text_scaling();
+            }
+            drain(&mut ui);
+            intrinsic(&mut ui, 200., &metrics);
+            assert_eq!(metrics.calls.get() > before, op == 55);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.id, c.kind, c.op, c.index), (label.id, 2, op, index));
+        }
+    }
+
+    #[test]
+    fn headings_reject_invalid_levels_and_decorations() {
+        for level in [0, 7, 255] {
+            assert!(std::panic::catch_unwind(|| {
+                fixture()
+                    .text(|| "Title".into())
+                    .accessibility_heading(level);
+            })
+            .is_err());
+        }
+        assert!(std::panic::catch_unwind(|| {
+            fixture()
+                .decorative_text(|| "◆".into())
+                .accessibility_heading(1);
+        })
+        .is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected ui.text")]
+    fn scaling_rejects_non_text_controls() {
+        fixture()
+            .button("Open", || {})
+            .windows_disable_text_scaling();
+    }
+
+    #[test]
     fn inset_free_labels_remeasure_on_mode_changes_and_keep_identity() {
         let mut ui = fixture();
         let metrics = Metrics::default();

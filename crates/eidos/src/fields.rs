@@ -212,6 +212,54 @@ impl Element {
         });
     }
 
+    /// Mark standalone [Ui::text] as a heading at level 1 through 6.
+    pub fn accessibility_heading(&self, level: u8) {
+        assert!(
+            (1..=6).contains(&level),
+            "heading level must be 1 through 6"
+        );
+        self.configure_text(54, u32::from(level), false);
+    }
+
+    /// Opt out of Windows text scaling for [Ui::text] or [Ui::decorative_text].
+    pub fn windows_disable_text_scaling(&self) {
+        self.configure_text(55, 0, true);
+    }
+
+    fn configure_text(&self, op: u32, index: u32, allow_decorative: bool) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 2, "expected ui.text");
+        assert!(
+            allow_decorative || !node.decorative,
+            "expected standalone ui.text"
+        );
+        if op == 55 {
+            let layout = node.layout;
+            inner.tree.mark_dirty(layout).unwrap();
+        } else if let Some(create) = inner
+            .pending
+            .iter_mut()
+            .rev()
+            .find(|c| c.id == self.id && c.op == 0)
+        {
+            // GTK needs the role before attaching the label to a realized tree.
+            create.index = index;
+        }
+        inner.pending.push(OwnedCommand {
+            op,
+            id: self.id,
+            kind: 2,
+            index,
+            ..Default::default()
+        });
+    }
+
     /// Bind a spoken name to [Ui::text] independently of its visible text.
     /// Return an empty string to restore the platform default.
     pub fn text_accessible_label(&self, read: impl Fn() -> String + 'static) {

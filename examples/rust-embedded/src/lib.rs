@@ -43,6 +43,7 @@ fn details(title: &'static str) -> Ui {
                 #[cfg(target_os = "windows")]
                 {
                     let detail = message.clone();
+                    heading.accessibility_heading(2);
                     heading.automation_id("details.heading");
                     heading.tooltip(|| "Summary".into());
                     heading.accessible_details(move || detail.with(|text| match text.as_str() {
@@ -74,6 +75,7 @@ fn details(title: &'static str) -> Ui {
                 let button = {
                     let button = ui.button_content("Refresh", refresh, |ui| {
                         ui.text(|| "Refresh".into());
+                        ui.decorative_text(|| "↻".into()).windows_disable_text_scaling();
                     });
                     button.style(move || {
                         let enabled = ready.get();
