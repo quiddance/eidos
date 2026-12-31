@@ -108,3 +108,16 @@ surface
 ```
 
 For a control with the same number of layers, put the input first, followed by the two template partitions in the same order. Create a fresh fixture per ordering. Each template must appear in exactly one overlay. Keep checking the total mounted count, tint overrides, field geometry and selection. A clipped template stays absent from both partitions. If you need to test the effect of field color, keep the ordering fixed and change only `usesControlTextColor`.
+
+### Observe the initial focus request
+
+When a snapshot requests focus before mounting, prepare the tracked field in the same main-thread turn. Pass `waitForInitialFocus: true` alongside `tracksLayout: true`. This holds only an existing request for that field until both siblings share an active key window. It never creates a request, activates a window or retries a refused attempt. Keep the original deadline and editor checks.
+
+Read `isolated.focusDiagnostics` just after preparation, after attachment, after activation and at capture or timeout. It reports flags and state names without text, identifiers or selection ranges.
+
+- `initial=armed` means the probe found the original pending request. An initial `idle` means there was no matching request to hold.
+- `waitedAttachment` and `waitedActivation` show which conditions delayed delivery. Check `root`, `field`, `same`, `key` and `active` for current readiness.
+- `accepted` records editor ownership immediately after the attempt. If `editor=false` later, the field lost the editor. A `refused` attempt never acquired it.
+- `cancelled=true` indicates invalidation, for example a replacement request, detach, loss of activation, or a conflicting editor.
+
+Use the regular host to qualify keyboard routing, accessibility and real input methods.

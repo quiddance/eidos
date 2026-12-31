@@ -9,6 +9,9 @@ final class NativeFocus {
   private weak var host: EidosHost?
   private var owners: [ObjectIdentifier: UInt32] = [:]
   private var pending: (id: UInt32, selectAll: Bool)?
+  #if os(macOS) && EIDOS_COMPOSITION_PROBE
+  var pendingTarget: UInt32? { pending?.id }
+  #endif
   private var queued = false
   private var dirty = false
   private var last: [UInt32] = []
@@ -46,7 +49,12 @@ final class NativeFocus {
   func added(_ id: UInt32, _ view: NativeView) { owners[ObjectIdentifier(view)] = id; refresh() }
   func removed(_ id: UInt32, _ view: NativeView) {
     owners.removeValue(forKey: ObjectIdentifier(view))
-    if pending?.id == id { pending = nil }
+    if pending?.id == id {
+      #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      if host?.inputProbe?.field === view { host?.inputProbe?.cancelInitialFocus() }
+      #endif
+      pending = nil
+    }
     if customInput == id { customInput = 0 }
     refresh()
   }
@@ -55,6 +63,9 @@ final class NativeFocus {
     refresh()
   }
   private func notified(_ note: Notification) {
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+    host?.inputProbe?.resigned(note)
+    #endif
     if let view = note.object as? NativeView, owner(view) != 0 {
       #if os(macOS)
       if note.name == NSControl.textDidBeginEditingNotification { inputView = view }
@@ -83,10 +94,30 @@ final class NativeFocus {
     refresh()
   }
   func command(_ command: EidosCommand) {
-    if command.op == 13 { pending = (command.id, command.index == 1) }
+    if command.op == 13 {
+      #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      host?.inputProbe?.cancelInitialFocus()
+      #endif
+      pending = (command.id, command.index == 1)
+    }
     refresh()
   }
   func hidden(_ view: NativeView) {
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+    if let host, let pending, let probe = host.inputProbe, let field = probe.field,
+       host.views[pending.id] === field {
+      // The projected editor no longer descends from its logical parent.
+      var node: UInt32? = pending.id
+      while let id = node {
+        if host.views[id] === view {
+          self.pending = nil
+          probe.cancelInitialFocus()
+          break
+        }
+        node = host.parents[id].flatMap { UInt32(exactly: $0) }
+      }
+    }
+    #endif
     if let pending, let target = host?.views[pending.id],
        target === view || target.isDescendant(of: view) { self.pending = nil }
     refresh()
@@ -195,6 +226,12 @@ final class NativeFocus {
         return nil
       }
       inputView = discover(host.root)
+      #if EIDOS_COMPOSITION_PROBE
+      if let editor, let field = host.inputProbe?.field, field.currentEditor() === editor,
+         field.window === host.root.window, owner(field) != 0 {
+        inputView = field
+      }
+      #endif
       #else
       func discover(_ view: UIView) -> UIView? {
         if view.isFirstResponder { return view }
@@ -248,7 +285,26 @@ final class NativeFocus {
   private func deliver() {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false
-    if let target = pending { pending = nil; request(target.id, selectAll: target.selectAll) }
+    if let target = pending {
+      #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      if let probe = host.inputProbe, let field = probe.field, host.views[target.id] === field {
+        switch probe.initialFocusDecision(enabled: enabled(target.id), selectAll: target.selectAll) {
+        case .wait: break
+        case .cancel: pending = nil
+        case .deliver:
+          pending = nil
+          request(target.id, selectAll: target.selectAll)
+          probe.didAttemptFocus()
+        }
+      } else {
+        pending = nil
+        request(target.id, selectAll: target.selectAll)
+      }
+      #else
+      pending = nil
+      request(target.id, selectAll: target.selectAll)
+      #endif
+    }
     guard !host.closed, self.host === host else { return }
     let value = snapshot()
     guard !host.closed, self.host === host else { return }
@@ -261,6 +317,9 @@ final class NativeFocus {
     host.flush()
   }
   func close() {
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+    host?.inputProbe?.cancelInitialFocus()
+    #endif
     #if os(macOS)
     responderObservation?.invalidate(); responderObservation = nil; window = nil
     #endif

@@ -5,6 +5,21 @@ import SwiftUI
 @main
 enum TemplateTintCheck {
   static func main() {
+    typealias Gate = IsolatedInputLayout.InitialFocus
+    for active in [true, false] {
+      var gate = Gate.armed
+      precondition(gate.evaluate(valid: true, attached: false, active: active) == .wait)
+      precondition(gate.evaluate(valid: true, attached: true, active: false) == .wait)
+      precondition(gate.evaluate(valid: true, attached: true, active: true) == .deliver)
+      precondition(!gate.pending && gate == .attempting)
+    }
+    var rejected = Gate.armed
+    precondition(rejected.evaluate(valid: false, attached: true, active: true) == .cancel)
+    precondition(!rejected.pending)
+    var detached = Gate.cancelled
+    precondition(detached.evaluate(valid: true, attached: true, active: true) == .cancel)
+    var ordinary = Gate.idle
+    precondition(ordinary.evaluate(valid: true, attached: false, active: false) == .deliver)
     typealias Placement = IsolatedInputLayout.Placement
     var last: Placement?
     for width: CGFloat in [360, 276, 330, 276] {

@@ -37,6 +37,102 @@ final class IsolatedInputLayout: ObservableObject {
     placement = Placement(frame: frame, bounds: host.root.bounds)
   }
 
+  enum Decision { case wait, cancel, deliver }
+  enum InitialFocus: String {
+    case idle, armed, waitingForAttachment, waitingForActivation, cancelled, attempting, accepted, refused
+
+    var pending: Bool {
+      self == .armed || self == .waitingForAttachment || self == .waitingForActivation
+    }
+
+    mutating func evaluate(valid: Bool, attached: Bool, active: Bool) -> Decision {
+      if self == .cancelled { self = .idle; return .cancel }
+      guard pending else { return .deliver }
+      guard valid else { self = .cancelled; return .cancel }
+      guard attached else { self = .waitingForAttachment; return .wait }
+      guard active else { self = .waitingForActivation; return .wait }
+      self = .attempting
+      return .deliver
+    }
+  }
+
+  var initial: InitialFocus = .idle
+  private var rootAttached = false
+  private var fieldAttached = false
+  private var waitedForAttachment = false
+  private var waitedForActivation = false
+  private var cancelled = false
+  private var selectionRequested = false
+
+  func attachmentChanged() {
+    guard initial.pending, let host, !host.closed else { return }
+    let root = host.root.window != nil, input = field?.window != nil
+    if (rootAttached && !root) || (fieldAttached && !input) {
+      initial = .cancelled
+      cancelled = true
+    }
+    rootAttached = root
+    fieldAttached = input
+    host.refreshProbeFocus()
+  }
+
+  func resigned(_ note: Notification) {
+    guard initial.pending else { return }
+    if note.name == NSWindow.didResignKeyNotification, let window = note.object as? NSWindow,
+       window === host?.root.window || window === field?.window {
+      initial = .cancelled
+      cancelled = true
+    }
+    if note.name == NSApplication.didResignActiveNotification {
+      initial = .cancelled
+      cancelled = true
+    }
+  }
+
+  func cancelInitialFocus() {
+    if initial.pending || initial == .cancelled {
+      initial = .idle
+      cancelled = true
+    }
+  }
+
+  func initialFocusDecision(enabled: Bool, selectAll: Bool) -> Decision {
+    guard let host, let field else { return .cancel }
+    if initial.pending { selectionRequested = selectAll }
+    let root = host.root.window
+    let same = root != nil && field.window === root
+    let peer = root?.firstResponder as? NSTextView
+    let valid = enabled && field.isEnabled && !field.isHiddenOrHasHiddenAncestor
+      && parent?.isHiddenOrHasHiddenAncestor == false && host.views[id] === field
+      && (root == nil || field.window == nil || same)
+      && (peer == nil || field.currentEditor() === peer)
+      && (root?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true
+    let decision = initial.evaluate(valid: valid, attached: same,
+                                    active: NSApp.isActive && root?.isKeyWindow == true)
+    if initial == .waitingForAttachment { waitedForAttachment = true }
+    if initial == .waitingForActivation { waitedForActivation = true }
+    if decision == .cancel { cancelled = true }
+    return decision
+  }
+
+  private var ownsEditor: Bool {
+    guard let field, let editor = field.currentEditor() else { return false }
+    return field.window?.firstResponder === editor
+  }
+
+  func didAttemptFocus() {
+    if initial == .attempting { initial = ownsEditor ? .accepted : .refused }
+  }
+
+  var focusDiagnostics: String {
+    let window = host?.root.window
+    return "initial=\(initial.rawValue) pending=\(host?.probePendingFocus == id) cancelled=\(cancelled)"
+      + " waitedAttachment=\(waitedForAttachment) waitedActivation=\(waitedForActivation)"
+      + " root=\(window != nil) field=\(field?.window != nil) same=\(window != nil && field?.window === window)"
+      + " selectAll=\(selectionRequested) enabled=\(field?.isEnabled == true) hidden=\(field?.isHiddenOrHasHiddenAncestor == true)"
+      + " key=\(window?.isKeyWindow == true) active=\(NSApp.isActive) editor=\(ownsEditor)"
+  }
+
   func schedule() {
     guard !pending else { return }
     pending = true
@@ -79,8 +175,8 @@ public struct EidosIsolatedInput: View {
   public let originalFrame: CGRect
 
   public init?(host: EidosHost, automationID: String, tracksLayout: Bool = false,
-               usesControlTextColor: Bool = false) {
-    guard !host.closed, (!tracksLayout || host.inputProbe == nil), host.root.window == nil, !host.root.bounds.isEmpty,
+               usesControlTextColor: Bool = false, waitForInitialFocus: Bool = false) {
+    guard !waitForInitialFocus || tracksLayout, !host.closed, (!tracksLayout || host.inputProbe == nil), host.root.window == nil, !host.root.bounds.isEmpty,
           !automationID.isEmpty else { return nil }
     let matches = host.views.filter { $0.value.accessibilityIdentifier() == automationID }
     guard matches.count == 1, let (id, view) = matches.first, host.kinds[id] == 4,
@@ -109,11 +205,17 @@ public struct EidosIsolatedInput: View {
     field.removeFromSuperview()
     // The captured frame already includes the editor outset. SwiftUI must use it once.
     field.alignsToPhysicalFrame = true
+    if waitForInitialFocus && host.probePendingFocus == id {
+      layout.initial = .armed
+      field.focusProbe = layout
+    }
     if usesControlTextColor {
       field.probeControlTextColor = true
       field.textColor = .controlTextColor
     }
   }
+
+  public var focusDiagnostics: String { layout.focusDiagnostics }
 
   public var usesControlTextColor: Bool {
     field.probeControlTextColor && !host.closed && host.views[id] === field && (host.appearances[id]?.mask ?? 0) & 2 == 0

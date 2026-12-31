@@ -40,7 +40,8 @@ func semanticCapture(host: EidosHost, iconID: String, inputID: String,
                      primary: Bool, controlInk: Bool) -> (EidosTemplateProbe, EidosIsolatedInput) {
   let probe = EidosTemplateProbe(host: host, tintOpacityFor: iconID, usesSwiftUIPrimary: primary)
   let field = EidosIsolatedInput(host: host, automationID: inputID, tracksLayout: true,
-                                 usesControlTextColor: controlInk)!
+                                 usesControlTextColor: controlInk, waitForInitialFocus: true)!
+  _ = field.focusDiagnostics
   precondition(!controlInk || field.usesControlTextColor)
   precondition(probe.swiftUIPrimaryCount == 0)
   return (probe, field)
