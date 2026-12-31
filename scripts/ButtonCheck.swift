@@ -106,6 +106,15 @@ import UIKit
     require(!symbol.acceptsFirstResponder && symbol.refusesFirstResponder)
   }
   checkDecoration(decoration)
+  #if EIDOS_COMPOSITION_PROBE
+  require(decoration.isProbeTemplate && !named.isProbeTemplate)
+  require(!makeSymbol("search", label: "").isProbeTemplate)
+  let probe = EidosTemplateProbe(host: host)
+  probe.refresh()
+  require(probe.templateCount == 0 && probe.mountedCount == 0)
+  probe.close()
+  require(host.templateProbe == nil && !decoration.projectsTemplate)
+  #endif
   #else
   require(named.isAccessibilityElement && named.accessibilityLabel == "Connected")
   require(!decoration.isAccessibilityElement)
