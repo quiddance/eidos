@@ -77,6 +77,32 @@ impl Element {
         });
     }
 
+    /// Cancels earlier pending focus and select-all requests for this element.
+    /// Current focus and text composition are unchanged. When a retained view
+    /// starts representing a different item, call this before requesting focus
+    /// for the replacement, even within the same batch.
+    pub fn cancel_pending_focus(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.focus.closed
+            || inner.dispatcher.is_closing()
+            || self.id == 0
+            || !inner.nodes.contains_key(&self.id)
+        {
+            return;
+        }
+        if inner.focus.selection == Some(self.id) {
+            inner.focus.selection = None;
+        }
+        inner.pending.push(OwnedCommand {
+            op: 65,
+            id: self.id,
+            ..Default::default()
+        });
+    }
+
     /// Focus an input or search field and select its entire contents, even
     /// when already focused. Requests during composition are ignored.
     pub fn focus_and_select_all(&self) {
@@ -285,6 +311,99 @@ mod tests {
             .iter()
             .map(|c| (c.op, c.id, c.index))
             .collect()
+    }
+
+    #[test]
+    fn cancel_pending_focus_preserves_replacement_order_on_retained_extension() {
+        struct Keyed;
+        impl NativeExtension for Keyed {
+            const NAME: &'static str = "dev.eidos.keyed";
+            const VERSION: u32 = 1;
+            type Properties = u8;
+            type Event = ();
+            fn encode(key: &u8) -> Vec<u8> {
+                vec![*key]
+            }
+            fn decode_event(_: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let mut ui = app();
+        let key = signal(1u8);
+        let read = key.clone();
+        let item = ui.native::<Keyed>("Item", move || read.get(), |_| {});
+        let id = item.id;
+        drain(&mut ui);
+        item.request_focus();
+        key.set(2);
+        item.cancel_pending_focus();
+        item.request_focus();
+        assert_eq!(
+            drain(&mut ui),
+            [(13, id, 0), (8, id, 0), (65, id, 0), (13, id, 0)]
+        );
+        batch(|| {
+            item.cancel_pending_focus();
+            key.set(3);
+            item.request_focus();
+        });
+        // The property effect runs at batch end, before native focus is applied.
+        assert_eq!(drain(&mut ui), [(65, id, 0), (13, id, 0), (8, id, 0)]);
+        assert!(drain(&mut ui).is_empty());
+    }
+
+    #[test]
+    fn cancel_pending_focus_is_scoped_and_leaves_active_editing_intact() {
+        let mut ui = app();
+        let field = ui.input("Title", signal(String::new()));
+        let peer = ui.input("Peer", signal(String::new()));
+        let focused = field.focused();
+        drain(&mut ui);
+        field.focus_and_select_all();
+        field.cancel_pending_focus();
+        assert_eq!(drain(&mut ui), [(65, field.id, 0)]);
+        peer.focus_and_select_all();
+        field.cancel_pending_focus();
+        assert_eq!(drain(&mut ui), [(65, field.id, 0), (13, peer.id, 1)]);
+        assert_eq!(send(&mut ui, field.id, 0), 1);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("語"), 1) },
+            1
+        );
+        field.cancel_pending_focus();
+        assert!(focused.get());
+        assert!(ui.inner.borrow().focus.composing.contains(&field.id));
+    }
+
+    #[test]
+    fn cancel_pending_focus_ignores_retired_and_closing_targets() {
+        let mut ui = app();
+        let mounted = signal(true);
+        let show = mounted.clone();
+        ui.show_when(
+            move || show.get(),
+            |ui| {
+                ui.button("Item", || {});
+            },
+        );
+        let item = from_id(
+            &ui,
+            ui.inspect()
+                .iter()
+                .find(|node| node.text == "Item")
+                .unwrap()
+                .id,
+        );
+        let peer = ui.input("Peer", signal(String::new()));
+        mounted.set(false);
+        drain(&mut ui);
+        item.cancel_pending_focus();
+        assert!(drain(&mut ui).is_empty());
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        peer.cancel_pending_focus();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 65));
+        drop(ui);
+        peer.cancel_pending_focus();
     }
 
     #[test]

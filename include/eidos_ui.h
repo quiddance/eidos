@@ -327,6 +327,9 @@ int32_t eidos_ui_environment(EidosUi *app, EidosBytes snapshot);
  * index=0 requests focus only. index=1 selects all in an input or search field
  * even if already focused. Skip selection during native text composition. */
 enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
+/* In command order, discard earlier deferred focus or selection requests for
+ * id only. Leave current focus, composition and later requests intact. */
+enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order

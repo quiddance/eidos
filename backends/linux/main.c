@@ -1096,6 +1096,11 @@ static void flush(EidosHost *h) {
         if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
         shortcuts_command(h->shortcuts, c); continue;
       }
+      if (c->op == EIDOS_CANCEL_PENDING_FOCUS) {
+        if (h->focus && h->focus->request == c->id)
+          h->focus->request = 0;
+        continue;
+      }
       if (c->op == EIDOS_REQUEST_FOCUS || c->op == EIDOS_OBSERVE_FOCUS) {
         if (!h->focus) h->focus = focus_create(h);
         focus_command(h->focus, c);

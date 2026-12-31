@@ -247,6 +247,10 @@ public final class EidosViewHost extends MutableContextWrapper {
   private java.util.IdentityHashMap<View, Integer> focusOwners;
   public void focusCommand(int op, int id) { focusCommand(op, id, 0); }
   public void focusCommand(int op, int id, int index) {
+    if (op == 65) {
+      if (focus != null) focus.cancelPending(id);
+      return;
+    }
     if (focus == null) {
       ensureFocusOwners();
       focus = new NativeFocus(this);

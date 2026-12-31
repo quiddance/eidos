@@ -146,7 +146,7 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
       if ((*env)->ExceptionCheck(env)) return 0;
       continue;
     }
-    if (c->op == 13 || c->op == 14) {
+    if (c->op == 13 || c->op == 14 || c->op == EIDOS_CANCEL_PENDING_FOCUS) {
       (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id, (jint)c->index);
       if ((*env)->ExceptionCheck(env)) return 0;
       continue;

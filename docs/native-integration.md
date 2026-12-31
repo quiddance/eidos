@@ -243,6 +243,26 @@ Register factories in each host's registry before creating its views. Registries
 
 Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space. Conditional containers otherwise keep their content-based size.
 
+### Cancel a pending focus request
+
+A native view can stay mounted while its contents change. If the view starts showing a different document, cancel any queued focus request for the previous document in the same update.
+
+```rust
+fn replace(slot: &eidos::Element, key: &eidos::Signal<u64>, next: u64, focus: bool) {
+    if key.get() != next {
+        slot.cancel_pending_focus();
+        key.set(next);
+    }
+    if focus {
+        slot.request_focus();
+    }
+}
+```
+
+Cancellation also clears a pending select-all request for this element. It leaves current focus, marked text and requests for other elements alone. If your native focus callback schedules more work, check the document generation again when that work runs. Eidos can only cancel requests it still holds.
+
+Build the Rust crate and native host from the same revision so both understand the cancellation command.
+
 ## Package native source
 
 Declare package-relative directories and a registration function in `Cargo.toml`.

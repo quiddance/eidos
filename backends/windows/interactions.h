@@ -596,11 +596,12 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
     auto node = host->nodes.find(id);
     if (node != host->nodes.end())
       focus->owners.erase(node->second.view);
-    if (focus->request == id)
-      focus->request = 0;
+    focus->cancelPending(id);
   }
   void command(EidosCommand const &c) {
-    if (c.op == 13 || c.op == 14)
+    if (c.op == EIDOS_CANCEL_PENDING_FOCUS)
+      focus->cancelPending(c.id);
+    else if (c.op == 13 || c.op == 14)
       focus->capture(c);
     else if (c.op == 15 || c.op == 16)
       shortcuts->capture(c);

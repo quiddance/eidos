@@ -1420,6 +1420,7 @@ public final class EidosHost: NSObject {
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command)
+        case 65: focusCoordinator?.cancelPending(command.id)
         case 15, 16: shortcuts.command(command)
         case 26...29: transfers.command(command)
         case 24:
