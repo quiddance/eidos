@@ -16,8 +16,19 @@ enum TemplateTintCheck {
       precondition(Placement.resolve(logical, outset: 2, bounds: bounds)!.frame == next.frame.offsetBy(dx: 1, dy: 0))
       logical.origin.x = 1
       precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == nil)
+      logical.origin.x = 30
       logical.size.width = 0
-      precondition(Placement.resolve(logical, outset: 0, bounds: bounds) == nil)
+      let collapsed = Placement.resolve(logical, outset: 2, bounds: bounds)!
+      precondition(collapsed.frame == logical && collapsed != next)
+      precondition(Placement.resolve(logical, outset: 0, bounds: bounds)?.frame == logical)
+      precondition(Placement.resolve(logical.offsetBy(dx: -31, dy: 0), outset: 2, bounds: bounds) == nil)
+      precondition(Placement.resolve(logical.offsetBy(dx: width, dy: 0), outset: 2, bounds: bounds) == nil)
+      logical.size.width = width - 160
+      precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == next)
+      logical.size.width = -1
+      precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == nil)
+      logical.size = CGSize(width: 20, height: 0)
+      precondition(Placement.resolve(logical, outset: 2, bounds: bounds) == nil)
     }
     typealias Probe = EidosTemplateProbe
     precondition(Probe.uniqueTarget(nil, in: [1: "glyph"]) == nil)

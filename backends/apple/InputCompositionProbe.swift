@@ -8,7 +8,14 @@ final class IsolatedInputLayout: ObservableObject {
     let bounds: CGRect
 
     static func resolve(_ logical: CGRect, outset: CGFloat, bounds: CGRect) -> Placement? {
-      guard logical.size.width > 0, logical.size.height > 0 else { return nil }
+      guard logical.size.width >= 0, logical.size.height > 0 else { return nil }
+      // Match performLayout: a collapsed editor keeps its logical origin and
+      // receives no outset. Check its whole vertical span, including the edges.
+      if logical.size.width == 0 {
+        guard !bounds.isEmpty, logical.minX >= bounds.minX, logical.minX <= bounds.maxX,
+              logical.minY >= bounds.minY, logical.maxY <= bounds.maxY else { return nil }
+        return Placement(frame: logical, bounds: bounds)
+      }
       let frame = logical.insetBy(dx: -outset, dy: 0)
       guard bounds.contains(frame) else { return nil }
       return Placement(frame: frame, bounds: bounds)
@@ -46,8 +53,7 @@ final class IsolatedInputLayout: ObservableObject {
           let window = host.root.window, field.window === window,
           !field.isDescendant(of: host.root), !field.isHiddenOrHasHiddenAncestor,
           let parent, parent === host.root || parent.isDescendant(of: host.root),
-          !parent.isHiddenOrHasHiddenAncestor, let layout = host.frames[id],
-          layout.width > 0, layout.height > 0 else { return nil }
+          !parent.isHiddenOrHasHiddenAncestor, let layout = host.frames[id] else { return nil }
     var ancestor: NSView? = parent
     while let view = ancestor, view !== host.root {
       guard view.alphaValue == 1, view.frameRotation == 0,
@@ -102,6 +108,9 @@ public struct EidosIsolatedInput: View {
     // The captured frame already includes the editor outset. SwiftUI must use it once.
     field.alignsToPhysicalFrame = true
   }
+
+  /// Live target before SwiftUI settles. Nil for an invalid tracked placement.
+  public var expectedFrame: CGRect? { tracksLayout ? layout.expected?.frame : originalFrame }
 
   public var currentFrame: CGRect { layout.placement.frame }
 
