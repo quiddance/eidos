@@ -269,6 +269,9 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
            "disabled label inherited the enabled palette");
     one.snapshot(message);
     float wide = one.measure(480);
+    EidosHorizontalOverflow overflow{-1, -1};
+    checked(eidos_windows_host_horizontal_overflow(one.host, &overflow));
+    expect(overflow.left == 0 && overflow.right == 0, "wide surface overflows");
     wrapped = one.measure(180);
     checkFill(one.root, false);
     expect(findButton(one.root) == button, "feedback replaced native button");

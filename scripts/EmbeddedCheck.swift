@@ -119,6 +119,23 @@ checkWrapping(message)
 precondition(b.close() == nil)
 print("PASS embedded surfaces. Empty, wide and narrow heights", empty.height, wide.height, narrow.height)
 
+@_silgen_name("overflow_create") func overflowCreate() -> OpaquePointer?
+let overflowHost = EidosHost(application: overflowCreate()!, registry: EidosNativeRegistry())
+overflowHost.lifecycle(0)
+overflowHost.resize(CGSize(width: 140, height: 64))
+let last = label("Last", in: overflowHost.root)!
+let beforeRead = last.frame
+let rootBeforeRead = overflowHost.root.frame
+let overflow = overflowHost.horizontalOverflow
+precondition(overflow.left == 0 && overflow.right > 0)
+precondition(overflowHost.horizontalOverflow == overflow)
+precondition(last.frame == beforeRead && overflowHost.root.frame == rootBeforeRead)
+_ = overflowHost.sizeThatFits(width: 240)
+precondition(overflowHost.horizontalOverflow == (0, 0))
+_ = overflowHost.sizeThatFits(width: 140)
+precondition(overflowHost.horizontalOverflow == overflow)
+precondition(overflowHost.close() == nil && overflowHost.horizontalOverflow == (0, 0))
+
 @_silgen_name("input_bounds_create") func inputBoundsCreate() -> OpaquePointer?
 func input(_ id: String, in view: NSView) -> NSTextField? {
   if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }

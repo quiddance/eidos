@@ -363,6 +363,17 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_invalidateMeasurements(
   (void)self;
   check(env, app(value), eidos_ui_invalidate_measurements(app(value)));
 }
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_readHorizontalOverflow(
+    JNIEnv *env, jobject self, jlong value, jfloatArray edges) {
+  (void)self;
+  EidosHorizontalOverflow overflow;
+  if (!eidos_ui_horizontal_overflow(app(value), &overflow)) {
+    check(env, app(value), 0);
+    return;
+  }
+  jfloat values[] = {overflow.left, overflow.right};
+  (*env)->SetFloatArrayRegion(env, edges, 0, 2, values);
+}
 JNIEXPORT jfloat JNICALL Java_dev_eidos_EidosViewHost_layout(
     JNIEnv *env, jobject self, jlong value, jfloat width, jfloat height) {
   jclass cls = (*env)->GetObjectClass(env, self);

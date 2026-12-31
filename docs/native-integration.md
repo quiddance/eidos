@@ -79,6 +79,22 @@ The measurement commits child frames, so repeat it at the final width if the par
 
 A preferred-size callback reports the latest changed size on the UI loop, including changes from updated text, conditional rows and font metrics. Each host coalesces changes independently.
 
+### Check whether a row fits
+
+A row of fixed-width controls can extend past the proposed width. After layout, read the extra space required at the left and right edges. The host reports logical units and includes the space needed to preserve container padding.
+
+```swift
+let size = host.sizeThatFits(width: proposedWidth)
+let overflow = host.horizontalOverflow
+let expandedWidth = size.width + overflow.left + overflow.right
+```
+
+If the parent can expand, measure again at the chosen width before setting the root frame. A responsive view may change its layout at that width. The result describes the current layout and cannot predict a minimum width across breakpoints.
+
+You can also read `horizontalOverflow` after `resize(_:)`. Reading it does not resize the surface, measure native controls or deliver pending snapshots. Read it after applying a content change even when the preferred height stays the same. Hidden rows, floating overlays and the contents of scrolling views do not enlarge the result. The measurement uses layout boxes and excludes ink, shadows and native drawing outside those boxes.
+
+On WinUI, call `eidos_windows_host_horizontal_overflow(host, &overflow)` with an `EidosHorizontalOverflow`. GTK returns the same structure from `eidos_host_horizontal_overflow(host)`. Android exposes `host.horizontalOverflow()` with `left` and `right` in dp.
+
 ### Mount a Swift surface
 
 The Apple host is written in Swift. It keeps an AppKit view on macOS or a UIKit view on iOS and iPadOS for each mounted control. Rust signals determine which properties change. Taffy uses the host's measurements to place each view. For example, changing a label can resize its row while a text field in that row keeps its selection.

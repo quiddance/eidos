@@ -176,3 +176,18 @@ pub extern "C" fn input_bounds_create() -> *mut Ui {
         ui
     })
 }
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn overflow_create() -> *mut Ui {
+    eidos::create_app(|| {
+        let mut ui = Ui::new("Overflow", "dev.eidos.overflow", 240., 64.);
+        ui.row(style! {padding: 12, gap: 8}, |ui| {
+            for title in ["First", "Last"] {
+                ui.text(move || title.to_owned())
+                    .style(|| style! {width: 80, min_width: 80});
+            }
+        });
+        ui
+    })
+}

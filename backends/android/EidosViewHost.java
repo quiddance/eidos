@@ -445,6 +445,7 @@ public final class EidosViewHost extends MutableContextWrapper {
   private native void pointer(long app, int id, int phase, long pointer,
                               float x, float y, int buttons, int modifiers);
   private native float layout(long app, float width, float height);
+  private native void readHorizontalOverflow(long app, float[] edges);
   private native void hostSnapshot(long app, byte[] payload);
   private native void invalidateMeasurements(long app);
 
@@ -488,6 +489,19 @@ public final class EidosViewHost extends MutableContextWrapper {
     proposedWidth = width;
     flush();
     return preferredHeight;
+  }
+  public static final class HorizontalOverflow {
+    public final float left, right;
+    private HorizontalOverflow(float left, float right) {
+      this.left = left;
+      this.right = right;
+    }
+  }
+  public HorizontalOverflow horizontalOverflow() {
+    requireReady();
+    float[] edges = new float[2];
+    readHorizontalOverflow(app, edges);
+    return new HorizontalOverflow(edges[0], edges[1]);
   }
   public void useFixedViewport() {
     requireReady();

@@ -1639,6 +1639,14 @@ EidosUiSize eidos_host_size_that_fits(EidosHost *h, float width) {
   flush(h);
   return h->preferred;
 }
+EidosHorizontalOverflow eidos_host_horizontal_overflow(EidosHost *h) {
+  g_assert(h->owner == g_thread_self());
+  EidosHorizontalOverflow overflow;
+  if (h->closed || h->applying || h->settling ||
+      !eidos_ui_horizontal_overflow(h->app, &overflow))
+    return (EidosHorizontalOverflow){-1, -1};
+  return overflow;
+}
 void eidos_host_use_fixed_viewport(EidosHost *h) {
   g_assert(h->owner == g_thread_self());
   if (!h->closed && h->intrinsic && !h->applying && !h->settling) {

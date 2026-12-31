@@ -24,6 +24,9 @@ eidos_windows_host_create(HWND owner, EidosUi *app,
 EIDOS_HOST_API void *eidos_windows_host_root(EidosWindowsHost *host);
 EIDOS_HOST_API int eidos_windows_host_measure(EidosWindowsHost *, float width,
                                               EidosUiSize *out);
+// Read the last layout without draining pending work or measuring again.
+EIDOS_HOST_API int eidos_windows_host_horizontal_overflow(
+    EidosWindowsHost *, EidosHorizontalOverflow *out);
 EIDOS_HOST_API int eidos_windows_host_resize(EidosWindowsHost *, float width,
                                              float height);
 EIDOS_HOST_API int eidos_windows_host_callbacks(EidosWindowsHost *,

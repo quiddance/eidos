@@ -591,6 +591,15 @@ public final class EidosHost: NSObject {
     root.frame.size = size
     layout()
   }
+  /// Horizontal overflow in points, including padding, from the last completed layout.
+  /// Reading it on the main thread leaves pending updates and native frames untouched.
+  public var horizontalOverflow: (left: CGFloat, right: CGFloat) {
+    precondition(Thread.isMainThread)
+    guard !closed else { return (0, 0) }
+    var overflow = EidosHorizontalOverflow()
+    guard eidos_ui_horizontal_overflow(app, &overflow) == 1 else { return (0, 0) }
+    return (CGFloat(overflow.left), CGFloat(overflow.right))
+  }
   /// Lay out at this width until the next explicit resize. The parent owns the root frame.
   public func sizeThatFits(width: CGFloat) -> CGSize {
     precondition(Thread.isMainThread)

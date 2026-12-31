@@ -1121,6 +1121,14 @@ int eidos_windows_host_measure(EidosWindowsHost *host, float width,
     *out = h.size;
   });
 }
+int eidos_windows_host_horizontal_overflow(EidosWindowsHost *host,
+                                            EidosHorizontalOverflow *out) {
+  if (!out)
+    return 0;
+  return withHost(host, [&](EidosHost &h) {
+    h.check(eidos_ui_horizontal_overflow(h.app, out));
+  });
+}
 int eidos_windows_host_resize(EidosWindowsHost *host, float width,
                               float height) {
   return withHost(host, [&](EidosHost &h) { h.resize(width, height, false); });

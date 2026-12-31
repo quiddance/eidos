@@ -236,6 +236,11 @@ int32_t eidos_ui_layout(EidosUi *app, float width, float height, EidosUiMeasure 
 /* Commits changed frames at the proposed width. The reactive viewport height is
  * zero. If preferred->height is -1, apply pending updates and retry. */
 int32_t eidos_ui_layout_intrinsic(EidosUi *app, float width, EidosUiMeasure measure, void *context, EidosFrames *out, EidosUiSize *preferred);
+/* Query after layout settles. Returns nonnegative left/right outsets in
+ * logical units, including ancestor layout padding and borders. Zero before
+ * layout. Does not measure, change the viewport, or invalidate borrowed frames. */
+typedef struct { float left, right; } EidosHorizontalOverflow;
+int32_t eidos_ui_horizontal_overflow(EidosUi *app, EidosHorizontalOverflow *out);
 int32_t eidos_ui_invalidate_measurements(EidosUi *app);
 /* Scroll offsets are logical f64 values, not the bounded native scrollbar offset.
  * Report actual viewport width/height. Layout can enqueue new rows and corrected

@@ -688,6 +688,75 @@ impl Style {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HorizontalOverflow {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl HorizontalOverflow {
+    fn visit(&mut self, inner: &Inner, layout: NodeId, left: f32, right: f32) {
+        use taffy::TraversePartialTree;
+        let &(id, kind) = inner.tree.get_node_context(layout).unwrap();
+        if inner.nodes[&id].hidden
+            || inner.anchors.contains_key(&id)
+            || inner.overlays.contains_key(&id)
+        {
+            return;
+        }
+        let Some(frame) = inner.previous.get(&id) else {
+            return;
+        };
+        let bounds = inner.tree.layout(layout).unwrap();
+        // Frames are absolute border boxes. Inset the allowed interval for
+        // descendants once per ancestor, without adding sibling overflows.
+        let left = left + bounds.margin.left;
+        let right = right - bounds.margin.right;
+        self.left = self.left.max(left - frame.x);
+        self.right = self.right.max(frame.x + frame.width - right);
+        if matches!(kind, 6 | 7 | CONTENT_BUTTON) {
+            return;
+        }
+        for child in inner.tree.child_ids(layout) {
+            self.visit(
+                inner,
+                child,
+                left + bounds.padding.left + bounds.border.left,
+                right - bounds.padding.right - bounds.border.right,
+            );
+        }
+    }
+}
+
+/// Reads the horizontal outsets of the most recent settled layout, or zero
+/// before the first layout. No native measurement or layout is performed.
+///
+/// # Safety
+/// Use a live app on its owning thread outside callbacks and a writable output.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_horizontal_overflow(
+    app: *mut Ui,
+    out: *mut HorizontalOverflow,
+) -> i32 {
+    let Some(ui) = app.as_ref() else { return 0 };
+    if out.is_null() || ui.owner != thread::current().id() || ui.busy.get() {
+        return 0;
+    }
+    // A read must not run the usual mutating boundary's cross-window notifications.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let inner = ui.inner.borrow();
+        let mut overflow = HorizontalOverflow::default();
+        if let Some(root) = inner.previous.get(&0) {
+            overflow.visit(&inner, inner.nodes[&0].layout, root.x, root.x + root.width);
+        }
+        overflow
+    }));
+    let Ok(overflow) = result else { return 0 };
+    *out = overflow;
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -951,6 +1020,102 @@ mod tests {
     fn near(actual: f32, expected: f32) {
         assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
     }
+    fn overflow(ui: &mut Ui) -> (f32, f32) {
+        let mut out = HorizontalOverflow::default();
+        assert_eq!(unsafe { eidos_ui_horizontal_overflow(ui, &mut out) }, 1);
+        (out.left, out.right)
+    }
+
+    #[test]
+    fn horizontal_overflow_preserves_nested_padding_and_cached_layout() {
+        for (justify, expected) in [
+            (Justify::Start, (0., 30.)),
+            (Justify::End, (30., 0.)),
+            (Justify::Center, (15., 15.)),
+        ] {
+            let mut ui = fixture();
+            ui.column(style! {padding_x:4}, |ui| {
+                ui.row(style! {padding_x:6,justify:justify}, |ui| {
+                    ui.text(|| "First".into()).style(|| style! {width:50});
+                    ui.text(|| "Second".into()).style(|| style! {width:60});
+                });
+            });
+            assert_eq!(overflow(&mut ui), (0., 0.));
+            frames(&mut ui, 100., 80.);
+            assert_eq!(overflow(&mut ui), expected);
+            let metrics = Metrics::default();
+            intrinsic(&mut ui, 130., &metrics);
+            assert_eq!(overflow(&mut ui), (0., 0.));
+            intrinsic(&mut ui, 100., &metrics);
+            let calls = metrics.calls.get();
+            assert_eq!(overflow(&mut ui), expected);
+            assert_eq!(intrinsic(&mut ui, 100., &metrics).1, 0);
+            assert_eq!(overflow(&mut ui), expected);
+            assert_eq!(metrics.calls.get(), calls);
+            frames(&mut ui, 160., 80.);
+            assert_eq!(overflow(&mut ui), (0., 0.));
+        }
+    }
+
+    #[test]
+    fn horizontal_overflow_includes_resolved_border_and_margin_once() {
+        let mut ui = fixture();
+        let row = ui.row(style! {padding_x:3}, |ui| {
+            ui.row(style! {width:100}, |_| {});
+        });
+        // The public border is paint-only. Exercise actual layout insets directly.
+        {
+            let mut inner = ui.inner.borrow_mut();
+            let parent = inner.nodes[&row.id].layout;
+            let child = inner.tree.child_at_index(parent, 0).unwrap();
+            let mut style = inner.tree.style(parent).unwrap().clone();
+            style.border.left = LengthPercentage::length(1.);
+            style.border.right = LengthPercentage::length(2.);
+            inner.tree.set_style(parent, style).unwrap();
+            let mut style = inner.tree.style(child).unwrap().clone();
+            style.margin.left = taffy::LengthPercentageAuto::length(4.);
+            style.margin.right = taffy::LengthPercentageAuto::length(5.);
+            inner.tree.set_style(child, style).unwrap();
+        }
+        frames(&mut ui, 100., 80.);
+        assert_eq!(overflow(&mut ui), (0., 18.));
+        frames(&mut ui, 118., 80.);
+        assert_eq!(overflow(&mut ui), (0., 0.));
+    }
+
+    #[test]
+    fn horizontal_overflow_skips_hidden_and_locally_managed_content() {
+        let mut ui = fixture();
+        let shown = signal(true);
+        let visible = shown.clone();
+        let row = ui.row(style! {padding_x:5}, |ui| {
+            ui.row(style! {width:130}, |_| {});
+        });
+        row.visible(move || visible.get());
+        ui.scroll(style! {width:110,height:40}, |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        let button = ui.button_content(
+            "Action",
+            || {},
+            |ui| {
+                ui.text(|| "Text".into()).style(|| style! {width:500});
+            },
+        );
+        button.style(|| style! {width:80,height:30});
+        ui.anchored(&button, AnchorSide::Below, 0., |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        ui.dialog("Details", signal(true), |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        for (show, right) in [(true, 40.), (false, 10.), (true, 40.)] {
+            shown.set(show);
+            frames(&mut ui, 100., 200.);
+            assert_eq!(overflow(&mut ui), (0., right));
+        }
+    }
+
     fn fixture() -> Ui {
         Ui::new("Layout", "dev.eidos.layouttests", 400., 300.)
     }
