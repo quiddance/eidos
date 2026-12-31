@@ -8,10 +8,39 @@ public final class EidosTemplateProbe: ObservableObject {
     let id: UInt32
     let frame: CGRect
     let image: NSImage
-    let tint: NSColor?
+    let ink: Ink
+    var tint: NSColor? { ink.tint }
     let alpha: CGFloat
     let enabled: Bool
     let appearance: NSAppearance
+  }
+
+  // Compare the original color and factor, not a new dynamic provider on every refresh.
+  struct Ink: Equatable {
+    let source: NSColor?
+    let factor: CGFloat
+
+    init(_ source: NSColor?, leafAlpha: CGFloat, targeted: Bool) {
+      self.source = source
+      factor = targeted && source != nil && leafAlpha > 0 && leafAlpha < 1 ? leafAlpha : 1
+    }
+
+    var tint: NSColor? {
+      guard let source, factor != 1 else { return source }
+      return NSColor(name: nil) { appearance in
+        var result = source
+        appearance.performAsCurrentDrawingAppearance {
+          result = source.withAlphaComponent(source.alphaComponent * factor)
+        }
+        return result
+      }
+    }
+  }
+
+  static func uniqueTarget(_ identifier: String?, in symbols: [UInt32: String]) -> UInt32? {
+    guard let identifier, !identifier.isEmpty else { return nil }
+    let matches = symbols.filter { $0.value == identifier }
+    return matches.count == 1 ? matches.first?.key : nil
   }
 
   @Published private(set) var items: [Item] = []
@@ -19,8 +48,11 @@ public final class EidosTemplateProbe: ObservableObject {
   private let mirrors = NSMapTable<NSNumber, NSImageView>.strongToWeakObjects()
   private var pending = false
 
-  public init(host: EidosHost) {
+  private let tintID: String?
+
+  public init(host: EidosHost, tintOpacityFor automationID: String? = nil) {
     precondition(Thread.isMainThread && !host.closed && host.templateProbe == nil)
+    tintID = automationID
     self.host = host
     host.templateProbe = self
     schedule()
@@ -28,6 +60,7 @@ public final class EidosTemplateProbe: ObservableObject {
 
   deinit { restore() }
 
+  public var tintOpacityCount: Int { items.filter { $0.ink.factor != 1 }.count }
   public var templateCount: Int { items.count }
   public var mountedCount: Int {
     items.filter { (host?.views[$0.id] as? NativeSymbol)?.projectsTemplate == true }.count
@@ -44,23 +77,24 @@ public final class EidosTemplateProbe: ObservableObject {
 
   // Only project fully visible registered templates. Never move the underlying
   // control, its image or its accessibility peer out of the host hierarchy.
-  private func item(_ host: EidosHost, _ id: UInt32) -> Item? {
+  private func item(_ host: EidosHost, _ id: UInt32, target: UInt32?) -> Item? {
     guard host.kinds[id] == 16, let view = host.views[id] as? NativeSymbol,
       view.isProbeTemplate, let image = view.image, view.isDescendant(of: host.root),
       !view.isHiddenOrHasHiddenAncestor, !view.bounds.isEmpty,
       view.visibleRect.contains(view.bounds) else { return nil }
+    let ink = Ink(view.contentTintColor, leafAlpha: view.alphaValue, targeted: id == target)
     var alpha: CGFloat = 1
     var current: NSView? = view
     while let ancestor = current, ancestor !== host.root {
       guard !(ancestor is NSScrollView), ancestor.frameRotation == 0,
             ancestor.boundsRotation == 0 else { return nil }
-      alpha *= ancestor.alphaValue
+      if ancestor !== view || ink.factor == 1 { alpha *= ancestor.alphaValue }
       current = ancestor.superview
     }
     let frame = view.convert(view.bounds, to: host.root)
     guard frame.size == view.bounds.size, host.root.bounds.contains(frame), alpha > 0 else { return nil }
     return Item(id: id, frame: frame.offsetBy(dx: -host.root.bounds.minX, dy: -host.root.bounds.minY),
-                image: image, tint: view.contentTintColor, alpha: alpha,
+                image: image, ink: ink, alpha: alpha,
                 enabled: view.isEnabled, appearance: view.effectiveAppearance)
   }
 
@@ -69,7 +103,14 @@ public final class EidosTemplateProbe: ObservableObject {
   public func refresh() {
     precondition(Thread.isMainThread)
     guard let host, !host.closed else { return }
-    let next = host.root.window == nil ? [] : host.views.keys.sorted().compactMap { item(host, $0) }
+    let target = tintID.flatMap { identifier in
+      Self.uniqueTarget(identifier, in: host.views.compactMapValues {
+        ($0 as? NativeSymbol)?.accessibilityIdentifier()
+      })
+    }
+    let next = host.root.window == nil ? [] : host.views.keys.sorted().compactMap {
+      item(host, $0, target: target)
+    }
     let live = Set(next.map(\.id))
     for old in items where !live.contains(old.id) {
       (host.views[old.id] as? NativeSymbol)?.projectsTemplate = false
