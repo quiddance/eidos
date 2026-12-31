@@ -269,6 +269,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_palette_recolors_existing_content_without_replacing_the_button() {
+        let mut ui = Ui::new("Palette", "org.test.palette", 320., 80.);
+        let button = ui.button_content(
+            "Back",
+            || {},
+            |ui| {
+                ui.text(|| "‹".into());
+            },
+        );
+        let palette = ui.windows_palette();
+        let ink = palette.clone();
+        button.style(move || Style {
+            foreground: ink.get().filter(|p| p.high_contrast).map(|p| p.foreground),
+            ..Default::default()
+        });
+        button.button_feedback(move || {
+            palette
+                .get()
+                .filter(|p| p.high_contrast)
+                .map(|p| ButtonFeedback {
+                    hover: p.foreground,
+                    pressed: p.background,
+                    ..Default::default()
+                })
+        });
+        ui.inner.borrow_mut().pending.clear();
+        for (contrast, fg, bg) in [
+            (1u32, 0xffd200ff, 0x000000ff),
+            (1, 0x110033ff, 0xeeffffff),
+            (0, 0x110033ff, 0xeeffffff),
+        ] {
+            let data: Vec<_> = [2, 1, 1, contrast, fg, bg]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            assert_eq!(
+                unsafe {
+                    eidos_ui_environment(
+                        &mut ui,
+                        Bytes {
+                            data: data.as_ptr(),
+                            len: data.len(),
+                        },
+                    )
+                },
+                1
+            );
+            let mut inner = ui.inner.borrow_mut();
+            let updates = std::mem::take(&mut inner.pending);
+            assert!(updates
+                .iter()
+                .all(|c| c.id == button.id && matches!(c.op, 5 | 50)));
+            let style = updates.iter().find(|c| c.op == 5).unwrap().appearance;
+            let feedback = updates.iter().find(|c| c.op == 50).unwrap();
+            assert_eq!(style.foreground_rgba, if contrast == 1 { fg } else { 0 });
+            assert_eq!(
+                (feedback.kind, feedback.index),
+                if contrast == 1 { (fg, bg) } else { (0, 0) }
+            );
+        }
+    }
+
+    #[test]
     fn feedback_round_trips_through_the_native_batch_and_resets() {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         let button = ui.button_content("Action", || {}, |_| {});

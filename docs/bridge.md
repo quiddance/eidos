@@ -162,7 +162,9 @@ For `EIDOS_IMAGE_REGISTER`, `id` is the resource identifier, `index` is version 
 
 ## Environment snapshots
 
-Pass exactly 12 little-endian bytes to `eidos_ui_environment`. Encode a `u32` version of 1, a `u32` color preference (0 unknown, 1 light, 2 dark), and a `u32` motion preference (0 unknown, 1 allow, 2 reduce). The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
+Pass little-endian `u32` words to `eidos_ui_environment`. Version 1 has three words (12 bytes). Send the version, color preference (0 unknown, 1 light, 2 dark) and motion preference (0 unknown, 1 allow, 2 reduce).
+
+The WinUI host sends version 2 with six words (24 bytes). Set the first word to 2, keep the two preferences and append the high-contrast flag (0 off, 1 on), system foreground and system background. Pack each color as `0xRRGGBBAA`. Version 1 clears any previously reported Windows palette. The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
 
 Deliver outside borrowed batches and layout callbacks. Environment effects can mount or remove views, so drain resulting commands before measuring. Equal snapshots have no effect. Valid snapshots after `Closing` are ignored. Dispose native observers and queued deliveries during host teardown. Application code reads the scoped memo described in [Native environment preferences](environment.md).
 

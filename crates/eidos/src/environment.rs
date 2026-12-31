@@ -16,7 +16,22 @@ pub struct Environment {
     pub reduced_motion: Option<bool>,
 }
 
+/// Windows system colors and high contrast preference for custom presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowsPalette {
+    pub high_contrast: bool,
+    pub foreground: Color,
+    pub background: Color,
+}
+
 impl Ui {
+    /// Observes system palette changes even when the color scheme stays the same.
+    /// Returns `None` until the host supplies a Windows palette.
+    pub fn windows_palette(&self) -> Memo<Option<WindowsPalette>> {
+        let palette = self.inner.borrow().windows_palette.clone();
+        memo(move || palette.get())
+    }
+
     /// The active theme's scheme, falling back to the native preference.
     pub fn color_scheme(&self) -> Memo<Option<ColorScheme>> {
         let inner = self.inner.borrow();
@@ -36,14 +51,21 @@ impl Ui {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<Environment, String> {
-    if bytes.len() != 12 {
-        return Err("environment snapshot must contain 12 bytes".into());
-    }
+fn decode(bytes: &[u8]) -> Result<(Environment, Option<WindowsPalette>), String> {
     let word = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-    if word(0) != 1 {
-        return Err("unsupported environment snapshot version".into());
-    }
+    let palette = match bytes.len() {
+        12 if word(0) == 1 => None,
+        24 if word(0) == 2 => Some(WindowsPalette {
+            high_contrast: match word(12) {
+                0 => false,
+                1 => true,
+                _ => return Err("invalid Windows high contrast preference".into()),
+            },
+            foreground: Color(word(16)),
+            background: Color(word(20)),
+        }),
+        _ => return Err("invalid environment snapshot version or size".into()),
+    };
     let preferred_color_scheme = match word(4) {
         0 => None,
         1 => Some(ColorScheme::Light),
@@ -56,10 +78,13 @@ fn decode(bytes: &[u8]) -> Result<Environment, String> {
         2 => Some(true),
         _ => return Err("invalid environment motion preference".into()),
     };
-    Ok(Environment {
-        preferred_color_scheme,
-        reduced_motion,
-    })
+    Ok((
+        Environment {
+            preferred_color_scheme,
+            reduced_motion,
+        },
+        palette,
+    ))
 }
 
 /// # Safety
@@ -68,20 +93,21 @@ fn decode(bytes: &[u8]) -> Result<Environment, String> {
 #[no_mangle]
 pub unsafe extern "C" fn eidos_ui_environment(app: *mut Ui, snapshot: Bytes) -> i32 {
     boundary(app, |ui| {
-        if snapshot.len != 12 || snapshot.data.is_null() {
-            return Err("environment snapshot must contain 12 readable bytes".into());
+        if !matches!(snapshot.len, 12 | 24) || snapshot.data.is_null() {
+            return Err("environment snapshot must contain 12 or 24 readable bytes".into());
         }
-        let value = decode(std::slice::from_raw_parts(snapshot.data, snapshot.len))?;
-        let environment = {
+        let (value, colors) = decode(std::slice::from_raw_parts(snapshot.data, snapshot.len))?;
+        let (environment, palette) = {
             let inner = ui.inner.borrow();
             if inner.dispatcher.is_closing() {
                 return Ok(());
             }
-            inner.environment.clone()
+            (inner.environment.clone(), inner.windows_palette.clone())
         };
-        if environment.get() != Some(value) {
+        batch(|| {
             environment.set(Some(value));
-        }
+            palette.set(colors);
+        });
         Ok(())
     })
 }
@@ -116,7 +142,8 @@ mod tests {
     fn all_supported_fields_and_unknowns_decode() {
         for color in 0..=2 {
             for motion in 0..=2 {
-                let value = decode(&snapshot(1, color, motion)).unwrap();
+                let (value, palette) = decode(&snapshot(1, color, motion)).unwrap();
+                assert_eq!(palette, None);
                 assert_eq!(
                     value.preferred_color_scheme,
                     [None, Some(ColorScheme::Light), Some(ColorScheme::Dark)][color as usize]
@@ -127,6 +154,80 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn windows(contrast: u32, foreground: u32) -> Vec<u8> {
+        [2, 1, 2, contrast, foreground, 0x12345678]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn windows_palette_changes_are_atomic_and_scoped_to_one_host() {
+        let mut ui = app();
+        let mut peer = app();
+        let environment = ui.environment();
+        let palette = ui.windows_palette();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let output = seen.clone();
+        let _effect = effect(move || output.borrow_mut().push((environment.get(), palette.get())));
+        let first = windows(0, 0xabcdef90);
+        let second = windows(1, 0xabcdef90);
+        let third = windows(1, 0x87654321);
+        assert_eq!(send(&mut ui, &first), 1);
+        assert_eq!(send(&mut peer, &first), 1);
+        assert_eq!(send(&mut ui, &second), 1);
+        assert_eq!(send(&mut ui, &third), 1);
+        assert_eq!(send(&mut ui, &third), 1);
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 2)), 1);
+        let env = Some(Environment {
+            preferred_color_scheme: Some(ColorScheme::Light),
+            reduced_motion: Some(true),
+        });
+        let colors = |high_contrast, foreground| {
+            Some(WindowsPalette {
+                high_contrast,
+                foreground: Color(foreground),
+                background: Color(0x12345678),
+            })
+        };
+        assert_eq!(
+            *seen.borrow(),
+            [
+                (None, None),
+                (env, colors(false, 0xabcdef90)),
+                (env, colors(true, 0xabcdef90)),
+                (env, colors(true, 0x87654321)),
+                (env, None),
+            ]
+        );
+        assert_eq!(peer.windows_palette().get(), colors(false, 0xabcdef90));
+    }
+
+    #[test]
+    fn invalid_and_late_snapshots_leave_the_palette_intact() {
+        let mut ui = app();
+        let palette = ui.windows_palette();
+        let environment = ui.environment();
+        assert_eq!(send(&mut ui, &windows(1, 0xfedcba98)), 1);
+        let before = (environment.get(), palette.get());
+        let invalid = windows(2, 0);
+        let mut wrong_version = windows(0, 0);
+        wrong_version[..4].copy_from_slice(&1u32.to_le_bytes());
+        let mut wrong_motion = windows(0, 0);
+        wrong_motion[8] = 3;
+        for bytes in [&invalid[..], &invalid[..23], &wrong_version, &wrong_motion] {
+            assert_eq!(send(&mut ui, bytes), 0);
+            assert_eq!((environment.get(), palette.get()), before);
+        }
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        assert_eq!(send(&mut ui, &windows(0, 0)), 1);
+        assert_eq!(send(&mut ui, &snapshot(1, 0, 0)), 1);
+        let inner = Rc::downgrade(&ui.inner);
+        drop(ui);
+        assert!(inner.upgrade().is_none());
+        assert_eq!((environment.get(), palette.get()), before);
     }
 
     #[test]
