@@ -51,7 +51,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     controls::FontIcon disclosure{nullptr};
     controls::TextBlock caption{nullptr};
     bool buttonObserved = false, buttonPending = false, buttonContent = false;
-    bool buttonFeedback = false;
+    bool buttonFeedback = false, middleClickEnabled = false;
     xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
     std::shared_ptr<eidos_otp::Code> otp;

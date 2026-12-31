@@ -767,6 +767,42 @@ mod tests {
     }
 
     #[test]
+    fn row_position_and_selection_do_not_replace_the_name() {
+        let mut ui = app();
+        let selected = signal(false);
+        let position = signal("1 of 5");
+        let read = selected.clone();
+        let row = ui.selectable_row(
+            "Inbox",
+            move || read.get(),
+            || {},
+            |ui| {
+                ui.text(|| "Inbox".into());
+            },
+        );
+        row.button_accessible_label(|| "Inbox, Work".into());
+        let read = position.clone();
+        row.accessible_details(move || (read.get().into(), String::new()));
+        row.on_middle_click(|| {});
+        layout(&mut ui, 320.);
+        selected.set(true);
+        position.set("2 of 5");
+        layout(&mut ui, 320.);
+        assert_eq!(id(&ui, "Inbox, Work"), row.id);
+        let inner = ui.inner.borrow();
+        let changes = &inner.outgoing;
+        assert!(changes
+            .iter()
+            .any(|c| c.id == row.id && c.op == 35 && c.checked));
+        assert!(changes
+            .iter()
+            .any(|c| c.id == row.id && c.op == 53 && c.text == b"2 of 5" && c.label.is_empty()));
+        assert!(!changes
+            .iter()
+            .any(|c| c.id == row.id && matches!(c.op, 0 | 1 | 41 | 63)));
+    }
+
+    #[test]
     fn selectable_row_retains_selection_and_enabled_binding_across_theme_changes() {
         let mut ui = app();
         let selected = signal(false);

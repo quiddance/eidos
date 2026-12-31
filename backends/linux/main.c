@@ -53,7 +53,7 @@ typedef struct {
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
   guint navigation_keys;
-  gboolean observes_button, navigation_back, context_menu, blocked, disabled;
+  gboolean observes_button, navigation_back, context_menu, middle_click, blocked, disabled;
   guint overlay_event, overlay_action;
   struct OverlaySurface *surface;
   uint8_t button_state;
@@ -338,6 +338,19 @@ static void changed(GtkWidget *widget, gpointer context) {
   check(h, eidos_ui_event(h->app, n->id, event,
                           (EidosBytes){(const uint8_t *)value, strlen(value)},
                           checked));
+  flush(h);
+}
+static void middle_released(GtkGestureClick *gesture, int count, double x,
+                            double y, gpointer data) {
+  Node *n = data;
+  EidosHost *h = n->host;
+  GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  if (count < 1 || h->closed || h->applying || widget != n->widget ||
+      g_hash_table_lookup(h->nodes, GUINT_TO_POINTER(n->id)) != n ||
+      !gtk_widget_get_mapped(widget) || !gtk_widget_is_sensitive(widget) ||
+      !gtk_widget_contains(widget, x, y))
+    return;
+  check(h, eidos_ui_event(h->app, n->id, EIDOS_MIDDLE_CLICK, (EidosBytes){0}, 0));
   flush(h);
 }
 static void switch_changed(GObject *object, GParamSpec *property, gpointer data) {
@@ -726,7 +739,7 @@ static void remove_node(EidosHost *h, uint32_t id) {
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->context_menu || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+  if (n->context_menu || n->middle_click || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
       GObject *controller = g_list_model_get_item(controllers, i);
@@ -1228,6 +1241,19 @@ static void flush(EidosHost *h) {
         else gtk_widget_remove_css_class(n->widget, "error");
         g_free(label);
         g_free(help);
+        continue;
+      }
+      if (c->op == EIDOS_ENABLE_MIDDLE_CLICK) {
+        if (!n->middle_click &&
+            (n->kind == EIDOS_UI_BUTTON || n->kind == EIDOS_UI_CONTENT_BUTTON)) {
+          n->middle_click = TRUE;
+          GtkGesture *click = gtk_gesture_click_new();
+          gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_MIDDLE);
+          gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click),
+                                                     GTK_PHASE_CAPTURE);
+          g_signal_connect(click, "released", G_CALLBACK(middle_released), n);
+          gtk_widget_add_controller(n->widget, GTK_EVENT_CONTROLLER(click));
+        }
         continue;
       }
       if (c->op == EIDOS_OBSERVE_BUTTON) {
