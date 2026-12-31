@@ -314,6 +314,20 @@ impl Element {
         });
     }
 
+    /// Mark a standalone label as a polite Windows UI Automation live region.
+    /// Call once when creating each label. Text updates retain the setting.
+    /// This sets metadata only. It neither moves focus nor sends a notification.
+    /// Other hosts ignore this call.
+    ///
+    /// # Panics
+    /// On Windows, the target must be a nondecorative text label.
+    #[track_caller]
+    pub fn windows_live_polite(&self) {
+        if cfg!(any(target_os = "windows", test)) {
+            self.configure_text(66, 0, false);
+        }
+    }
+
     /// Request a Windows UI Automation notification from a button or standalone
     /// label. The message leaves the accessible name unchanged. Other hosts
     /// ignore this call. Empty messages are ignored.
@@ -599,6 +613,53 @@ mod tests {
                 });
             },
         );
+    }
+
+    #[test]
+    fn polite_live_text_configures_each_mount_once_without_focus_or_notifications() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.text(|| "Ordinary".into());
+        let status = signal("Ready");
+        let value = status.clone();
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let handle = Rc::new(RefCell::new(None));
+        let slot = handle.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let read = value.clone();
+                let label = ui.text(move || read.get().into());
+                label.windows_live_polite();
+                slot.replace(Some(label));
+            },
+        );
+        let first = handle.take().unwrap();
+        status.set("Checking");
+        assert_eq!(ui.inner.borrow().nodes[&first.id].text, "Checking");
+        mounted.set(false);
+        first.windows_live_polite();
+        mounted.set(true);
+        let second = handle.take().unwrap();
+        assert_ne!(first.id, second.id);
+        status.set("Done");
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&second.id].text, "Done");
+        let settings = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 66)
+            .map(|c| (c.id, c.kind, c.index))
+            .collect::<Vec<_>>();
+        assert_eq!(settings, [(first.id, 2, 0), (second.id, 2, 0)]);
+        assert!(!inner.pending.iter().any(|c| matches!(c.op, 13 | 59)));
+    }
+
+    #[test]
+    #[should_panic(expected = "expected standalone ui.text")]
+    fn polite_live_text_rejects_decorative_labels() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).windows_live_polite();
     }
 
     #[test]

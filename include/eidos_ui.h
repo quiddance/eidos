@@ -330,6 +330,9 @@ enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
 /* In command order, discard earlier deferred focus or selection requests for
  * id only. Leave current focus, composition and later requests intact. */
 enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
+/* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
+ * No message, focus request or explicit automation event. */
+enum { EIDOS_LIVE_POLITE=66 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order

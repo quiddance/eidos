@@ -785,6 +785,11 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_CENTER_TEXT:
     nodes.at(c.id).view.as<controls::TextBlock>().TextAlignment(xaml::TextAlignment::Center);
     break;
+  case EIDOS_LIVE_POLITE:
+    xaml::Automation::AutomationProperties::SetLiveSetting(
+        nodes.at(c.id).view.as<controls::TextBlock>(),
+        xaml::Automation::Peers::AutomationLiveSetting::Polite);
+    break;
   case EIDOS_SET_HEADING:
     xaml::Automation::AutomationProperties::SetHeadingLevel(
         nodes.at(c.id).view, static_cast<xaml::Automation::Peers::AutomationHeadingLevel>(c.index));
