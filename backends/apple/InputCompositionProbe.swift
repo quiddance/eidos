@@ -78,11 +78,13 @@ public struct EidosIsolatedInput: View {
   private let tracksLayout: Bool
   public let originalFrame: CGRect
 
-  public init?(host: EidosHost, automationID: String, tracksLayout: Bool = false) {
+  public init?(host: EidosHost, automationID: String, tracksLayout: Bool = false,
+               usesControlTextColor: Bool = false) {
     guard !host.closed, (!tracksLayout || host.inputProbe == nil), host.root.window == nil, !host.root.bounds.isEmpty,
           !automationID.isEmpty else { return nil }
     let matches = host.views.filter { $0.value.accessibilityIdentifier() == automationID }
     guard matches.count == 1, let (id, view) = matches.first, host.kinds[id] == 4,
+          !usesControlTextColor || (host.appearances[id]?.mask ?? 0) & 2 == 0,
           let field = view as? NativeInput, field.plainInsets != nil,
           field.window == nil, field.currentEditor() == nil,
           field.isDescendant(of: host.root), !field.isHiddenOrHasHiddenAncestor,
@@ -107,6 +109,15 @@ public struct EidosIsolatedInput: View {
     field.removeFromSuperview()
     // The captured frame already includes the editor outset. SwiftUI must use it once.
     field.alignsToPhysicalFrame = true
+    if usesControlTextColor {
+      field.probeControlTextColor = true
+      field.textColor = .controlTextColor
+    }
+  }
+
+  public var usesControlTextColor: Bool {
+    field.probeControlTextColor && !host.closed && host.views[id] === field && (host.appearances[id]?.mask ?? 0) & 2 == 0
+      && field.textColor == NSColor.controlTextColor
   }
 
   /// Live target before SwiftUI settles. Nil for an invalid tracked placement.

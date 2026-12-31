@@ -1,5 +1,6 @@
 #if os(macOS) && EIDOS_COMPOSITION_PROBE
 import AppKit
+import SwiftUI
 
 @main
 enum TemplateTintCheck {
@@ -37,12 +38,19 @@ enum TemplateTintCheck {
     precondition(Probe.Ink(nil, leafAlpha: 0.8, targeted: true).factor == 1)
     precondition(Probe.Ink(.red, leafAlpha: 1, targeted: true).factor == 1)
     precondition(Probe.Ink(.red, leafAlpha: 0.8, targeted: false).factor == 1)
+    let primary = Probe.Ink(.labelColor, leafAlpha: 0.8, targeted: true, usesSwiftUIPrimary: true)
+    precondition(primary.usesSwiftUIPrimary)
+    precondition(!Probe.Ink(.labelColor, leafAlpha: 0.8, targeted: true).usesSwiftUIPrimary)
+    precondition(!Probe.Ink(.red, leafAlpha: 0.8, targeted: false, usesSwiftUIPrimary: true).usesSwiftUIPrimary)
+    precondition(!Probe.Ink(nil, leafAlpha: 0.8, targeted: true, usesSwiftUIPrimary: true).usesSwiftUIPrimary)
     let source = NSColor(name: nil) { appearance in
       NSColor.red.withAlphaComponent(appearance.name == .darkAqua ? 0.5 : 0.25)
     }
     let tint = Probe.Ink(source, leafAlpha: 0.8, targeted: true).tint!
     for name in [NSAppearance.Name.aqua, .darkAqua] {
       NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+        let reference = NSColor(SwiftUI.Color.primary.opacity(0.8))
+        precondition(primary.tint!.usingColorSpace(.sRGB)! == reference.usingColorSpace(.sRGB)!)
         let semantic = Probe.Ink(.labelColor, leafAlpha: 0.8, targeted: true).tint!
         precondition(abs(semantic.alphaComponent - NSColor.labelColor.alphaComponent * 0.8) < 0.00001)
         let expected: CGFloat = name == .darkAqua ? 0.4 : 0.2

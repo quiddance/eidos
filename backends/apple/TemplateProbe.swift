@@ -1,6 +1,7 @@
 #if os(macOS) && EIDOS_COMPOSITION_PROBE
 import AppKit
 import Combine
+import SwiftUI
 
 /// Static composition experiment for one mounted host. Use on the UI thread.
 public final class EidosTemplateProbe: ObservableObject {
@@ -19,14 +20,17 @@ public final class EidosTemplateProbe: ObservableObject {
   struct Ink: Equatable {
     let source: NSColor?
     let factor: CGFloat
+    let usesSwiftUIPrimary: Bool
 
-    init(_ source: NSColor?, leafAlpha: CGFloat, targeted: Bool) {
+    init(_ source: NSColor?, leafAlpha: CGFloat, targeted: Bool, usesSwiftUIPrimary: Bool = false) {
       self.source = source
       factor = targeted && source != nil && leafAlpha > 0 && leafAlpha < 1 ? leafAlpha : 1
+      self.usesSwiftUIPrimary = usesSwiftUIPrimary && factor != 1
     }
 
     var tint: NSColor? {
       guard let source, factor != 1 else { return source }
+      if usesSwiftUIPrimary { return NSColor(SwiftUI.Color.primary.opacity(Double(factor))) }
       return NSColor(name: nil) { appearance in
         var result = source
         appearance.performAsCurrentDrawingAppearance {
@@ -49,10 +53,13 @@ public final class EidosTemplateProbe: ObservableObject {
   private var pending = false
 
   private let tintID: String?
+  private let usesSwiftUIPrimary: Bool
 
-  public init(host: EidosHost, tintOpacityFor automationID: String? = nil) {
+  public init(host: EidosHost, tintOpacityFor automationID: String? = nil,
+              usesSwiftUIPrimary: Bool = false) {
     precondition(Thread.isMainThread && !host.closed && host.templateProbe == nil)
     tintID = automationID
+    self.usesSwiftUIPrimary = usesSwiftUIPrimary
     self.host = host
     host.templateProbe = self
     schedule()
@@ -61,6 +68,7 @@ public final class EidosTemplateProbe: ObservableObject {
   deinit { restore() }
 
   public var tintOpacityCount: Int { items.filter { $0.ink.factor != 1 }.count }
+  public var swiftUIPrimaryCount: Int { items.filter { $0.ink.usesSwiftUIPrimary }.count }
   public var templateCount: Int { items.count }
   public var mountedCount: Int {
     items.filter { (host?.views[$0.id] as? NativeSymbol)?.projectsTemplate == true }.count
@@ -82,7 +90,8 @@ public final class EidosTemplateProbe: ObservableObject {
       view.isProbeTemplate, let image = view.image, view.isDescendant(of: host.root),
       !view.isHiddenOrHasHiddenAncestor, !view.bounds.isEmpty,
       view.visibleRect.contains(view.bounds) else { return nil }
-    let ink = Ink(view.contentTintColor, leafAlpha: view.alphaValue, targeted: id == target)
+    let ink = Ink(view.contentTintColor, leafAlpha: view.alphaValue, targeted: id == target,
+                  usesSwiftUIPrimary: usesSwiftUIPrimary)
     var alpha: CGFloat = 1
     var current: NSView? = view
     while let ancestor = current, ancestor !== host.root {

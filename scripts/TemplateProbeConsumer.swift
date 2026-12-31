@@ -34,3 +34,14 @@ func checkInput(_ input: EidosIsolatedInput, frame: CGRect, selection: NSRange?)
   precondition(input.isAligned && input.currentFrame == frame)
   if let selection { precondition(input.activeSelection == selection) }
 }
+
+@MainActor
+func semanticCapture(host: EidosHost, iconID: String, inputID: String,
+                     primary: Bool, controlInk: Bool) -> (EidosTemplateProbe, EidosIsolatedInput) {
+  let probe = EidosTemplateProbe(host: host, tintOpacityFor: iconID, usesSwiftUIPrimary: primary)
+  let field = EidosIsolatedInput(host: host, automationID: inputID, tracksLayout: true,
+                                 usesControlTextColor: controlInk)!
+  precondition(!controlInk || field.usesControlTextColor)
+  precondition(probe.swiftUIPrimaryCount == 0)
+  return (probe, field)
+}

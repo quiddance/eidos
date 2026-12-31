@@ -163,7 +163,7 @@ MainActor.assumeIsolated {
   precondition(EidosIsolatedInput(host: fixture, automationID: "decorative.search") == nil)
   let ordinary = input("ordinary", in: fixture.root)!
   let ordinaryAlignment = ordinary.alignmentRect(forFrame: ordinary.frame)
-  let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned", tracksLayout: true)!
+  let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned", tracksLayout: true, usesControlTextColor: true)!
   // SwiftUI positions the alignment rect. The probe already supplies the full native frame.
   precondition(original.alignmentRect(forFrame: rect) == rect)
   precondition(original.frame(forAlignmentRect: rect) == rect)
@@ -172,6 +172,7 @@ MainActor.assumeIsolated {
   precondition(original.superview == nil && input("ordinary", in: fixture.root) != nil)
   precondition(EidosIsolatedInput(host: fixture, automationID: "aligned") == nil)
   let detached = original.frame
+  precondition(isolated.usesControlTextColor && original.textColor == .controlTextColor)
   fixture.root.setFrameSize(fixture.sizeThatFits(width: 276))
   isolated.refresh()
   precondition(original.frame == detached && !isolated.isAligned && isolated.activeSelection == nil)
