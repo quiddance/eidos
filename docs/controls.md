@@ -211,6 +211,24 @@ The native editor still handles selection, marked text and submission. Supply a 
 
 `text_accessible_label` binds a spoken name to standalone text. Return an empty string to restore the default. Keep automation identifiers stable when translating or updating the label. For decorative text inside a button, give the button its accessible name instead.
 
+## Localized integer counts
+
+Enable the `integer-format` feature on your `eidos` dependency. Create one formatter for the view and reuse it when the count changes.
+
+```rust
+use eidos::{IntegerFormatter, Signal, Ui};
+
+fn results(ui: &mut Ui, total: Signal<i64>) -> Result<(), String> {
+    let numbers = IntegerFormatter::current()?;
+    ui.text(move || numbers.format(total.get()));
+    Ok(())
+}
+```
+
+Use `IntegerFormatter::new("en-US")?` for a specific formatting locale. It renders `123456789` as `123,456,789`. Format each number separately and let your translation determine the order and surrounding words. Allow space for grouping separators in the label.
+
+On macOS, iOS and iPadOS, `current()` uses the current Core Foundation locale. Windows, Linux and Android use ICU4X with the system’s preferred locale. Supply the locale explicitly when an app overrides that preference. Recreate the formatter when the locale changes. The formatter accepts signed 64-bit integers and leaves numeric editing and parsing unchanged.
+
 ## Number fields
 
 Pass a typed signal directly for an unbounded field. Use `NumberField` for inclusive limits, decimal formatting or a pair of step buttons.

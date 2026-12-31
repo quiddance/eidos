@@ -3,7 +3,19 @@ name = "eidos"
 version = "0.1.0"
 edition = "2021"
 publish = false
+[features]
+integer-format = ["dep:icu_locale_core", "dep:icu_decimal", "dep:sys-locale", "dep:core-foundation", "dep:core-foundation-sys"]
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+core-foundation = { version = "0.10", optional = true }
+core-foundation-sys = { version = "0.8.7", optional = true }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+icu_decimal = { version = "2.1", optional = true }
+sys-locale = { version = "0.3", optional = true }
+
 [dependencies]
+icu_locale_core = { version = "2.1", features = ["alloc"], optional = true }
 eidos-state = { path = "../eidos-state" }
 taffy = "0.9"
 

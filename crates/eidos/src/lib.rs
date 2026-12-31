@@ -69,6 +69,10 @@ mod anchor;
 pub use anchor::*;
 mod fields;
 pub use fields::*;
+#[cfg(feature = "integer-format")]
+mod integer_format;
+#[cfg(feature = "integer-format")]
+pub use integer_format::IntegerFormatter;
 mod number;
 pub use number::*;
 mod button;
