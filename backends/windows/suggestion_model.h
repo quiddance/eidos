@@ -8,6 +8,25 @@
 #include <vector>
 
 namespace eidos_suggestions {
+// Commands borrow the current batch's storage. Drain them after the final
+// inherited enabled state is known, before returning the batch to Rust.
+template <typename Command> class Pending {
+  std::vector<Command const *> commands;
+
+public:
+  void add(Command const &command) { commands.push_back(&command); }
+
+  template <typename Sync, typename Apply>
+  void finish(bool dirty, Sync syncEnabled, Apply applyIfLive) {
+    std::vector<Command const *> batch;
+    batch.swap(commands);
+    if (dirty)
+      syncEnabled();
+    for (auto command : batch)
+      applyIfLive(*command);
+  }
+};
+
 // Use native object identity, never display text, to map an event to a row.
 // Replacing or closing the list invalidates tickets already in the dispatcher.
 template <typename Row> struct Rows {

@@ -24,7 +24,77 @@ static Bytes encode(std::uint64_t revision, const Labels &rows,
   return bytes;
 }
 
+static void checkBatch(bool styleFirst) {
+  struct Command {
+    int id;
+    Bytes data;
+    bool open;
+  };
+  const Command first{1, encode(1, {"first"}), true};
+  const Command next{1, encode(2, {"next"}), true};
+  const Command close{1, next.data, false};
+  const Command removed{2, encode(3, {"removed"}), true};
+  eidos_suggestions::Pending<Command> pending;
+  eidos_suggestions::Model model;
+  eidos_suggestions::Rows<int> rows;
+  int syncs = 0, applied = 0;
+  bool enabled = false, desired = false, visible = false;
+  auto sync = [&] {
+    ++syncs;
+    enabled = desired;
+    if (!enabled)
+      visible = false;
+  };
+  auto apply = [&](Command const &command) {
+    if (command.id != 1)
+      return; // Removed before the end of this batch.
+    ++applied;
+    assert(model.apply(command.data.data(), command.data.size(), command.open));
+    rows.reset();
+    visible = enabled && model.open;
+    if (visible)
+      rows.choices.push_back(42);
+  };
+  if (styleFirst)
+    desired = true;
+  pending.add(first);
+  if (!styleFirst)
+    desired = true;
+  pending.finish(true, sync, apply);
+  assert(visible && applied == 1 && syncs == 1);
+  pending.add(next);
+  pending.finish(false, sync, apply);
+  assert(visible && model.revision == 2 && applied == 2 && syncs == 1);
+  const auto stale = rows.ticket(42);
+  pending.add(close);
+  pending.add(next);
+  pending.finish(false, sync, apply);
+  assert(visible && stale && !rows.current(*stale) && applied == 4);
+
+  visible = false; // Native dismissal, no new suggestion command.
+  pending.finish(true, sync, apply);
+  assert(!visible && applied == 4 && syncs == 2);
+  pending.add(removed);
+  pending.finish(false, sync, apply);
+  assert(!visible && applied == 4 && model.revision == 2);
+  pending.add(next);
+  desired = false;
+  pending.finish(true, sync, apply);
+  assert(!visible && !enabled && applied == 5 && syncs == 3);
+
+  // An explicit close wins even if the field becomes enabled in that batch.
+  pending.add(next);
+  pending.add(close);
+  desired = true;
+  pending.finish(true, sync, apply);
+  assert(enabled && !visible && !model.open && applied == 7);
+  pending.finish(false, sync, apply);
+  assert(!visible && applied == 7);
+}
+
 int main() {
+  checkBatch(true);
+  checkBatch(false);
   // Distinct row objects may share a display label. Disabled status rows
   // are never added to the set of selectable objects.
   eidos_suggestions::Rows<int> native;

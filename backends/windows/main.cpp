@@ -769,9 +769,6 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT:
     eidos_controls::searchPresentation(nodes.at(c.id).view.as<controls::AutoSuggestBox>(), c);
     break;
-  case EIDOS_SET_SUGGESTIONS:
-    eidos_suggestions::apply(*this, c);
-    break;
   case EIDOS_ENABLE_SUBMIT: {
     auto &node = nodes.at(c.id);
     if (node.kind == EIDOS_UI_SEARCH_FIELD) {
@@ -1036,9 +1033,16 @@ void EidosHost::flush() {
     bool textOnly = batch.len != 0;
     bool dirty = false;
     bool presenting = false;
+    // A field or its parent can become enabled in this same batch. Keep
+    // suggestion commands in order until WinUI has the final enabled state.
+    eidos_suggestions::Pending<EidosCommand> suggestions;
     for (size_t i = 0; i < batch.len; ++i) {
       auto &c = batch.data[i];
       textOnly &= c.op == EIDOS_SET_TEXT;
+      if (c.op == EIDOS_SET_SUGGESTIONS) {
+        suggestions.add(c);
+        continue;
+      }
       if (c.op == EIDOS_MOVE) {
         if (auto used = reorder(*this, &c, batch.len - i)) {
           i += used - 1;
@@ -1058,8 +1062,12 @@ void EidosHost::flush() {
     }
     if (!textOnly)
       ++textEpoch;
-    if (dirty)
-      syncEnabled(*this);
+    // Finish before layout or another Rust call invalidates the borrowed batch.
+    suggestions.finish(dirty, [this] { syncEnabled(*this); },
+                       [this](EidosCommand const &command) {
+                         if (nodes.contains(command.id))
+                           eidos_suggestions::apply(*this, command);
+                       });
     images->drain();
     // Newly mounted overlay controls need their WinUI templates before
     // Taffy caches the first intrinsic size.
