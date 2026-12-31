@@ -350,6 +350,9 @@ func string(_ bytes: EidosBytes) -> String {
 }
 public final class EidosHost: NSObject {
   let app: OpaquePointer
+  #if os(macOS) && EIDOS_COMPOSITION_PROBE
+    weak var templateProbe: EidosTemplateProbe?
+  #endif
   #if os(macOS)
     public let root: NativeView = HostRootView()
   #else
@@ -389,6 +392,9 @@ public final class EidosHost: NSObject {
   var managesWindows = false
 
   private func updateWindowAppearance() {
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      templateProbe?.schedule()
+    #endif
     guard managesWindows, let window = root.window else { return }
     #if os(macOS)
       window.appearance = root.appearance
@@ -561,6 +567,9 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      templateProbe?.close()
+    #endif
     #if os(macOS)
       for popup in searchPopups.values { popup.close() }
       searchPopups.removeAll()
@@ -1555,6 +1564,9 @@ public final class EidosHost: NSObject {
       }
     }
     overlays.layout()
+    #if os(macOS) && EIDOS_COMPOSITION_PROBE
+      templateProbe?.schedule()
+    #endif
   }
   func reportViewports() -> Bool {
     for (id, view) in views where kinds[id] == 7 {

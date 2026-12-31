@@ -25,6 +25,15 @@ final class NativeSymbolCell: NSImageCell {
 }
 
 class NativeSymbol: NSImageView {
+  #if EIDOS_COMPOSITION_PROBE
+    var isProbeTemplate = false
+    var projectsTemplate = false {
+      didSet { if oldValue != projectsTemplate { needsDisplay = true } }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+      if !projectsTemplate { super.draw(dirtyRect) }
+    }
+  #endif
   override class var cellClass: AnyClass? { get { NativeSymbolCell.self } set {} }
   var spokenValue: String?
   override func accessibilityValue() -> Any? { spokenValue ?? super.accessibilityValue() }
@@ -85,6 +94,9 @@ func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = 
       systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown
     if label.isEmpty {
+      #if EIDOS_COMPOSITION_PROBE
+        view.isProbeTemplate = template != nil
+      #endif
       hideDecorativeSymbol(view)
     } else {
       view.setAccessibilityElement(true)
@@ -183,6 +195,9 @@ extension EidosHost {
         (destructive ? .systemRed : accented ? .alternateSelectedControlTextColor : .controlTextColor)
       (views[id] as? NSTextField)?.textColor = tint
       (views[id] as? NSImageView)?.contentTintColor = tint
+      #if EIDOS_COMPOSITION_PROBE
+        templateProbe?.schedule()
+      #endif
     #else
       let button = views[owner] as? NativeButton
       let tint: UIColor = mask & 2 != 0 ? (button?.titleColor(for: .normal) ?? .label) :
