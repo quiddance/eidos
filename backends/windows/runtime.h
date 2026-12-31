@@ -1,5 +1,6 @@
 #pragma once
 #include "host.h"
+#include "scrim.h"
 #include <cmath>
 #include <deque>
 #include <functional>
@@ -54,6 +55,12 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     bool buttonFeedback = false;
     xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
+    std::shared_ptr<ScrimPress> scrim;
+    void cancelScrim() {
+      if (!scrim) return;
+      scrim->reset();
+      view.ReleasePointerCaptures();
+    }
     std::shared_ptr<eidos_otp::Code> otp;
     std::shared_ptr<eidos_suggestions::Binding> suggestions;
     xaml::FrameworkElement mounted() const {

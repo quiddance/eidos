@@ -169,7 +169,8 @@ void EidosHost::close() {
   if (images)
     images->close();
   for (auto &[id, n] : nodes) {
-    if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
+    n.cancelScrim();
+  if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
     if (n.timer) n.timer.Stop();
     if (n.flyout) n.flyout.Hide();
     if (n.dialog) n.dialog.Hide();
@@ -313,20 +314,45 @@ void EidosHost::create(EidosCommand const &c) {
     shield.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
     shield.IsTabStop(false);
     shield.AllowFocusOnInteraction(false);
-    shield.PointerPressed([weak, id](auto const &sender, auto const &args) {
-      args.Handled(true);
+    auto press = n.scrim = std::make_shared<ScrimPress>();
+    auto admitted = [weak, id](auto const &sender) {
       auto host = weak.lock();
       if (!host || host->stopped || host->applying)
-        return;
+        return false;
       auto it = host->nodes.find(id);
-      if (it == host->nodes.end() || it->second.view != sender ||
-          !eidos_focus::enabled(host.get(), it->second) ||
-          !eidos_focus::active(host.get(), it->second.view))
+      return it != host->nodes.end() && it->second.view == sender &&
+             it->second.view.IsLoaded() &&
+             eidos_focus::enabled(host.get(), it->second) &&
+             eidos_focus::active(host.get(), it->second.view);
+    };
+    shield.PointerPressed([admitted, press](auto const &sender, auto const &args) {
+      args.Handled(true);
+      auto pointer = args.Pointer();
+      if (!admitted(sender) || !press->begin(pointer.PointerId()))
         return;
-      sendControl(weak, id, EIDOS_CLICK);
+      if (!sender.template as<xaml::UIElement>().CapturePointer(pointer))
+        press->cancel(pointer.PointerId());
     });
+    shield.PointerReleased([weak, id, admitted, press](auto const &sender, auto const &args) {
+      args.Handled(true);
+      auto pointer = args.Pointer();
+      if (!press->finish(pointer.PointerId()))
+        return;
+      // Releasing capture can synchronously deliver PointerCaptureLost.
+      auto view = sender.template as<xaml::UIElement>();
+      bool canceled = args.GetCurrentPoint(view).Properties().IsCanceled();
+      view.ReleasePointerCapture(pointer);
+      if (!canceled && admitted(sender))
+        sendControl(weak, id, EIDOS_CLICK);
+    });
+    auto cancel = [press](auto const &, auto const &args) {
+      args.Handled(true);
+      press->cancel(args.Pointer().PointerId());
+    };
+    shield.PointerCanceled(cancel);
+    shield.PointerCaptureLost(cancel);
+    shield.Unloaded([press](auto const &, auto const &) { press->reset(); });
     auto consume = [](auto const &, auto const &args) { args.Handled(true); };
-    shield.PointerReleased(consume);
     shield.PointerWheelChanged(consume);
     shield.Tapped(consume);
     shield.RightTapped(consume);
@@ -684,6 +710,7 @@ void EidosHost::scheduleReveals() {
 void EidosHost::remove(uint32_t id) {
   cancelReveals(id);
   auto &n = nodes.at(id);
+  n.cancelScrim();
   if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
   eidos_overlays::remove(*this, n);
   input->remove(id);
@@ -832,6 +859,16 @@ void EidosHost::apply(EidosCommand const &c) {
     if (!c.checked) {
       cancelReveals(c.id);
       input->focus->cancelWithin(c.id);
+      for (auto &[target, node] : nodes) {
+        if (!node.scrim) continue;
+        for (auto it = nodes.find(target); it != nodes.end();
+             it = nodes.find(it->second.parent)) {
+          if (it->first == c.id) {
+            node.cancelScrim();
+            break;
+          }
+        }
+      }
     }
     nodes.at(c.id).mounted().Visibility(c.checked ? xaml::Visibility::Visible
                                                 : xaml::Visibility::Collapsed);

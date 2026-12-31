@@ -7,7 +7,7 @@ pub(super) const SCRIM: u32 = 22;
 impl Ui {
     /// A transparent pointer shield for [Ui::stack]. Place it after the
     /// content it covers and before the panel. Windows calls the handler on
-    /// press, macOS on primary click. The owner decides when to hide it.
+    /// matching pointer release, macOS on primary click. The owner decides when to hide it.
     /// Provide a keyboard and accessible dismissal action in the panel.
     #[track_caller]
     pub fn scrim(&mut self, dismiss: impl FnMut() + 'static) -> Element {

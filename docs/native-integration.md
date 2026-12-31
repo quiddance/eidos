@@ -335,7 +335,7 @@ ui.stack(style! { grow: 1 }, |ui| {
 });
 ```
 
-The scrim starts transparent. Set its background to dim the page. WinUI asks for dismissal on pointer down. AppKit waits for a primary click that ends on the scrim and cancels on drag. The scrim takes no keyboard focus and adds no accessible action. Keep an accessible close button in the panel and handle focus restoration in the owner.
+The scrim starts transparent. Set its background to dim the page. WinUI consumes the press and asks for dismissal when the same captured pointer is released. Cancellation, lost capture or hiding the scrim ends the gesture without dismissal. AppKit waits for a primary click that ends on the scrim and cancels on drag. The scrim takes no keyboard focus and adds no accessible action. Keep an accessible close button in the panel and handle focus restoration in the owner.
 
 This shield covers siblings in the same native view tree. The host still controls separate windows and child HWNDs. It also owns keyboard routing, animation and any modal restrictions on the rest of the accessibility tree.
 
