@@ -161,11 +161,16 @@ MainActor.assumeIsolated {
   let rect = original.convert(original.bounds, to: fixture.root)
   precondition(EidosIsolatedInput(host: fixture, automationID: "missing") == nil)
   precondition(EidosIsolatedInput(host: fixture, automationID: "decorative.search") == nil)
-  let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned")!
+  let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned", tracksLayout: true)!
   precondition(isolated.originalFrame == rect && !isolated.isAligned)
   precondition(original.superview == nil && input("ordinary", in: fixture.root) != nil)
   precondition(EidosIsolatedInput(host: fixture, automationID: "aligned") == nil)
+  let detached = original.frame
+  fixture.root.setFrameSize(fixture.sizeThatFits(width: 276))
+  isolated.refresh()
+  precondition(original.frame == detached && !isolated.isAligned && isolated.activeSelection == nil)
   fixture.close()
+  precondition(!isolated.isAligned && isolated.activeSelection == nil)
 }
 #endif
 let fields = EidosHost(application: inputBoundsCreate()!, registry: assets)

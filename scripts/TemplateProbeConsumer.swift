@@ -22,9 +22,15 @@ func checkProjection(_ probe: EidosTemplateProbe, expectedCount: Int) {
 @MainActor
 func isolatedCapture<Surface: View>(_ surface: Surface, host: EidosHost,
                                     iconID: String, inputID: String,
-                                    useTint: Bool, separateField: Bool) -> some View {
+                                    useTint: Bool, separateField: Bool, tracksLayout: Bool = false) -> some View {
   let probe = EidosTemplateProbe(host: host, tintOpacityFor: useTint ? iconID : nil)
-  let input = separateField ? EidosIsolatedInput(host: host, automationID: inputID) : nil
+  let input = separateField ? EidosIsolatedInput(host: host, automationID: inputID, tracksLayout: tracksLayout) : nil
   precondition(!separateField || input != nil)
   return surface.overlay { input }.overlay { EidosTemplateOverlay(probe: probe) }
+}
+
+@MainActor
+func checkInput(_ input: EidosIsolatedInput, frame: CGRect, selection: NSRange?) {
+  precondition(input.isAligned && input.currentFrame == frame)
+  if let selection { precondition(input.activeSelection == selection) }
 }

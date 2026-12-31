@@ -64,4 +64,18 @@ surface
 
 After mounting, call `probe.refresh()` outside view updates and allow SwiftUI to settle. In addition to the attachment counts, check `probe.tintOpacityCount == (useTint ? 1 : 0)` and, for C and D, `isolated?.isAligned == true`. A missing or ambiguous symbol ID, missing tint or fully opaque image will give zero tint overrides. Reject that sample. Check the field editor selection and ink independently.
 
-The field test moves the original plain `ui.input` into its own representable. It requires a unique automation ID and an unmounted, laid-out, unedited field with no scroll container or translucent ancestor. It excludes secure inputs and search fields. The input leaves the Eidos root hierarchy, so root-based focus routing, accessibility order and interaction checks are outside this experiment. Use static synthetic data. Keep the host and size fixed until teardown. Dismantle the overlays and discard the host after the capture.
+The field test moves the original plain `ui.input` into its own representable. It requires a unique automation ID and an unmounted, laid-out, unedited field with no scroll container or translucent ancestor. It excludes secure inputs and search fields. The input leaves the Eidos root hierarchy, so root-based focus routing, accessibility order and interaction checks are outside this experiment. Use static synthetic data. By default, keep the host and size fixed until teardown. Dismantle the overlays and discard the host after the capture.
+
+### Retain the field across layout changes
+
+For C and D, prepare the input once before mounting. Keep that instance, the same field and the same window throughout the sequence.
+
+```swift
+let isolated = EidosIsolatedInput(host: host, automationID: inputID, tracksLayout: true)!
+```
+
+After each snapshot, size the root and both overlays to the final fitted size. If a row grows beyond the proposed width, use its fitted width. Call `isolated.refresh()` and `probe.refresh()` outside the SwiftUI update. Allow the main queue and SwiftUI layout to settle before sampling.
+
+Compare `currentFrame` with the expected native field rectangle in root coordinates, including the editor outset. `originalFrame` stays fixed. Reject a sample if `isAligned` stays false. A detached, replaced, hidden or clipped field cannot provide a reliable comparison.
+
+Tracking never requests focus or restores selection. For a selected-text sample, check `isolated.activeSelection` against the expected UTF-16 range. A nil result means the geometry is unsettled, the field has no active editor or the editor has marked text. Skip that sample and record the failure. Use the ordinary grouped host for keyboard and IME tests.
