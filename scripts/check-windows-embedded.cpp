@@ -69,6 +69,31 @@ static void checked(int ok) {
   if (!ok)
     finish(1, eidos_windows_host_error());
 }
+static void checkSearchPresentation() {
+  controls::AutoSuggestBox box;
+  box.Text(L"draft");
+  box.UpdateTextOnSelect(false);
+  auto height = box.MaxSuggestionListHeight();
+  constexpr char family[] = "Segoe Fluent Icons";
+  constexpr char glyph[] = "\xee\x9c\xa1";
+  EidosCommand command{};
+  command.op = EIDOS_SET_QUERY_ICON;
+  command.index = std::bit_cast<uint32_t>(14.f);
+  command.text = {reinterpret_cast<const uint8_t *>(family), sizeof family - 1};
+  command.label = {reinterpret_cast<const uint8_t *>(glyph), sizeof glyph - 1};
+  eidos_controls::searchPresentation(box, command);
+  auto icon = box.QueryIcon().as<controls::FontIcon>();
+  expect(icon.Glyph() == L"\ue721" && icon.FontFamily().Source() == L"Segoe Fluent Icons" &&
+             icon.FontSize() == 14 && !icon.IsTextScaleFactorEnabled() &&
+             box.MaxSuggestionListHeight() == height, "incorrect custom search icon");
+  command = {};
+  command.op = EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT;
+  command.index = std::bit_cast<uint32_t>(320.f);
+  eidos_controls::searchPresentation(box, command);
+  expect(box.MaxSuggestionListHeight() == 320 && box.QueryIcon() == icon &&
+             box.Text() == L"draft" && !box.UpdateTextOnSelect(), "search presentation reset editor");
+}
+
 static void checkProgress() {
   using AX = xaml::Automation::AutomationProperties;
   using View = xaml::Automation::Peers::AccessibilityView;
@@ -335,6 +360,7 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
       window = xaml::Window();
       panel = controls::StackPanel();
       window.Content(panel);
+      checkSearchPresentation();
       checkProgress();
       one.mount(panel, "one");
       two.mount(panel, "two");

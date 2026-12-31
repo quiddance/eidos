@@ -260,3 +260,92 @@ fn disabled_search_cannot_accept_a_queued_choice() {
         assert_eq!(send(&mut ui, field.id, kind, &packet(1, 0), 0), 1);
     }
 }
+
+#[test]
+fn search_presentation_defaults_and_retained_updates() {
+    let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+    let field = ui.search_field("Search", signal(String::new()));
+    updates(&mut ui, field.id);
+    assert!(!ui
+        .inner
+        .borrow()
+        .outgoing
+        .iter()
+        .any(|c| matches!(c.op, 57 | 58)));
+    assert_eq!(
+        unsafe {
+            eidos_ui_layout(
+                &mut ui,
+                400.,
+                300.,
+                None,
+                std::ptr::null_mut(),
+                &mut Frames::default(),
+            )
+        },
+        1
+    );
+    let dirty = || {
+        let inner = ui.inner.borrow();
+        inner.tree.dirty(inner.nodes[&field.id].layout).unwrap()
+    };
+    assert!(!dirty());
+    field.windows_max_suggestion_list_height(123.25);
+    assert!(!dirty());
+    let family = "ms-appx:///Icons.ttf#Icônes";
+    field.windows_query_icon(family, '🔎', 13.5);
+    assert!(dirty());
+    updates(&mut ui, field.id);
+    let inner = ui.inner.borrow();
+    assert_eq!(inner.outgoing.len(), 2);
+    let height = inner.outgoing[0].view();
+    assert_eq!(
+        (height.id, height.kind, height.op, height.index),
+        (field.id, SEARCH_FIELD, 58, 123.25f32.to_bits())
+    );
+    assert_eq!((height.text.len, height.label.len), (0, 0));
+    let icon = inner.outgoing[1].view();
+    assert_eq!(
+        (icon.id, icon.kind, icon.op, icon.index),
+        (field.id, SEARCH_FIELD, 57, 13.5f32.to_bits())
+    );
+    // The outgoing batch owns both buffers.
+    unsafe {
+        assert_eq!(
+            std::slice::from_raw_parts(icon.text.data, icon.text.len),
+            family.as_bytes()
+        );
+        assert_eq!(
+            std::slice::from_raw_parts(icon.label.data, icon.label.len),
+            "🔎".as_bytes()
+        );
+    }
+}
+
+#[test]
+fn search_presentation_rejects_invalid_parameters_and_non_search_targets() {
+    fn rejects(search: bool, apply: impl FnOnce(&Element) + std::panic::UnwindSafe) {
+        assert!(std::panic::catch_unwind(|| {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            let target = if search {
+                ui.search_field("Search", signal(String::new()))
+            } else {
+                ui.input("Input", signal(String::new()))
+            };
+            apply(&target);
+        })
+        .is_err());
+    }
+    for size in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        rejects(true, |f| f.windows_query_icon("Icons", 'x', size));
+        rejects(true, |f| f.windows_max_suggestion_list_height(size));
+    }
+    for family in ["", "  ", "x\0", "I\ncons", &"é".repeat(2049)] {
+        rejects(true, |f| f.windows_query_icon(family, 'x', 12.));
+    }
+    for glyph in ['\0', ' ', '\u{2003}', '\u{7f}'] {
+        rejects(true, |f| f.windows_query_icon("Icons", glyph, 12.));
+    }
+    rejects(false, |f| f.windows_query_icon("Icons", 'x', 12.));
+    rejects(false, |f| f.windows_max_suggestion_list_height(120.));
+}

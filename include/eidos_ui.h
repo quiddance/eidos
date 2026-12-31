@@ -135,6 +135,11 @@ enum { EIDOS_DISABLE_TEXT_SCALING=55 };
  * length + UTF-8. Zero length empty label means absent. Keys stay in Rust.
  * Events 8-10 carry u64 revision + u32 row index (open: 0/1), checked=0. */
 enum { EIDOS_SET_SUGGESTIONS=56 };
+/* Windows SEARCH_FIELD query icon. text=UTF-8 font family (1..4096 bytes),
+ * label=one UTF-8 glyph, index=f32 size in DIPs as raw bits. */
+enum { EIDOS_SET_QUERY_ICON=57 };
+/* Windows SEARCH_FIELD popup. index=f32 maximum height in DIPs as raw bits. */
+enum { EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT=58 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10 };

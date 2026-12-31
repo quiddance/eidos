@@ -352,6 +352,20 @@ Set `open` when the field is ready to show results. Mirror `OpenChanged` into yo
 
 Keep the result set short. Each row creates a native list item while the popup is open. `WindowsSuggestions::validate` checks up to 4,096 rows, unique nonempty keys of up to 256 bytes, nonempty labels of up to 4,096 bytes and a total encoded size of at most 1 MiB. Strings cannot contain NUL.
 
+When you queue work, capture the submitted key in `Submitted` or read the query signal inside `on_submit` and copy that string into the request. A highlighted row only records a preview. A popup can close after a selection or after dismissal, so use `OpenChanged` only for visibility. Eidos waits for pending row events before reporting the native close. Replacing the results or explicitly closing the list invalidates queued selections. Keep the result list intact while previewing a row.
+
+### WinUI query icon and popup height
+
+Call either setter on an existing `search_field`. Package the icon font with the application and supply its WinUI family name and glyph.
+
+```rust
+let field = ui.search_field("Search books", query.clone());
+field.windows_query_icon("ms-appx:///Icons.ttf#Example Icons", '\u{e721}', 14.0);
+field.windows_max_suggestion_list_height(320.0);
+```
+
+The icon size and maximum popup height use positive, finite device-independent pixels. The glyph stays at the requested size when the reader changes text scaling. The editor keeps its own font and scaling. WinUI can show a shorter list when space is limited. Omit the setters to keep the standard Find symbol and native height limit. Other platforms ignore both calls.
+
 ### Select text after submitting on macOS
 
 Use `macos_select_all_on_submit` with a regular `ui.input` when the next keystroke should replace the submitted text. Register a submit handler as usual.

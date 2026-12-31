@@ -1,6 +1,8 @@
 #pragma once
 #include "native_extensions.h"
 #include <algorithm>
+#include <bit>
+#include <stdexcept>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -66,6 +68,29 @@ struct Reader {
   }
   bool done() const { return valid && offset == bytes.len; }
 };
+// Change the two independent presentation properties in place. In particular,
+// do not replace the editor or disturb ItemsSource and the current selection.
+inline void searchPresentation(ui::AutoSuggestBox const &box, EidosCommand const &c) {
+  const float size = std::bit_cast<float>(c.index);
+  if (!std::isfinite(size) || size <= 0)
+    throw std::invalid_argument("Invalid search field dimension");
+  if (c.op == EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT) {
+    box.MaxSuggestionListHeight(size);
+    return;
+  }
+  Reader familyBytes(c.text), glyphBytes(c.label);
+  auto family = familyBytes.text(c.text.len, 4096, true);
+  auto glyph = glyphBytes.text(c.label.len, 4, true);
+  if (c.op != EIDOS_SET_QUERY_ICON || !familyBytes.done() || !glyphBytes.done() ||
+      (glyph.size() != 1 && !(glyph.size() == 2 && IS_SURROGATE_PAIR(glyph[0], glyph[1]))))
+    throw std::invalid_argument("Invalid search field icon");
+  ui::FontIcon icon;
+  icon.FontFamily(xaml::Media::FontFamily(winrt::hstring(family)));
+  icon.FontSize(size);
+  icon.IsTextScaleFactorEnabled(false);
+  icon.Glyph(glyph);
+  box.QueryIcon(icon);
+}
 inline void put(uint8_t *bytes, uint64_t value, size_t count) {
   for (size_t i = 0; i < count; ++i)
     bytes[i] = uint8_t(value >> (i * 8));

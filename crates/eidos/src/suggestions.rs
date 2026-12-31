@@ -75,6 +75,71 @@ pub(super) struct Binding {
 }
 
 impl Element {
+    /// Use a fixed-size WinUI font glyph for a search field’s query icon.
+    /// The application supplies the font. The size is in DIPs.
+    #[track_caller]
+    pub fn windows_query_icon(&self, font_family: impl Into<String>, glyph: char, size: f32) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        let family = font_family.into();
+        assert!(
+            family.len() <= 4096 && tokens::valid_family(&family),
+            "invalid query icon font family"
+        );
+        assert!(
+            !glyph.is_control() && !glyph.is_whitespace(),
+            "invalid query icon glyph"
+        );
+        assert!(size.is_finite() && size > 0., "invalid query icon size");
+        self.search_presentation(OwnedCommand {
+            op: 57,
+            text: family.into_bytes(),
+            label: glyph.to_string(),
+            index: size.to_bits(),
+            ..Default::default()
+        });
+    }
+
+    /// Set the maximum height of the WinUI search popup in DIPs.
+    #[track_caller]
+    pub fn windows_max_suggestion_list_height(&self, height: f32) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        assert!(
+            height.is_finite() && height > 0.,
+            "invalid suggestion list height"
+        );
+        self.search_presentation(OwnedCommand {
+            op: 58,
+            index: height.to_bits(),
+            ..Default::default()
+        });
+    }
+
+    #[track_caller]
+    fn search_presentation(&self, mut command: OwnedCommand) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(
+            node.kind, SEARCH_FIELD,
+            "search presentation requires ui.search_field"
+        );
+        command.id = self.id;
+        command.kind = node.kind;
+        if command.op == 57 {
+            let layout = node.layout;
+            inner.tree.mark_dirty(layout).unwrap();
+        }
+        inner.pending.push(command);
+    }
+
     /// Bind once to a [Ui::search_field]. Other platforms ignore this binding.
     /// The query stays under application control. For a submit without a chosen
     /// suggestion, register [Element::on_submit] on the same field.

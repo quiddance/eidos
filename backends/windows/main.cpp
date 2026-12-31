@@ -765,6 +765,10 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_OBSERVE_BUTTON:
     observeButton(*this, nodes.at(c.id));
     break;
+  case EIDOS_SET_QUERY_ICON:
+  case EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT:
+    eidos_controls::searchPresentation(nodes.at(c.id).view.as<controls::AutoSuggestBox>(), c);
+    break;
   case EIDOS_SET_SUGGESTIONS:
     eidos_suggestions::apply(*this, c);
     break;
