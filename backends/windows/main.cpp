@@ -146,6 +146,7 @@ void EidosHost::close() {
   if (images)
     images->close();
   for (auto &[id, n] : nodes) {
+    if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
     if (n.timer) n.timer.Stop();
     if (n.flyout) n.flyout.Hide();
     if (n.dialog) n.dialog.Hide();
@@ -189,6 +190,7 @@ static void sendControl(std::weak_ptr<EidosHost> weak, uint32_t id,
     recordException();
   }
 }
+#include "suggestions.h"
 static void extensionEvent(void *context, EidosBytes value, bool invalidate) {
   auto &token = *static_cast<EidosHost::Token *>(context);
   if (auto h = token.host.lock(); h && !h->stopped) {
@@ -313,9 +315,13 @@ void EidosHost::create(EidosCommand const &c) {
           args.CheckCurrent())
         sendControl(weak, id, EIDOS_TEXT_EDIT, winrt::to_string(box.Text()));
     });
-    v.QuerySubmitted([weak, id](auto const &, auto const &) {
+    v.QuerySubmitted([weak, id](auto const &, auto const &args) {
       auto h = weak.lock();
       if (!h || h->stopped || h->applying || !h->nodes.contains(id)) return;
+      if (h->nodes.at(id).suggestions && args.ChosenSuggestion()) {
+        eidos_suggestions::selection(*h, id, args.ChosenSuggestion(), EIDOS_SUGGESTION_SUBMITTED);
+        return;
+      }
       if (h->nodes.at(id).submitEnabled && !h->input->shortcuts->composition.blockCommand(id))
         sendControl(weak, id, EIDOS_SUBMIT, {}, submitModifiers());
     });
@@ -548,6 +554,7 @@ void EidosHost::create(EidosCommand const &c) {
 #include "overlays.h"
 void EidosHost::remove(uint32_t id) {
   auto &n = nodes.at(id);
+  if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
   eidos_overlays::remove(*this, n);
   input->remove(id);
   auto parent = n.parent < 0 ? root : nodes.at(n.parent).content;
@@ -757,6 +764,9 @@ void EidosHost::apply(EidosCommand const &c) {
   }
   case EIDOS_OBSERVE_BUTTON:
     observeButton(*this, nodes.at(c.id));
+    break;
+  case EIDOS_SET_SUGGESTIONS:
+    eidos_suggestions::apply(*this, c);
     break;
   case EIDOS_ENABLE_SUBMIT: {
     auto &node = nodes.at(c.id);

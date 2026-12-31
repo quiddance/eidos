@@ -1,0 +1,207 @@
+use super::*;
+
+/// A WinUI search popup snapshot. Keys stay in Rust and must be unique.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowsSuggestions {
+    pub items: Vec<Choice>,
+    /// Optional disabled, named row shown only when there are no matches.
+    pub empty_label: Option<String>,
+    /// Request visibility. Mirror OpenChanged back to this field on dismissal.
+    pub open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowsSuggestionEvent {
+    /// The highlighted key. This is a preview, not activation.
+    Chosen(String),
+    /// The key accepted by the native editor.
+    Submitted(String),
+    OpenChanged(bool),
+}
+
+impl WindowsSuggestions {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.items.len() > 4096 {
+            return Err("suggestions exceed 4096 rows".into());
+        }
+        let mut size = 16;
+        if let Some(label) = &self.empty_label {
+            if label.is_empty() || label.len() > 4096 || label.contains('\0') {
+                return Err("invalid suggestions empty label".into());
+            }
+            size += label.len();
+        }
+        let mut keys = BTreeSet::new();
+        for item in &self.items {
+            if item.key.is_empty()
+                || item.key.len() > 256
+                || item.key.contains('\0')
+                || !keys.insert(item.key.as_str())
+            {
+                return Err(
+                    "suggestion keys must be unique, nonempty and bounded without NUL".into(),
+                );
+            }
+            if item.label.is_empty() || item.label.len() > 4096 || item.label.contains('\0') {
+                return Err("invalid suggestion label".into());
+            }
+            size += 4 + item.label.len();
+        }
+        if size > 1_048_576 {
+            return Err("suggestions exceed 1 MiB".into());
+        }
+        Ok(())
+    }
+
+    fn encode(&self, revision: u64) -> Vec<u8> {
+        let mut bytes = revision.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(self.items.len() as u32).to_le_bytes());
+        let mut append = |label: &str| {
+            bytes.extend_from_slice(&(label.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(label.as_bytes());
+        };
+        append(self.empty_label.as_deref().unwrap_or_default());
+        for item in &self.items {
+            append(&item.label);
+        }
+        bytes
+    }
+}
+
+pub(super) struct Binding {
+    read: Box<dyn Fn() -> WindowsSuggestions>,
+    current: RefCell<(u64, WindowsSuggestions)>,
+    handle: RefCell<Box<dyn FnMut(WindowsSuggestionEvent)>>,
+}
+
+impl Element {
+    /// Bind once to a [Ui::search_field]. Other platforms ignore this binding.
+    /// The query stays under application control. For a submit without a chosen
+    /// suggestion, register [Element::on_submit] on the same field.
+    #[track_caller]
+    pub fn windows_suggestions(
+        &self,
+        read: impl Fn() -> WindowsSuggestions + 'static,
+        handle: impl FnMut(WindowsSuggestionEvent) + 'static,
+    ) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let id = self.id;
+        let binding = Rc::new(Binding {
+            read: Box::new(read),
+            current: RefCell::new((0, WindowsSuggestions::default())),
+            handle: RefCell::new(Box::new(handle)),
+        });
+        {
+            let mut inner = inner.borrow_mut();
+            let Some(node) = inner.nodes.get_mut(&id) else {
+                return;
+            };
+            assert_eq!(
+                node.kind, SEARCH_FIELD,
+                "windows_suggestions requires ui.search_field"
+            );
+            let Some(ControlBinding::Input { suggestions, .. }) = &mut node.binding else {
+                unreachable!()
+            };
+            assert!(
+                suggestions.is_none(),
+                "search field already has suggestions"
+            );
+            *suggestions = Some(binding.clone());
+        }
+        let weak = self.inner.clone();
+        self.retain(effect(move || {
+            let next = (binding.read)();
+            let mut current = binding.current.borrow_mut();
+            let (revision, old) = &mut *current;
+            if *revision != 0 && *old == next {
+                return;
+            }
+            next.validate().expect("invalid search suggestions");
+            if *revision == 0 || old.items != next.items || old.empty_label != next.empty_label {
+                *revision = revision
+                    .checked_add(1)
+                    .expect("suggestion revision exhausted");
+            }
+            let Some(inner) = weak.upgrade() else { return };
+            let mut inner = inner.borrow_mut();
+            if !inner.nodes.contains_key(&id) {
+                return;
+            }
+            inner.pending.push(OwnedCommand {
+                op: 56,
+                id,
+                kind: SEARCH_FIELD,
+                text: next.encode(*revision),
+                checked: next.open,
+                ..Default::default()
+            });
+            *old = next;
+        }));
+    }
+}
+
+pub(super) unsafe fn event(
+    ui: &Ui,
+    id: u32,
+    kind: u32,
+    text: Bytes,
+    checked: u8,
+) -> Result<(), String> {
+    let inner = ui.inner.borrow();
+    if !interactions::enabled(&inner, id) || (kind != 10 && inner.focus.composing.contains(&id)) {
+        return Ok(());
+    }
+    let Some(ControlBinding::Input {
+        suggestions: Some(binding),
+        ..
+    }) = &inner.nodes[&id].binding
+    else {
+        return Err("suggestion event requires a bound search field".into());
+    };
+    if checked != 0 || text.len != 12 || text.data.is_null() {
+        return Err("invalid suggestion event".into());
+    }
+    // eidos_ui_event guarantees a readable buffer for this call.
+    let bytes = unsafe { std::slice::from_raw_parts(text.data, text.len) };
+    let revision = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let index = u32::from_le_bytes(bytes[8..].try_into().unwrap());
+    let binding = binding.clone();
+    drop(inner);
+    // The signal can already contain a replacement list while the effect
+    // publishing its revision is waiting for an outer batch to finish.
+    if revision != binding.current.borrow().0 {
+        return Ok(());
+    }
+    let live = untrack(|| (binding.read)());
+    let event = {
+        let current = binding.current.borrow();
+        if revision != current.0 || live != current.1 {
+            return Ok(());
+        }
+        match kind {
+            8 | 9 if !current.1.open => return Ok(()),
+            8 | 9 => {
+                let item = current
+                    .1
+                    .items
+                    .get(index as usize)
+                    .ok_or("invalid suggestion index")?;
+                if kind == 8 {
+                    WindowsSuggestionEvent::Chosen(item.key.clone())
+                } else {
+                    WindowsSuggestionEvent::Submitted(item.key.clone())
+                }
+            }
+            10 if index <= 1 => WindowsSuggestionEvent::OpenChanged(index != 0),
+            _ => return Err("invalid suggestion event".into()),
+        }
+    };
+    (binding.handle.borrow_mut())(event);
+    Ok(())
+}

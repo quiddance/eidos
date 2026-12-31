@@ -305,6 +305,53 @@ fn library(ui: &mut Ui) {
 
 `on_submit` and `on_submit_with_modifiers` share a single handler. The last registration wins. `SubmitModifiers` exposes `shift`, `control`, `alt` and `command`. Software keyboards and UIKit's Return delegate can report all four as false.
 
+### WinUI search suggestions
+
+Call `windows_suggestions` once on a search field. Supply a snapshot of the results, with a stable key and a visible label for each row. Two rows can have the same label. WinUI owns the popup, keyboard selection and native list items. Other hosts ignore this binding.
+
+```rust
+use eidos::{signal, Choice, Ui, WindowsSuggestionEvent, WindowsSuggestions};
+
+pub fn search(ui: &mut Ui, mut open: impl FnMut(String) + 'static,
+              mut submit: impl FnMut(String) + 'static) {
+    let query = signal(String::new());
+    let field = ui.search_field("Search books", query.clone());
+    let results = signal(WindowsSuggestions::default());
+    let edits = results.clone();
+    field.on_committed_edit(move |text| {
+        let needle = text.to_lowercase();
+        let items = [("a", "Orlando"), ("b", "The Waves")]
+            .into_iter()
+            .filter(|(_, title)| title.to_lowercase().contains(&needle))
+            .map(|(key, title)| Choice { key: key.into(), label: title.into() })
+            .collect();
+        edits.set(WindowsSuggestions {
+            items,
+            empty_label: Some("No books found".into()),
+            open: !text.is_empty(),
+        });
+    });
+    let read = results.clone();
+    field.windows_suggestions(move || read.get(), move |event| match event {
+        WindowsSuggestionEvent::Chosen(_) => {}
+        WindowsSuggestionEvent::Submitted(key) => {
+            results.update(|list| list.open = false);
+            open(key);
+        }
+        WindowsSuggestionEvent::OpenChanged(visible) => {
+            results.update(|list| list.open = visible);
+        }
+    });
+    field.on_submit(move || submit(query.get()));
+}
+```
+
+Use `Chosen` for previews. Arrow keys can change the highlighted item several times before the user accepts it. Eidos disables automatic text replacement. To replace the query, set its signal yourself on `Submitted`. That write does not call `on_committed_edit`. A submission with no chosen item goes to `on_submit` instead.
+
+Set `open` when the field is ready to show results. Mirror `OpenChanged` into your state so a dismissed popup stays closed. With no matches, `empty_label` supplies a disabled row with an accessible name. Use `None` to close an empty list. Changing keys, labels or the empty message invalidates pending row events. When loading asynchronously, discard responses for obsolete queries before updating the signal.
+
+Keep the result set short. Each row creates a native list item while the popup is open. `WindowsSuggestions::validate` checks up to 4,096 rows, unique nonempty keys of up to 256 bytes, nonempty labels of up to 4,096 bytes and a total encoded size of at most 1 MiB. Strings cannot contain NUL.
+
 ### Select text after submitting on macOS
 
 Use `macos_select_all_on_submit` with a regular `ui.input` when the next keystroke should replace the submitted text. Register a submit handler as usual.

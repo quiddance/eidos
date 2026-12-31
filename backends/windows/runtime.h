@@ -17,6 +17,7 @@ struct EidosInput;
 struct EidosServices;
 struct NativeDrawing;
 struct Environment;
+namespace eidos_suggestions { struct Binding; }
 namespace eidos_otp {
 struct Code;
 }
@@ -52,6 +53,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
     std::shared_ptr<eidos_otp::Code> otp;
+    std::shared_ptr<eidos_suggestions::Binding> suggestions;
     xaml::FrameworkElement mounted() const {
       if (decoration)
         return decoration;

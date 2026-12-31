@@ -78,6 +78,10 @@ pub use number::*;
 mod button;
 pub use button::*;
 mod controls;
+#[cfg(test)]
+mod suggestion_tests;
+mod suggestions;
+pub use suggestions::{WindowsSuggestionEvent, WindowsSuggestions};
 mod navigation;
 pub use navigation::*;
 mod otp;
@@ -315,6 +319,7 @@ enum ControlBinding {
         value: Signal<String>,
         submit: Option<(SubmitAction, bool)>,
         committed: Option<Rc<RefCell<CommittedEdit>>>,
+        suggestions: Option<Rc<suggestions::Binding>>,
         placeholder_color: Option<Color>,
         groups: u32,
     },
@@ -939,6 +944,7 @@ impl Ui {
                     value: value.clone(),
                     submit: None,
                     committed: None,
+                    suggestions: None,
                     placeholder_color: None,
                     groups,
                 }
@@ -1586,6 +1592,9 @@ pub unsafe extern "C" fn eidos_ui_event(
         if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
         }
+        if matches!(kind, 8..=10) {
+            return suggestions::event(ui, id, kind, text, checked);
+        }
         if kind == 7 {
             return advanced::key_event(ui, id, text, checked);
         }
@@ -1682,11 +1691,14 @@ pub unsafe extern "C" fn eidos_ui_event(
                 ControlBinding::Input {
                     submit: Some((submit, _)),
                     committed,
+                    suggestions,
                     ..
                 },
                 3,
             ) if text.len == 0 && checked <= 15 => {
-                if committed.is_some_and(|edit| edit.borrow().before.is_some()) {
+                if committed.is_some_and(|edit| edit.borrow().before.is_some())
+                    || (suggestions.is_some() && ui.inner.borrow().focus.composing.contains(&id))
+                {
                     return Ok(());
                 }
                 submit.borrow_mut()(SubmitModifiers::decode(checked))

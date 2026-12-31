@@ -130,8 +130,14 @@ enum { EIDOS_SET_ACCESSIBLE_DETAILS=53 };
 enum { EIDOS_SET_HEADING=54 };
 /* Disable Windows text scaling on TEXT, including decorations. Other hosts ignore it. */
 enum { EIDOS_DISABLE_TEXT_SCALING=55 };
+/* Windows SEARCH_FIELD suggestions. checked=open. Little-endian text:
+ * u64 revision, u32 row count, then empty label and each row as u32 byte
+ * length + UTF-8. Zero length empty label means absent. Keys stay in Rust.
+ * Events 8-10 carry u64 revision + u32 row index (open: 0/1), checked=0. */
+enum { EIDOS_SET_SUGGESTIONS=56 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
-       EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7 };
+       EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
+       EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
  * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel,
