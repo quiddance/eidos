@@ -25,3 +25,43 @@ Use the same probe-enabled binary for both captures. Omit the overlay in the gro
 The original controls keep their layout, focus, accessibility and event handlers. An attached mirror draws the same registered image with its native tint and accumulated opacity. The original symbol skips drawing until the mirror detaches. Call `probe.close()` before dismantling the fixture. Closing the host also closes its probe.
 
 Use flat, nonoverlapping content. Named images, system fallbacks, partially clipped images, scroll content and rotated views stay in the native tree. The overlay draws above the surface. It cannot reproduce arbitrary masks, overlapping siblings, live tracking or animation timing. SwiftUI controls the final compositing passes.
+
+## Separate tint opacity from field grouping
+
+Keep the separate template overlay mounted in all four captures. Use the same probe-enabled binary, window appearance, scale, content, selection, shadow and layout proposal. Create a fresh host for each cell of the comparison.
+
+| Capture | Template opacity | Plain input |
+| --- | --- | --- |
+| A | Image view | Original host |
+| B | Tint | Original host |
+| C | Image view | Separate representable |
+| D | Tint | Separate representable |
+
+Compare A with B and C with D to isolate tint. Compare A with C and B with D to isolate field grouping. Repeat with the same state and verify that each capture reproduces before attributing a difference. An empty field helps isolate the image. A populated field with the same selection on both sides helps isolate text.
+
+Use the template’s automation ID for `tintOpacityFor`. The probe multiplies the existing native tint alpha by the image view’s own opacity. Ancestor opacity stays on the mirror. It keeps the same native color provider and image. This tests which stage applies opacity. SwiftUI can still rasterize its own primary foreground differently.
+
+For the input experiment, include `InputCompositionProbe.swift`. Apply the final snapshot, measure the host and set the root frame to the final size. Prepare the following values once on the main thread in the fixture owner, before the root enters a window.
+
+```swift
+let probe = EidosTemplateProbe(
+    host: host,
+    tintOpacityFor: useTint ? iconID : nil
+)
+let isolated = separateField
+    ? EidosIsolatedInput(host: host, automationID: fieldID)
+    : nil
+precondition(!separateField || isolated != nil)
+```
+
+Mount both overlays directly over the same root before adding the shared shadow.
+
+```swift
+surface
+    .overlay { isolated }
+    .overlay { EidosTemplateOverlay(probe: probe) }
+```
+
+After mounting, call `probe.refresh()` outside view updates and allow SwiftUI to settle. In addition to the attachment counts, check `probe.tintOpacityCount == (useTint ? 1 : 0)` and, for C and D, `isolated?.isAligned == true`. A missing or ambiguous symbol ID, missing tint or fully opaque image will give zero tint overrides. Reject that sample. Check the field editor selection and ink independently.
+
+The field test moves the original plain `ui.input` into its own representable. It requires a unique automation ID and an unmounted, laid-out, unedited field with no scroll container or translucent ancestor. It excludes secure inputs and search fields. The input leaves the Eidos root hierarchy, so root-based focus routing, accessibility order and interaction checks are outside this experiment. Use static synthetic data. Keep the host and size fixed until teardown. Dismantle the overlays and discard the host after the capture.

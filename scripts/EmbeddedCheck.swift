@@ -152,6 +152,22 @@ let artwork = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { rect
 let assets = EidosNativeRegistry()
 assets.registerTemplateImage("inspect", image: artwork)
 precondition(!artwork.isTemplate)
+#if EIDOS_COMPOSITION_PROBE
+MainActor.assumeIsolated {
+  let fixture = EidosHost(application: inputBoundsCreate()!, registry: assets)
+  fixture.lifecycle(0)
+  fixture.root.setFrameSize(fixture.sizeThatFits(width: 360))
+  let original = input("aligned", in: fixture.root)!
+  let rect = original.convert(original.bounds, to: fixture.root)
+  precondition(EidosIsolatedInput(host: fixture, automationID: "missing") == nil)
+  precondition(EidosIsolatedInput(host: fixture, automationID: "decorative.search") == nil)
+  let isolated = EidosIsolatedInput(host: fixture, automationID: "aligned")!
+  precondition(isolated.originalFrame == rect && !isolated.isAligned)
+  precondition(original.superview == nil && input("ordinary", in: fixture.root) != nil)
+  precondition(EidosIsolatedInput(host: fixture, automationID: "aligned") == nil)
+  fixture.close()
+}
+#endif
 let fields = EidosHost(application: inputBoundsCreate()!, registry: assets)
 fields.lifecycle(0)
 var retained: NSTextField?
