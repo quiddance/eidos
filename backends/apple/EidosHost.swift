@@ -660,7 +660,10 @@ public final class EidosHost: NSObject {
     #if os(macOS)
       switch command.kind {
       case 19: view = NativeBadge(text, label: label)
-      case 16: view = makeSymbol(text, label: label, registry: registry)
+      case 16:
+        let parent = UInt32(exactly: command.parent)
+        let decoration = parent.map { kinds[$0] == 15 || decorationOwners[$0] != nil } ?? false
+        view = makeSymbol(text, label: decoration ? "" : label, registry: registry)
       case 9: view = makeExtension(command)
       case 2:
         let field = NativeTextLabel(labelWithString: text)

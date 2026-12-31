@@ -31,6 +31,11 @@ class NativeSymbol: NSImageView {
   override var acceptsFirstResponder: Bool { false }
 }
 
+// Decorative symbols need no spoken value. Keep AppKit's native image-cell drawing.
+private final class DecorativeSymbol: NativeSymbol {
+  override class var cellClass: AnyClass? { get { NSImageCell.self } set {} }
+}
+
 private func hideDecorativeSymbol(_ view: NSImageView) {
   // AppKit may expose the image cell directly in the window's AX children.
   view.setAccessibilityElement(false)
@@ -75,7 +80,7 @@ func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = 
     preconditionFailure("Missing required template image: \(key)")
   }
   #if os(macOS)
-    let view = NativeSymbol()
+    let view = label.isEmpty ? DecorativeSymbol() : NativeSymbol()
     view.image = template ?? NSImage(
       systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown

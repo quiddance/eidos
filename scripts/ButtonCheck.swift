@@ -94,9 +94,18 @@ import UIKit
   require(named.image === registry.templateImages[key])
   require(decoration.image === registry.templateImages[key])
   #if os(macOS)
+  require(named.cell?.isMember(of: NativeSymbolCell.self) == true)
+  named.spokenValue = "Online"
+  require(named.accessibilityValue() as? String == "Online")
+  require(named.cell?.accessibilityValue() as? String == "Online")
   require(named.isAccessibilityElement() && named.accessibilityLabel() == "Connected")
   require(named.cell?.accessibilityLabel() == "Connected" && !named.acceptsFirstResponder)
-  require(!decoration.isAccessibilityElement() && decoration.cell?.isAccessibilityElement() == false)
+  func checkDecoration(_ symbol: NativeSymbol) {
+    require(symbol.cell?.isMember(of: NSImageCell.self) == true)
+    require(!symbol.isAccessibilityElement() && symbol.cell?.isAccessibilityElement() == false)
+    require(!symbol.acceptsFirstResponder && symbol.refusesFirstResponder)
+  }
+  checkDecoration(decoration)
   #else
   require(named.isAccessibilityElement && named.accessibilityLabel == "Connected")
   require(!decoration.isAccessibilityElement)
@@ -222,6 +231,8 @@ import UIKit
   #if os(macOS)
   require(button.accessibilityRole() == .button && button.accessibilityLabel() == "Add task")
   require(button.accessibilityChildren()?.isEmpty != false && search.accessibilityLabel() == "Search")
+  checkDecoration(icon)
+  require(search.cell?.isMember(of: NativeSymbolCell.self) == true)
   require(icon.contentTintColor == (text as! NSTextField).textColor)
   #if compiler(>=6.2)
   if #available(macOS 26.0, *) { require(button.bezelStyle == .glass && button.tintProminence == .primary) }
