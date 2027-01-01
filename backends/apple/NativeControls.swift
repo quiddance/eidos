@@ -76,13 +76,13 @@ struct NativeProgressState {
   let decorative: Bool
   let animated: Bool
   let fraction: Double
-  init(_ bytes: Data, options: Bool) {
+  init(_ bytes: Data, options: Bool, ring: Bool = false) {
     var input = NativeControlReader(bytes)
     let mode = input.u32(); fraction = input.number(); input.end()
     indeterminate = mode != 0 && mode != 2
-    decorative = mode >= 2
+    decorative = mode >= 2 && !(ring && mode == 4)
     animated = mode == 1 || mode == 3
-    precondition(mode <= (options ? 4 : 1) && fraction.isFinite && (0...1).contains(fraction)
+    precondition(mode <= (ring ? 5 : (options ? 4 : 1)) && fraction.isFinite && (0...1).contains(fraction)
       && (!indeterminate || fraction == 0), "Invalid progress properties")
   }
 }
@@ -321,6 +321,214 @@ final class BuiltinProgress: UIControl {
 }
 #endif
 
+protocol NativeProgressLifecycle: AnyObject {
+  var suspended: Bool { get set }
+  func refresh()
+}
+extension BuiltinProgress: NativeProgressLifecycle {}
+
+private final class BuiltinSeparator: NativeView {
+  let vertical: Bool
+
+  init(_ properties: Data) {
+    var reader = NativeControlReader(properties)
+    let axis = reader.u32()
+    reader.end()
+    precondition(axis <= 1, "Invalid separator orientation")
+    vertical = axis == 1
+    super.init(frame: .zero)
+    #if os(macOS)
+      setAccessibilityElement(false)
+    #else
+      isOpaque = false
+      contentMode = .redraw
+      isAccessibilityElement = false
+    #endif
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:)") }
+
+  override var intrinsicContentSize: CGSize {
+    vertical ? CGSize(width: 1, height: 0) : CGSize(width: 0, height: 1)
+  }
+
+  #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      needsDisplay = true
+    }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsDisplay = true
+    }
+  #else
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      setNeedsDisplay()
+    }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+      super.traitCollectionDidChange(previous)
+      setNeedsDisplay()
+    }
+  #endif
+
+  override func draw(_ dirtyRect: CGRect) {
+    #if os(macOS)
+      guard let context = NSGraphicsContext.current?.cgContext else { return }
+      NSColor.separatorColor.setFill()
+    #else
+      guard let context = UIGraphicsGetCurrentContext() else { return }
+      UIColor.separator.setFill()
+    #endif
+    var pixels = context.convertToDeviceSpace(bounds).standardized
+    if vertical {
+      pixels.origin.x = floor(pixels.midX)
+      pixels.size.width = 1
+    } else {
+      pixels.origin.y = floor(pixels.midY)
+      pixels.size.height = 1
+    }
+    context.fill(context.convertToUserSpace(pixels).intersection(bounds))
+  }
+}
+
+final class BuiltinProgressRing: NativeView, NativeProgressLifecycle {
+  private let track = CAShapeLayer()
+  private let arc = CAShapeLayer()
+  private var animated = false
+  private var disposed = false
+  var suspended = false
+
+  init(label: String) {
+    super.init(frame: .zero)
+    #if os(macOS)
+      wantsLayer = true
+      setAccessibilityRole(.progressIndicator)
+      setAccessibilityLabel(label)
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(settingsChanged),
+        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+      let backing = layer!
+    #else
+      accessibilityLabel = label
+      isUserInteractionEnabled = false
+      accessibilityTraits = [.updatesFrequently]
+      for name in [UIAccessibility.reduceMotionStatusDidChangeNotification,
+                   UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification] {
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: name, object: nil)
+      }
+      let backing = layer
+    #endif
+    for stroke in [track, arc] {
+      stroke.fillColor = nil
+      backing.addSublayer(stroke)
+    }
+    track.opacity = 0.18
+    arc.lineCap = .round
+    refresh()
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:)") }
+
+  func update(_ data: Data) {
+    let model = NativeProgressState(data, options: true, ring: true)
+    animated = model.animated
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    arc.strokeEnd = model.indeterminate ? 0.3 : CGFloat(model.fraction)
+    CATransaction.commit()
+    #if os(macOS)
+      setAccessibilityElement(!model.decorative)
+      setAccessibilityMinValue(model.indeterminate ? nil : NSNumber(value: 0))
+      setAccessibilityMaxValue(model.indeterminate ? nil : NSNumber(value: 1))
+      setAccessibilityValue(model.indeterminate ? nil : NSNumber(value: model.fraction))
+    #else
+      isAccessibilityElement = !model.decorative
+      accessibilityValue = model.indeterminate ? nil : NumberFormatter.localizedString(
+        from: NSNumber(value: model.fraction), number: .percent)
+    #endif
+    refresh()
+  }
+
+  private func layoutRing() {
+    let diameter = min(bounds.width, bounds.height)
+    let width = diameter / 9
+    let center = CGPoint(x: diameter / 2, y: diameter / 2)
+    let path = CGMutablePath()
+    path.addArc(center: center, radius: (diameter - width) / 2,
+      startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: false)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for stroke in [track, arc] {
+      stroke.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+      stroke.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      stroke.lineWidth = width
+      stroke.path = path
+    }
+    CATransaction.commit()
+  }
+
+  #if os(macOS)
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func layout() { super.layout(); layoutRing() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+    override func viewDidHide() { super.viewDidHide(); refresh() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refresh() }
+  #else
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+    override var canBecomeFocused: Bool { false }
+    override func layoutSubviews() { super.layoutSubviews(); layoutRing() }
+    override func tintColorDidChange() { super.tintColorDidChange(); refresh() }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+      super.traitCollectionDidChange(previous)
+      refresh()
+    }
+    override func didMoveToWindow() { super.didMoveToWindow(); refresh() }
+    override var isHidden: Bool { didSet { refresh() } }
+  #endif
+
+  @objc private func settingsChanged(_ notification: Notification) { refresh() }
+
+  func refresh() {
+    #if os(macOS)
+      let allowed = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !isHiddenOrHasHiddenAncestor
+      let ink = NSColor.controlAccentColor.cgColor
+    #else
+      let allowed = !UIAccessibility.isReduceMotionEnabled && !isHidden && UIApplication.shared.applicationState != .background
+      let ink = tintColor.resolvedColor(with: traitCollection).cgColor
+    #endif
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    track.strokeColor = ink
+    arc.strokeColor = ink
+    CATransaction.commit()
+    guard animated && allowed && window != nil && !suspended && !disposed else {
+      arc.removeAnimation(forKey: "spin")
+      return
+    }
+    if arc.animation(forKey: "spin") == nil {
+      let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+      spin.fromValue = 0
+      spin.toValue = 2 * Double.pi
+      spin.duration = 1
+      spin.repeatCount = .infinity
+      arc.add(spin, forKey: "spin")
+    }
+  }
+
+  func dispose() {
+    disposed = true
+    arc.removeAnimation(forKey: "spin")
+    #if os(macOS)
+      NSWorkspace.shared.notificationCenter.removeObserver(self)
+    #else
+      NotificationCenter.default.removeObserver(self)
+    #endif
+  }
+}
+
 func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegistry.Factory? {
   guard version == 1 else { return nil }
   switch name {
@@ -356,6 +564,21 @@ func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegi
         #endif
         return CGSize(width: min(size.width, max(80, intrinsic.width)), height: max(32, intrinsic.height))
       }, dispose: view.dispose)
+    }
+  case "dev.eidos.separator":
+    return { _, properties, _, _ in
+      let view = BuiltinSeparator(properties)
+      return EidosNativeComponent(view: view, update: { precondition($0 == properties) },
+        measure: { _ in view.intrinsicContentSize }, requestFocus: { false }, dispose: {})
+    }
+  case "dev.eidos.progress-ring":
+    return { label, properties, _, _ in
+      let view = BuiltinProgressRing(label: label)
+      view.update(properties)
+      return EidosNativeComponent(view: view, update: view.update, measure: { size in
+        let side = min(24, size.width, size.height)
+        return CGSize(width: side, height: side)
+      }, requestFocus: { false }, dispose: view.dispose)
     }
   case "dev.eidos.progress", "dev.eidos.progress-options":
     return { label, properties, _, _ in

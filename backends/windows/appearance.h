@@ -279,8 +279,10 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   controls::Grid grid;
   controls::Border outline;
   outline.IsHitTestVisible(false);
-  if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeText ||
-      n.kind == EIDOS_UI_OTP_DISPLAY) {
+  if (n.progressPeer || n.separator) {
+    grid.IsHitTestVisible(false);
+  } else if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeText ||
+             n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
@@ -614,9 +616,13 @@ inline void syncEnabled(EidosHost &host) {
       node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);
     }
     // A disabled scrim still blocks input while suppressing dismissal.
-    if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY ||
+    if (node.separator || node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY ||
         node.kind == EIDOS_UI_SCRIM)
       continue;
+    if (node.progressPeer) {
+      node.progressPeer.IsEnabled(enabled);
+      continue;
+    }
     if (auto control = node.view.try_as<controls::Control>()) {
       if (enabled)
         control.ClearValue(controls::Control::IsEnabledProperty());

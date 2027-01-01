@@ -216,6 +216,40 @@ import UIKit
     bytes.append(withUnsafeBytes(of: fraction.bitPattern.littleEndian) { Data($0) })
     return bytes
   }
+  let separator = EidosNativeRegistry().factory("dev.eidos.separator", 1)
+  for axis: UInt8 in [0, 1] {
+    let line = separator("", Data([axis, 0, 0, 0]), { _ in }, {})
+    let expected = axis == 1 ? CGSize(width: 1, height: 0) : CGSize(width: 0, height: 1)
+    require(line.measure(CGSize(width: 100, height: 100)) == expected && !line.requestFocus())
+    line.view.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+    #if os(macOS)
+    require(!line.view.isAccessibilityElement() && line.view.hitTest(.zero) == nil)
+    #else
+    require(!line.view.isAccessibilityElement && line.view.hitTest(.zero, with: nil) == nil)
+    #endif
+    line.dispose()
+  }
+  let makeRing = EidosNativeRegistry().factory("dev.eidos.progress-ring", 1)
+  let circle = makeRing("Loading", progressBytes(4), { _ in }, {})
+  let ring = circle.view as! BuiltinProgressRing
+  ring.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+  require(!circle.requestFocus())
+  #if os(macOS)
+  require(ring.hitTest(CGPoint(x: 18, y: 18)) == nil && ring.isAccessibilityElement())
+  require(ring.accessibilityValue() == nil)
+  circle.update(progressBytes(5))
+  require(!ring.isAccessibilityElement())
+  circle.update(progressBytes(0, 0.5))
+  require(ring.isAccessibilityElement() && (ring.accessibilityValue() as? NSNumber)?.doubleValue == 0.5)
+  #else
+  require(ring.hitTest(CGPoint(x: 18, y: 18), with: nil) == nil && ring.isAccessibilityElement)
+  require(ring.accessibilityValue == nil)
+  circle.update(progressBytes(5))
+  require(!ring.isAccessibilityElement)
+  circle.update(progressBytes(0, 0.5))
+  require(ring.isAccessibilityElement && ring.accessibilityValue != nil)
+  #endif
+  circle.dispose()
   let factory = EidosNativeRegistry().factory("dev.eidos.progress-options", 1)
   let component = factory("Progress", progressBytes(2, 0.625), { _ in }, {})
   let indicator = component.view as! BuiltinProgress

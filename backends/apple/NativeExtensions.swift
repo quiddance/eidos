@@ -145,7 +145,7 @@ extension EidosHost {
           self.flush()
         }
       })
-    if let progress = component.view as? BuiltinProgress {
+    if let progress = component.view as? NativeProgressLifecycle {
       progress.suspended = controlsSuspended; progress.refresh()
     }
     components[id] = component

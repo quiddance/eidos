@@ -1,6 +1,38 @@
 //! Native sliders, progress indicators and single-choice controls.
 use super::*;
 
+/// Direction in which a separator runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal,
+    Vertical,
+}
+
+impl Ui {
+    /// Insert a passive system hairline. Use horizontal lines between rows
+    /// in a column and vertical lines between items in a row.
+    pub fn separator(&mut self, orientation: Orientation) -> Element {
+        let vertical = orientation == Orientation::Vertical;
+        let line = self.mount_extension(
+            String::new(),
+            Rc::new(extension::Snapshot {
+                name: "dev.eidos.separator",
+                version: 1,
+                properties: u32::from(vertical).to_le_bytes().to_vec(),
+            }),
+            false,
+            |_| Err("separators have no user events".into()),
+        );
+        line.style(move || Style {
+            align_self: Some(Align::Stretch),
+            width: vertical.then_some(1.),
+            height: (!vertical).then_some(1.),
+            ..Style::default()
+        });
+        line
+    }
+}
+
 pub const SLIDER_MAX_STEPS: u32 = 1_048_576;
 const MAX_CHOICES: usize = 4096;
 const MAX_PAYLOAD: usize = 1_048_576;
@@ -124,7 +156,8 @@ pub struct ProgressOptions {
     pub progress: Progress,
     /// Let another element announce the status.
     pub decorative: bool,
-    /// When false, unknown progress stays inactive and is always decorative.
+    /// When false, unknown progress stays still. A linear indicator also becomes
+    /// decorative. A ring keeps the requested accessibility setting.
     pub animate_indeterminate: bool,
 }
 
@@ -241,6 +274,17 @@ impl NativeExtension for ProgressExtension {
         Err("progress has no user events".into())
     }
 }
+fn encode_progress(state: &ProgressOptions, inactive_mode: u32) -> Vec<u8> {
+    state.progress.validate().expect("invalid progress state");
+    let (mode, value): (u32, f64) = match state.progress {
+        Progress::Fraction(value) => (if state.decorative { 2 } else { 0 }, value),
+        Progress::Indeterminate if !state.animate_indeterminate => (inactive_mode, 0.),
+        Progress::Indeterminate => (if state.decorative { 3 } else { 1 }, 0.),
+    };
+    let mut bytes = mode.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&value.to_le_bytes());
+    bytes
+}
 struct ProgressOptionsExtension;
 impl NativeExtension for ProgressOptionsExtension {
     const NAME: &'static str = "dev.eidos.progress-options";
@@ -248,20 +292,28 @@ impl NativeExtension for ProgressOptionsExtension {
     type Properties = ProgressOptions;
     type Event = ();
     fn encode(state: &ProgressOptions) -> Vec<u8> {
-        state.progress.validate().expect("invalid progress state");
-        let (mode, value): (u32, f64) = match state.progress {
-            Progress::Fraction(value) => (if state.decorative { 2 } else { 0 }, value),
-            Progress::Indeterminate if !state.animate_indeterminate => (4, 0.),
-            Progress::Indeterminate => (if state.decorative { 3 } else { 1 }, 0.),
-        };
-        let mut bytes = mode.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&value.to_le_bytes());
-        bytes
+        encode_progress(state, 4)
     }
     fn decode_event(_: &[u8]) -> Result<(), String> {
         Err("progress has no user events".into())
     }
 }
+struct ProgressRingExtension;
+impl NativeExtension for ProgressRingExtension {
+    const NAME: &'static str = "dev.eidos.progress-ring";
+    const VERSION: u32 = 1;
+    type Properties = ProgressOptions;
+    type Event = ();
+    fn encode(state: &ProgressOptions) -> Vec<u8> {
+        // The bar's single inactive mode is always decorative. Rings keep
+        // accessibility independent of whether the arc is moving.
+        encode_progress(state, if state.decorative { 5 } else { 4 })
+    }
+    fn decode_event(_: &[u8]) -> Result<(), String> {
+        Err("progress rings have no user events".into())
+    }
+}
+
 /// A command in a responsive native toolbar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolbarAction {
@@ -433,6 +485,43 @@ impl Ui {
         read: impl Fn() -> Progress + 'static,
     ) -> Element {
         self.native::<ProgressExtension>(label, read, |()| {})
+    }
+
+    /// Show progress in a passive circle. Unknown progress stops moving when
+    /// the host reports reduced motion. Give the ring a square layout slot.
+    pub fn progress_ring(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> Progress + 'static,
+    ) -> Element {
+        self.progress_ring_with_options(label, move || ProgressOptions {
+            progress: read(),
+            decorative: false,
+            animate_indeterminate: true,
+        })
+    }
+
+    /// Set the ring's accessibility and animation independently. Stopping
+    /// unknown progress preserves its label and does not imply a percentage.
+    pub fn progress_ring_with_options(
+        &mut self,
+        label: impl Into<String>,
+        read: impl Fn() -> ProgressOptions + 'static,
+    ) -> Element {
+        let environment = self.environment();
+        self.native::<ProgressRingExtension>(
+            label,
+            move || {
+                let mut state = read();
+                if state.progress == Progress::Indeterminate
+                    && environment.get().and_then(|e| e.reduced_motion) == Some(true)
+                {
+                    state.animate_indeterminate = false;
+                }
+                state
+            },
+            |()| {},
+        )
     }
 
     /// Bind the value, accessibility and activity of one retained indicator.
@@ -766,6 +855,8 @@ mod tests {
         let standard = ui.progress("Standard", move || read.get().progress);
         let read = options.clone();
         let custom = ui.progress_with_options("Custom", move || read.get());
+        let read = options.clone();
+        let ring = ui.progress_ring_with_options("Ring", move || read.get());
         options.update(|s| s.decorative = true);
         options.update(|s| s.progress = Progress::Indeterminate);
         options.update(|s| s.animate_indeterminate = false);
@@ -798,6 +889,18 @@ mod tests {
             [(0, bytes(0, 0.25)), (8, bytes(1, 0.)), (8, bytes(0, 1.))]
         );
         assert_eq!(
+            updates(ring.id, "dev.eidos.progress-ring"),
+            [
+                (0, bytes(0, 0.25)),
+                (8, bytes(2, 0.25)),
+                (8, bytes(3, 0.)),
+                (8, bytes(5, 0.)),
+                (8, bytes(4, 0.)),
+                (8, bytes(1, 0.)),
+                (8, bytes(0, 1.))
+            ]
+        );
+        assert_eq!(
             updates(custom.id, "dev.eidos.progress-options"),
             [
                 (0, bytes(0, 0.25)),
@@ -825,6 +928,7 @@ mod tests {
         assert!(Progress::Fraction(1.01).validate().is_err());
         assert!(Progress::Fraction(f64::NAN).validate().is_err());
         assert!(ProgressExtension::decode_event(&[]).is_err());
+        assert!(ProgressRingExtension::decode_event(&[]).is_err());
         assert!(ProgressOptionsExtension::decode_event(&[]).is_err());
     }
 }

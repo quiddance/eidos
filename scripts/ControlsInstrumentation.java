@@ -191,6 +191,29 @@ public final class ControlsInstrumentation extends Instrumentation {
         require(bar.getProgress() == bar.getMax() / 2);
         mode[0] = 0; indicator.update(mode);
         require(bar.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        for (byte axis = 0; axis <= 1; axis++) {
+          EidosNativeRegistry.Component separator = registry.create("dev.eidos.separator", 1,
+              activity, "", new byte[]{axis, 0, 0, 0}, ignored -> {}, () -> {});
+          require(!separator.view().isFocusable() && !separator.view().isClickable());
+          require(!separator.view().isImportantForAccessibility());
+          float[] size = separator.measure(100, 100);
+          require(size[0] == axis && size[1] == 1 - axis);
+          separator.dispose();
+        }
+        EidosNativeRegistry.Component ring = registry.create("dev.eidos.progress-ring", 1,
+            activity, "Loading", mode, ignored -> {}, () -> {});
+        require(!ring.view().isFocusable() && !ring.view().isClickable());
+        AccessibilityNodeInfo measured = ring.view().createAccessibilityNodeInfo();
+        require(measured.getRangeInfo().getCurrent() == .5f);
+        measured.recycle();
+        mode[0] = 4; ByteBuffer.wrap(mode).order(ByteOrder.LITTLE_ENDIAN).putDouble(4, 0);
+        ring.update(mode);
+        AccessibilityNodeInfo unknown = ring.view().createAccessibilityNodeInfo();
+        require(unknown.getRangeInfo() == null && ring.view().isImportantForAccessibility());
+        unknown.recycle();
+        mode[0] = 5; ring.update(mode);
+        require(!ring.view().isImportantForAccessibility());
+        ring.dispose();
         indicator.dispose();
         ArrayList<byte[]> events = new ArrayList<>();
         android.content.Context rtlContext = new android.content.ContextWrapper(activity) {

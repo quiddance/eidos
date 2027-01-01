@@ -35,6 +35,8 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     int32_t parent = -1;
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
+    bool separator = false;
+    controls::ProgressRing progressPeer{nullptr};
     xaml::ResourceDictionary placeholderResources{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
     bool selectableText = false;
@@ -92,7 +94,9 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   void overlayEvent(uint32_t, uint32_t);
   bool dispatchingTab = false;
   bool stopped = false, applying = false, pumping = false;
+  bool backgrounded = false;
   bool intrinsic = false, sizePending = false, servicePending = false;
+  std::shared_ptr<struct EidosHover> hover;
   controls::Canvas root;
   xaml::Style secondaryTextStyle{nullptr}, focusBorderStyle{nullptr};
   controls::MenuBar bar{nullptr};

@@ -5,12 +5,14 @@
 #include "environment.h"
 #include "field_keys.h"
 #include "interactions.h"
+#include "hover.h"
 #include "otp.h"
 #include "runtime.h"
 #include <algorithm>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
@@ -145,6 +147,13 @@ void EidosHost::start(EidosUi *application, const EidosNativeRegistry *custom) {
 void EidosHost::close() {
   if (std::exchange(stopped, true))
     return;
+  if (hover) {
+    try {
+      hover->detach();
+    } catch (...) {
+      recordException();
+    }
+  }
   preferred = nullptr;
   intent = nullptr;
   if (app) {
@@ -680,6 +689,12 @@ void EidosHost::create(EidosCommand const &c) {
         !n.native.dispose)
       throw std::runtime_error("Invalid native extension");
     n.view = n.native.view;
+    n.separator = factory.create == eidos_controls::Separator::create;
+    if (factory.create == eidos_controls::ProgressRing::create) {
+      n.progressPeer = static_cast<eidos_controls::ProgressRing *>(n.native.state)->peer;
+      if (backgrounded)
+        n.native.suspend(n.native.state, true);
+    }
     break;
   }
   default:
@@ -688,10 +703,12 @@ void EidosHost::create(EidosCommand const &c) {
   auto peer = c.kind == EIDOS_UI_OTP_DISPLAY
                   ? n.otp->cells.front().glyph.as<xaml::FrameworkElement>()
                   : n.view;
+  if (n.progressPeer)
+    peer = n.progressPeer;
   xaml::Automation::AutomationProperties::SetAutomationId(
       peer, L"eidos-" + winrt::to_hstring(id));
   if (c.label.len && c.kind != EIDOS_UI_OTP_DISPLAY)
-    xaml::Automation::AutomationProperties::SetName(n.view, wide(c.label));
+    xaml::Automation::AutomationProperties::SetName(peer, wide(c.label));
   if (n.parent >= 0) {
     auto &owner = nodes.at(n.parent);
     n.buttonContent = owner.buttonContent || owner.kind == EIDOS_UI_CONTENT_BUTTON;
@@ -763,6 +780,8 @@ void EidosHost::scheduleReveals() {
 }
 
 void EidosHost::remove(uint32_t id) {
+  if (hover && hover->observed.erase(id) && hover->observed.empty())
+    hover->detach();
   cancelReveals(id);
   auto &n = nodes.at(id);
   n.cancelScrim();
@@ -878,6 +897,8 @@ void EidosHost::apply(EidosCommand const &c) {
     auto peer = node.kind == EIDOS_UI_OTP_DISPLAY
                     ? node.otp->cells.front().glyph.as<xaml::FrameworkElement>()
                     : node.view;
+    if (node.progressPeer)
+      peer = node.progressPeer;
     xaml::Automation::AutomationProperties::SetAutomationId(peer, wide(c.text));
     break;
   }
@@ -1126,6 +1147,13 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_WINDOW_ACTIVATE:
     windowCommand(c);
     break;
+  case EIDOS_OBSERVE_HOVER: {
+    auto kind = nodes.at(c.id).kind;
+    if (kind != EIDOS_UI_COLUMN && kind != EIDOS_UI_ROW && kind != EIDOS_UI_STACK)
+      throw std::runtime_error("Expected a layout container for hover observation");
+    EidosHover::observe(*this, c.id);
+    break;
+  }
   case EIDOS_ANNOUNCE_POLITE:
     defer([id = c.id, message = wide(c.text)](EidosHost &h) {
       namespace Peers = xaml::Automation::Peers;
@@ -1321,6 +1349,7 @@ void EidosHost::flush() {
     bool textOnly = batch.len != 0;
     bool dirty = false;
     bool presenting = false;
+    std::vector<uint32_t> newScrolls;
     // A field or its parent can become enabled in this same batch. Keep
     // suggestion commands in order until WinUI has the final enabled state.
     eidos_suggestions::Pending<EidosCommand> suggestions;
@@ -1346,6 +1375,8 @@ void EidosHost::flush() {
                  old.enabled != c.appearance.enabled;
       }
       presenting |= c.op == EIDOS_PRESENT_OVERLAY;
+      if (c.op == EIDOS_CREATE && c.kind == EIDOS_UI_SCROLL)
+        newScrolls.push_back(c.id);
       apply(c);
     }
     if (!textOnly)
@@ -1362,7 +1393,20 @@ void EidosHost::flush() {
     if (presenting)
       root.UpdateLayout();
     layout();
+    // A new ScrollViewer attaches its content through its template. Realize
+    // it once with final frames while the batch still guards nested flushes.
+    if (!newScrolls.empty() && !stopped && size.width > 0 && size.height > 0 &&
+        root.IsLoaded() && root.XamlRoot() &&
+        std::any_of(newScrolls.begin(), newScrolls.end(), [this](uint32_t id) {
+          auto it = nodes.find(id);
+          return it != nodes.end() && it->second.kind == EIDOS_UI_SCROLL;
+        })) {
+      root.UpdateLayout();
+      if (stopped)
+        return;
+    }
     scheduleReveals();
+    if (hover && hover->inside) hover->schedule(*this);
     applying = false;
   }
   defer([](EidosHost &h) { h.flush(); });
@@ -1394,11 +1438,13 @@ void EidosHost::lifecycle(uint32_t event) {
     input->focus->request = 0;
   if (event == EIDOS_BACKGROUND)
     input->background();
-  if (event == EIDOS_BACKGROUND || event == EIDOS_FOREGROUND)
+  if (event == EIDOS_BACKGROUND || event == EIDOS_FOREGROUND) {
+    backgrounded = event == EIDOS_BACKGROUND;
     for (auto &[id, n] : nodes)
       if (n.native.suspend)
         n.native.suspend(n.native.state,
-                         n.disabled || event == EIDOS_BACKGROUND);
+                         (!n.progressPeer && n.disabled) || backgrounded);
+  }
   check(eidos_ui_lifecycle(app, event));
   environment->report(*this);
   flush();

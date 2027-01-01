@@ -333,6 +333,32 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_stops_only_unknown_rings_and_preserves_identity() {
+        let mut ui = app();
+        let state = signal(Progress::Indeterminate);
+        let read = state.clone();
+        let ring = ui.progress_ring("Loading", move || read.get());
+        assert_eq!(send(&mut ui, &snapshot(1, 1, 2)), 1);
+        assert_eq!(send(&mut ui, &snapshot(1, 2, 2)), 1);
+        assert_eq!(send(&mut ui, &snapshot(1, 2, 1)), 1);
+        state.set(Progress::Fraction(0.5));
+        assert_eq!(send(&mut ui, &snapshot(1, 2, 2)), 1);
+        state.set(Progress::Indeterminate);
+        let inner = ui.inner.borrow();
+        let modes: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|cmd| cmd.id == ring.id)
+            .filter_map(|cmd| {
+                cmd.native_extension
+                    .as_ref()
+                    .map(|ext| (cmd.op, ext.properties[0]))
+            })
+            .collect();
+        assert_eq!(modes, [(0, 1), (8, 4), (8, 1), (8, 0), (8, 4)]);
+    }
+
+    #[test]
     fn reactive_mounts_and_child_contexts_do_not_borrow_or_close_the_host() {
         let mut ui = app();
         let environment = ui.environment();
