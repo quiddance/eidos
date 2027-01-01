@@ -243,6 +243,16 @@ import Foundation
     override func hitTest(_ point: NSPoint) -> NSView? { ignoresPointer ? nil : super.hitTest(point) }
   }
   final class NativeInput: NSTextField {
+    weak var projectedLayout: IsolatedInputLayout?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      projectedLayout?.attachmentChanged()
+    }
+    var alignsToPhysicalFrame = false
+    var useControlInk = false
+    override var alignmentRectInsets: NSEdgeInsets {
+      alignsToPhysicalFrame ? NSEdgeInsets() : super.alignmentRectInsets
+    }
     override class var cellClass: AnyClass? {
       get { NativeInputCell.self }
       set {}
@@ -414,6 +424,18 @@ func string(_ bytes: EidosBytes) -> String {
 public final class EidosHost: NSObject {
   let app: OpaquePointer
   #if os(macOS)
+    weak var templateLayers: EidosTemplateLayers?
+    var projectedInput: IsolatedInputLayout? {
+      didSet { (root as? HostRootView)?.projectedField = projectedInput?.field }
+    }
+    private func ownsInput(_ field: NativeInput, in window: NSWindow) -> Bool {
+      field.window === window && (field.isDescendant(of: root) ||
+        (projectedInput?.field === field && root.window === window))
+    }
+    var pendingFocusTarget: UInt32? { focusCoordinator?.pendingTarget }
+    func refreshProjectedFocus() { focusCoordinator?.attach() }
+  #endif
+  #if os(macOS)
     public let root: NativeView = HostRootView()
   #else
     public let root: NativeView = HostRootView()
@@ -458,6 +480,11 @@ public final class EidosHost: NSObject {
   var managesWindows = false
 
   private func updateWindowAppearance() {
+    #if os(macOS)
+      templateLayers?.schedule()
+      projectedInput?.attachmentChanged()
+      projectedInput?.schedule()
+    #endif
     guard managesWindows, let window = root.window else { return }
     #if os(macOS)
       window.appearance = root.appearance
@@ -607,7 +634,12 @@ public final class EidosHost: NSObject {
         #endif
       }
     }
-    (root as? HostRootView)?.environmentChanged = { [weak self] in self?.environment?.refresh() }
+    (root as? HostRootView)?.environmentChanged = { [weak self] in
+      self?.environment?.refresh()
+      #if os(macOS)
+        self?.templateLayers?.schedule()
+      #endif
+    }
     (root as? HostRootView)?.focusWindowChanged = { [weak self] in self?.updateWindowAppearance(); self?.focusCoordinator?.attach(); if let self { DispatchQueue.main.async { [weak self] in if let self, !self.closed { NativeWindows.report(self) } } } }
     environment?.initial()
     flush()
@@ -635,6 +667,9 @@ public final class EidosHost: NSObject {
     closed = true
     pendingReveals.removeAll()
     #if os(macOS)
+      templateLayers?.close()
+      projectedInput?.retire()
+      projectedInput = nil
       for popup in searchPopups.values { popup.close() }
       searchPopups.removeAll()
     #endif
@@ -1004,6 +1039,10 @@ public final class EidosHost: NSObject {
   func remove(_ id: UInt32) {
     cancelReveals(in: id)
     #if os(macOS)
+      if let input = projectedInput, input.field === views[id] {
+        input.retire()
+        projectedInput = nil
+      }
       if let scroll = views[id] as? NativeScrollViewport {
         scroll.viewportChanged = nil
         dirtyViewports.remove(id)
@@ -1449,6 +1488,9 @@ public final class EidosHost: NSObject {
               focusCoordinator?.hidden(view)
               // End-editing notifications during a batch cannot reenter Rust.
               // Invalidate marked-text observers before the native resignation.
+              #if os(macOS)
+                if let input = projectedInput, input.isInside(view) { clearMarked(input.id) }
+              #endif
               for id in markedInputs.union(markObservers.keys) {
                 if let field = views[id], field === view || field.isDescendant(of: view) {
                   clearMarked(id)
@@ -1456,7 +1498,9 @@ public final class EidosHost: NSObject {
               }
             }
             navigation.show(view, command)
-            #if !os(macOS)
+            #if os(macOS)
+              projectedInput?.visibilityChanged(command.id, visible: command.checked != 0)
+            #else
               if command.checked == 0 {
                 for (id, observer) in presence where !presenceVisible(id) { observer.update(false) }
               }
@@ -1695,6 +1739,10 @@ public final class EidosHost: NSObject {
       preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
     }
     overlays.layout()
+    #if os(macOS)
+      templateLayers?.schedule()
+      projectedInput?.schedule()
+    #endif
   }
   private func layoutFrames(_ width: CGFloat, preferred: inout EidosUiSize) -> Bool {
     var frames = EidosFrames()
@@ -1802,6 +1850,7 @@ public final class EidosHost: NSObject {
             views[frame.id]?.frame = rect
           }
         #else
+          if let isolated = projectedInput?.field, views[frame.id] === isolated { continue }
           if let field = views[frame.id] as? NativeInput, field.editorOutset > 0, rect.width > 0 {
             rect = rect.insetBy(dx: -field.editorOutset, dy: 0)
           }
@@ -2048,7 +2097,9 @@ public final class EidosHost: NSObject {
       if let field = view as? NSTextField {
         // Avoid reconfiguring a live input editor on selection-only changes.
         let input = field is NativeInput
-        let ink = tint ??
+        let fieldTint: NSColor? = !has(1) && (field as? NativeInput)?.useControlInk == true
+            ? .controlTextColor : tint
+        let ink = fieldTint ??
           (field.isEditable ? NSColor.textColor : has(20) ? .systemRed : secondary ? .secondaryLabelColor : .labelColor)
         if !input || field.textColor != ink { field.textColor = ink }
         (field as? NativeTextLabel)?.refreshInk()
@@ -2322,7 +2373,7 @@ public final class EidosHost: NSObject {
         guard let field = control as? NativeInput, let window = field.window else { return false }
         func active() -> Bool {
           !closed && !applying && !pumping && views[id] === field && kinds[id] == 4
-            && field.window === window && field.isDescendant(of: root)
+            && ownsInput(field, in: window)
             && !field.isHiddenOrHasHiddenAncestor && field.isEnabled && field.isEditable
             && window.firstResponder === textView && field.currentEditor() === textView
             && textView.isEditable
@@ -2355,7 +2406,7 @@ public final class EidosHost: NSObject {
       func canSelect(_ field: NativeInput, in window: NSWindow) -> Bool {
         !closed && !markedInputs.contains(id) && kinds[id] == 4 && views[id] === field
           && (appearances[id]?.mask ?? 0) & (1 << 31) != 0
-          && field.window === window && field.isDescendant(of: root)
+          && ownsInput(field, in: window)
           && !field.isHiddenOrHasHiddenAncestor && field.isEnabled && field.isEditable
           && window.firstResponder === textView && field.currentEditor() === textView
           && textView.isEditable && !textView.hasMarkedText()

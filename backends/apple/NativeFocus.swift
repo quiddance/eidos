@@ -9,6 +9,9 @@ final class NativeFocus {
   private weak var host: EidosHost?
   private var owners: [ObjectIdentifier: UInt32] = [:]
   private var pending: (id: UInt32, selectAll: Bool)?
+  #if os(macOS)
+  var pendingTarget: UInt32? { pending?.id }
+  #endif
   private var queued = false
   private var dirty = false
   private var last: [UInt32] = []
@@ -55,6 +58,9 @@ final class NativeFocus {
     refresh()
   }
   private func notified(_ note: Notification) {
+    #if os(macOS)
+    host?.projectedInput?.resigned(note)
+    #endif
     if let view = note.object as? NativeView, owner(view) != 0 {
       #if os(macOS)
       if note.name == NSControl.textDidBeginEditingNotification { inputView = view }
@@ -83,15 +89,33 @@ final class NativeFocus {
     refresh()
   }
   func command(_ command: EidosCommand) {
-    if command.op == 13 { pending = (command.id, command.index == 1) }
+    if command.op == 13 {
+      if let pending { cancelPending(pending.id) }
+      pending = (command.id, command.index == 1)
+    }
     refresh()
   }
   func cancelPending(_ id: UInt32) {
-    if pending?.id == id { pending = nil }
+    guard pending?.id == id else { return }
+    #if os(macOS)
+    host?.projectedInput?.cancelInitialFocus()
+    #endif
+    pending = nil
   }
   func hidden(_ view: NativeView) {
-    if let pending, let target = host?.views[pending.id],
-       target === view || target.isDescendant(of: view) { self.pending = nil }
+    if let host, let pending, let target = host.views[pending.id] {
+      if target === view || target.isDescendant(of: view) { cancelPending(pending.id) }
+      #if os(macOS)
+      // A projected field is a sibling of the root, outside its logical ancestors.
+      if target === host.projectedInput?.field {
+        var node: UInt32? = pending.id
+        while let id = node {
+          if host.views[id] === view { cancelPending(pending.id); break }
+          node = host.parents[id].flatMap { UInt32(exactly: $0) }
+        }
+      }
+      #endif
+    }
     refresh()
   }
   func refresh() { guard host?.closed == false else { return }; dirty = true; resume() }
@@ -118,8 +142,14 @@ final class NativeFocus {
   }
   private func enabled(_ id: UInt32) -> Bool {
     guard let host, host.views[id] != nil else { return false }
+    #if os(macOS)
+    let projected = host.views[id] === host.projectedInput?.field
+    #endif
     var current = Int32(id)
     while current >= 0 {
+      #if os(macOS)
+      if projected && host.views[UInt32(current)]?.isHiddenOrHasHiddenAncestor == true { return false }
+      #endif
       if let style = host.appearances[UInt32(current)], style.mask & 128 != 0, style.enabled == 0 { return false }
       current = host.parents[UInt32(current)] ?? -1
     }
@@ -167,6 +197,7 @@ final class NativeFocus {
     if let otp = view as? NativeOTP { _ = requestNativeFocus(otp.field); return }
     #if os(macOS)
     guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
+    if view === host.projectedInput?.field && view.window !== host.root.window { return }
     var ancestor: NSView? = view
     while let item = ancestor {
       if let control = item as? NSControl, !control.isEnabled { return }
@@ -198,6 +229,10 @@ final class NativeFocus {
         return nil
       }
       inputView = discover(host.root)
+      if let editor, let field = host.projectedInput?.field, field.currentEditor() === editor,
+         field.window === host.root.window, owner(field) != 0 {
+        inputView = field
+      }
       #else
       func discover(_ view: UIView) -> UIView? {
         if view.isFirstResponder { return view }
@@ -232,6 +267,9 @@ final class NativeFocus {
     if let editor = view as? NSText, editor.isFieldEditor {
       return state[1] == 0 ? nil : (view, state[1])
     }
+    if let field = host.projectedInput?.field, view === field, owner(field) != 0 {
+      return (view, owner(field))
+    }
     #else
     let view: UIView?
     if inputView?.isFirstResponder == true { view = inputView }
@@ -251,7 +289,26 @@ final class NativeFocus {
   private func deliver() {
     guard dirty, let host, !host.closed, !host.applying, !host.pumping else { return }
     dirty = false
-    if let target = pending { pending = nil; request(target.id, selectAll: target.selectAll) }
+    if let target = pending {
+      #if os(macOS)
+      if let projection = host.projectedInput, let field = projection.field, host.views[target.id] === field {
+        switch projection.initialFocusDecision(enabled: enabled(target.id), selectAll: target.selectAll) {
+        case .wait: break
+        case .cancel: cancelPending(target.id)
+        case .deliver:
+          pending = nil
+          request(target.id, selectAll: target.selectAll)
+          projection.didAttemptFocus()
+        }
+      } else {
+        pending = nil
+        request(target.id, selectAll: target.selectAll)
+      }
+      #else
+      pending = nil
+      request(target.id, selectAll: target.selectAll)
+      #endif
+    }
     guard !host.closed, self.host === host else { return }
     let value = snapshot()
     guard !host.closed, self.host === host else { return }
@@ -265,6 +322,7 @@ final class NativeFocus {
   }
   func close() {
     #if os(macOS)
+    host?.projectedInput?.cancelInitialFocus()
     responderObservation?.invalidate(); responderObservation = nil; window = nil
     #endif
     for token in notifications { NotificationCenter.default.removeObserver(token) }

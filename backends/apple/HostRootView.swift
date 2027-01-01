@@ -2,6 +2,15 @@ import Foundation
 #if os(macOS)
   import AppKit
   final class HostRootView: NSView {
+    weak var projectedField: NativeInput?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      // Let the sibling representable receive clicks through structural views.
+      guard let field = projectedField, let window, field.window === window,
+            hit === self || hit is FlippedView, let parent = field.superview,
+            field.hitTest(parent.convert(point, from: superview)) != nil else { return hit }
+      return nil
+    }
     var preferredHeight: CGFloat?
     override var intrinsicContentSize: CGSize {
       guard let preferredHeight else { return super.intrinsicContentSize }
