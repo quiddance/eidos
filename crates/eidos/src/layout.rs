@@ -990,6 +990,45 @@ mod tests {
         panic!("layout did not settle")
     }
     #[test]
+    fn separators_stretch_without_taking_extra_space_or_sending_updates() {
+        let mut ui = fixture();
+        let mut horizontal = 0;
+        let mut vertical = 0;
+        ui.column(
+            style! {align_self: Align::Stretch, align: Align::Center, padding: 8},
+            |ui| {
+                horizontal = ui.separator(Orientation::Horizontal).id;
+                ui.row(style! {height: 36, align: Align::Center}, |ui| {
+                    vertical = ui.separator(Orientation::Vertical).id;
+                });
+            },
+        );
+        {
+            let inner = ui.inner.borrow();
+            for (id, mode) in [(horizontal, 0u32), (vertical, 1)] {
+                let command = inner
+                    .pending
+                    .iter()
+                    .find(|c| c.op == 0 && c.id == id)
+                    .unwrap();
+                let ext = command.native_extension.as_ref().unwrap();
+                assert_eq!((ext.name, ext.version), ("dev.eidos.separator", 1));
+                assert_eq!(ext.properties, mode.to_le_bytes());
+                assert!(inner.nodes[&id].label.is_empty());
+            }
+        }
+        for width in [240., 160., 320.] {
+            let rects = frames(&mut ui, width, 120.);
+            assert_eq!(
+                (rects[&horizontal].width, rects[&horizontal].height),
+                (width - 16., 1.)
+            );
+            assert_eq!((rects[&vertical].width, rects[&vertical].height), (1., 36.));
+            assert!(!ui.inner.borrow().outgoing.iter().any(|c| c.op == 8));
+        }
+    }
+
+    #[test]
     fn reserved_scrollbar_width_tracks_the_native_viewport() {
         let mut ui = fixture();
         let height = signal(120.);

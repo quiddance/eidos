@@ -162,7 +162,7 @@ enum { EIDOS_SCROLL_INTO_VIEW=64 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,
-       EIDOS_SUGGESTIONS_ESCAPE=11, EIDOS_MIDDLE_CLICK=12 };
+       EIDOS_SUGGESTIONS_ESCAPE=11, EIDOS_MIDDLE_CLICK=12, EIDOS_HOVER=13 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
  * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel,
@@ -336,6 +336,9 @@ enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
 /* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
  * No message, focus request or explicit automation event. */
 enum { EIDOS_LIVE_POLITE=66 };
+/* COLUMN, ROW or STACK. Observe pointer presence without claiming input.
+ * HOVER carries checked=0/1 and no payload. */
+enum { EIDOS_OBSERVE_HOVER=72 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order

@@ -7,11 +7,30 @@ pub(super) struct State {
     pub(super) composing: BTreeSet<u32>,
     current: [u32; 2],
     observers: BTreeMap<u32, Signal<bool>>,
+    within: BTreeMap<u32, Signal<bool>>,
+    hover: BTreeMap<u32, Signal<bool>>,
     observing: bool,
     closed: bool,
 }
+fn contains_focus(nodes: &BTreeMap<u32, Node>, owners: [u32; 2], target: u32) -> bool {
+    owners.into_iter().any(|mut id| {
+        while id != 0 {
+            if id == target {
+                return true;
+            }
+            id = nodes.get(&id).and_then(|n| n.parent).unwrap_or_default();
+        }
+        false
+    })
+}
+
 impl State {
-    pub(super) fn remove(&mut self, id: u32, changes: &mut Vec<Signal<bool>>) {
+    pub(super) fn remove(
+        &mut self,
+        id: u32,
+        nodes: &BTreeMap<u32, Node>,
+        changes: &mut Vec<Signal<bool>>,
+    ) {
         self.composing.remove(&id);
         if self.selection == Some(id) {
             self.selection = None;
@@ -20,6 +39,15 @@ impl State {
         for owner in &mut self.current {
             if *owner == id {
                 *owner = 0;
+            }
+        }
+        changes.extend(self.within.remove(&id));
+        changes.extend(self.hover.remove(&id));
+        if focused {
+            for (&target, signal) in &self.within {
+                if !contains_focus(nodes, self.current, target) && untrack(|| signal.get()) {
+                    changes.push(signal.clone());
+                }
             }
         }
         if let Some(observed) = self.observers.remove(&id) {
@@ -51,7 +79,85 @@ impl State {
     }
 }
 
+pub(super) fn hover(ui: &Ui, id: u32, text: Bytes, checked: u8) -> Result<(), String> {
+    if text.len != 0 || checked > 1 {
+        return Err("invalid hover event".into());
+    }
+    let signal = ui.inner.borrow().focus.hover.get(&id).cloned();
+    if let Some(signal) = signal {
+        signal.set(checked != 0);
+    }
+    Ok(())
+}
+
+fn update_owners(inner: &mut Inner, next: [u32; 2]) -> Vec<(Signal<bool>, bool)> {
+    let mut changes = inner.focus.update(next);
+    for (&id, signal) in &inner.focus.within {
+        let value = contains_focus(&inner.nodes, next, id);
+        if value != untrack(|| signal.get()) {
+            changes.push((signal.clone(), value));
+        }
+    }
+    changes
+}
+
 impl Element {
+    /// Observe the pointer over a row, column, grid or stack, including its padding and descendants.
+    pub fn hovered(&self) -> Memo<bool> {
+        self.container_observer(true)
+    }
+
+    /// Observe native editing or keyboard focus within this container without adding a tab stop.
+    pub fn focus_within(&self) -> Memo<bool> {
+        self.container_observer(false)
+    }
+
+    fn container_observer(&self, hover: bool) -> Memo<bool> {
+        let observed = self.inner.upgrade().and_then(|inner| {
+            let mut inner = inner.borrow_mut();
+            if inner.focus.closed || inner.dispatcher.is_closing() {
+                return None;
+            }
+            let id = self.id;
+            let node = inner.nodes.get(&id)?;
+            assert!(
+                !node.decorative && matches!(node.kind, 0 | 1 | 10),
+                "expected a standalone container"
+            );
+            if hover {
+                if let Some(existing) = inner.focus.hover.get(&id) {
+                    return Some(existing.clone());
+                }
+                let value = signal(false);
+                inner.focus.hover.insert(id, value.clone());
+                inner.pending.push(OwnedCommand {
+                    op: 72,
+                    id,
+                    ..Default::default()
+                });
+                Some(value)
+            } else {
+                if !inner.focus.observing {
+                    inner.focus.observing = true;
+                    inner.pending.push(OwnedCommand {
+                        op: 14,
+                        ..Default::default()
+                    });
+                }
+                let initial = contains_focus(&inner.nodes, inner.focus.current, id);
+                Some(
+                    inner
+                        .focus
+                        .within
+                        .entry(id)
+                        .or_insert_with(|| signal(initial))
+                        .clone(),
+                )
+            }
+        });
+        memo(move || observed.as_ref().is_some_and(Signal::get))
+    }
+
     /// Queues a best-effort native focus request. It neither activates the app nor
     /// moves accessibility focus. Removed targets are ignored.
     pub fn request_focus(&self) {
@@ -204,21 +310,33 @@ pub(super) fn cancel_hidden_input(inner: &mut Inner) {
 
 pub(super) fn clear_hidden(inner: &mut Inner) -> Vec<(Signal<bool>, bool)> {
     let owners = inner.focus.current;
-    if owners == [0, 0] {
-        return Vec::new();
-    }
+
     let visible = owners.map(|id| if inner.blocked(id) { 0 } else { id });
-    inner.focus.update(visible)
+    let mut changes = update_owners(inner, visible);
+    for (&id, signal) in &inner.focus.hover {
+        if inner.blocked(id) && untrack(|| signal.get()) {
+            changes.push((signal.clone(), false));
+        }
+    }
+    changes
 }
 
 pub(super) fn close(inner: &Rc<RefCell<Inner>>) {
-    let (current, observers) = {
+    let (current, observers, within, hover) = {
         let mut inner = inner.borrow_mut();
         inner.focus.closed = true;
         let current = std::mem::take(&mut inner.focus.current);
-        (current, std::mem::take(&mut inner.focus.observers))
+        (
+            current,
+            std::mem::take(&mut inner.focus.observers),
+            std::mem::take(&mut inner.focus.within),
+            std::mem::take(&mut inner.focus.hover),
+        )
     };
     batch(|| {
+        for signal in within.into_values().chain(hover.into_values()) {
+            signal.set(false);
+        }
         for id in current {
             if id != 0 {
                 if let Some(observed) = observers.get(&id) {
@@ -259,7 +377,7 @@ pub unsafe extern "C" fn eidos_ui_focus(app: *mut Ui, snapshot: Bytes) -> i32 {
                 next[1] = 0;
                 next.sort_unstable();
             }
-            inner.focus.update(next)
+            update_owners(&mut inner, next)
         };
         batch(|| {
             for (observed, value) in changes {
@@ -404,6 +522,42 @@ mod tests {
         assert!(!drain(&mut ui).iter().any(|c| c.0 == 65));
         drop(ui);
         peer.cancel_pending_focus();
+    }
+
+    #[test]
+    fn passive_container_tracks_hover_and_descendant_focus_independently() {
+        let mut ui = app();
+        let mut a = 0;
+        let mut b = 0;
+        let shown = signal(true);
+        let row = ui.row(Style::default(), |ui| {
+            ui.column(Style::default(), |ui| {
+                a = ui.input("Title", signal(String::new())).id;
+                b = ui.button("Close", || {}).id;
+            });
+        });
+        let read = shown.clone();
+        row.visible(move || read.get());
+        drain(&mut ui);
+        let hover = row.hovered();
+        let duplicate = row.hovered();
+        let within = row.focus_within();
+        let direct = row.focused();
+        assert_eq!(drain(&mut ui), [(72, row.id, 0), (14, 0, 0)]);
+        let enter = |ui: &mut Ui| unsafe { eidos_ui_event(ui, row.id, 13, Bytes::default(), 1) };
+        assert_eq!(enter(&mut ui), 1);
+        assert!(hover.get() && duplicate.get() && !within.get());
+        assert_eq!(send(&mut ui, a, 0), 1);
+        assert!(within.get() && !direct.get());
+        assert_eq!(send(&mut ui, 0, b), 1);
+        assert!(within.get() && !direct.get());
+        shown.set(false);
+        assert_eq!(enter(&mut ui), 1);
+        assert!(!within.get() && !hover.get());
+        shown.set(true);
+        assert!(!within.get() && !hover.get());
+        assert_eq!(enter(&mut ui), 1);
+        assert!(hover.get());
     }
 
     #[test]

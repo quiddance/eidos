@@ -463,6 +463,8 @@ inline bool choice(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
 }
 
 } // namespace eidos_controls
+#include "progress_ring.h"
+#include "separator.h"
 #include "divider.h"
 #include "editor.h"
 #include "images.h"
@@ -470,7 +472,9 @@ inline bool choice(void *, EidosBytes l, EidosBytes b, EidosNativeCallbacks c,
 inline void registerBuiltins(EidosNativeRegistry &registry,
                              eidos_images::Pool *images) {
   registry.add("dev.eidos.slider", 1, eidos_controls::slider);
+  registry.add("dev.eidos.separator", 1, eidos_controls::Separator::create);
   registry.add("dev.eidos.progress", 1, eidos_controls::progress);
+  registry.add("dev.eidos.progress-ring", 1, eidos_controls::ProgressRing::create);
   registry.add("dev.eidos.progress-options", 1, eidos_controls::progressOptions);
   registry.add("dev.eidos.segmented", 1, eidos_controls::segmented);
   registry.add("dev.eidos.tabs", 1, eidos_controls::tabs);

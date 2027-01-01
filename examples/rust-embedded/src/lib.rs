@@ -24,6 +24,8 @@ fn details(title: &'static str) -> Ui {
     let shortcut = message.clone();
     #[cfg(target_os = "windows")]
     let palette = message.clone();
+    #[cfg(target_os = "windows")]
+    let expanded = message.clone();
     let visible = message.clone();
     let status = message.clone();
     let intents = ui.host_intents();
@@ -113,6 +115,14 @@ fn details(title: &'static str) -> Ui {
                     button
                 };
                 button.automation_id("details.refresh");
+                #[cfg(target_os = "windows")]
+                ui.show_when(move || expanded.with(|value| value == "More details"), |ui| {
+                    ui.scroll(style! {height: 72, align_self: Align::Stretch}, |ui| {
+                        ui.button_content("Inspect", || {}, |ui| { ui.text(|| "Inspect".into()); })
+                            .automation_id("details.inspect");
+                        ui.text(|| "Additional information".into()).style(|| style! {height: 120});
+                    });
+                });
             }
         }
     }

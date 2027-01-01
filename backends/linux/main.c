@@ -57,6 +57,8 @@ typedef struct {
   gboolean observes_button, navigation_back, context_menu, middle_click, blocked, disabled;
   guint overlay_event, overlay_action;
   struct OverlaySurface *surface;
+  GtkEventControllerMotion *hover;
+  gboolean hovered;
   uint8_t button_state;
   GtkWidget *document;
   EidosVirtual virtual_info;
@@ -472,6 +474,12 @@ static const char *symbolic_icon(const char *value) {
   return "image-missing-symbolic";
 }
 
+static void hover_changed(GObject *controller, GParamSpec *property, gpointer context) {
+  (void)controller;
+  (void)property;
+  schedule(((Node *)context)->host);
+}
+
 static void button_flags_changed(GtkWidget *widget, GtkStateFlags previous,
                                  gpointer context) {
   GtkStateFlags changed = previous ^ gtk_widget_get_state_flags(widget);
@@ -781,7 +789,7 @@ static void remove_node(EidosHost *h, uint32_t id) {
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->context_menu || n->middle_click || n->kind == EIDOS_UI_SCRIM ||
+  if (n->hover || n->context_menu || n->middle_click || n->kind == EIDOS_UI_SCRIM ||
       n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
@@ -1154,6 +1162,16 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_OBSERVE_HOVER) {
+        if (!n->hover) {
+          GtkEventController *controller = gtk_event_controller_motion_new();
+          n->hover = GTK_EVENT_CONTROLLER_MOTION(controller);
+          gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+          g_signal_connect(controller, "notify::contains-pointer", G_CALLBACK(hover_changed), n);
+          gtk_widget_add_controller(n->widget, controller);
+        }
+        continue;
+      }
       if (c->op == EIDOS_SCROLL_INTO_VIEW) {
         Node *scroll = lookup(h, c->index);
         if (scroll->kind == EIDOS_UI_SCROLL)
@@ -1461,6 +1479,15 @@ static gboolean pump(gpointer context) {
   g_hash_table_iter_init(&it, h->nodes);
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *n = item;
+    if (n->hover) {
+      gboolean hovered = gtk_widget_get_mapped(n->widget) &&
+                         gtk_widget_is_sensitive(n->widget) &&
+                         gtk_event_controller_motion_contains_pointer(n->hover);
+      if (hovered != n->hovered) {
+        n->hovered = hovered;
+        check(h, eidos_ui_event(h->app, n->id, EIDOS_HOVER, (EidosBytes){0}, hovered));
+      }
+    }
     if (n->observes_button) {
       GtkStateFlags flags = gtk_widget_get_state_flags(n->widget);
       uint8_t state = flags & GTK_STATE_FLAG_INSENSITIVE ? 4 :

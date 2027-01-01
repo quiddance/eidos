@@ -31,7 +31,7 @@ static char *control_text(ControlReader *r, size_t length, size_t maximum, gbool
 static void control_put(uint8_t *bytes, uint64_t value, size_t count) {
   for (size_t i = 0; i < count; i++) bytes[i] = (uint8_t)(value >> (i * 8));
 }
-typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE, CONTROL_SEGMENTED, CONTROL_TABS, CONTROL_TOOLBAR, CONTROL_PROGRESS_OPTIONS } ControlKind;
+typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE, CONTROL_SEGMENTED, CONTROL_TABS, CONTROL_TOOLBAR, CONTROL_PROGRESS_OPTIONS, CONTROL_RING } ControlKind;
 typedef struct {
   GtkWidget *view;
   GtkWidget *choice;
@@ -47,6 +47,8 @@ typedef struct {
   gboolean updating, indeterminate, decorative;
   GSource *pulse, *hide_progress;
   gint64 last_pulse;
+  guint ring_tick;
+  GtkSettings *ring_settings;
   guint count;
   GBytes *choice_domain;
 } BuiltinControl;
@@ -221,7 +223,50 @@ static gboolean control_pulse(gpointer context) {
   gtk_progress_bar_pulse(GTK_PROGRESS_BAR(c->view));
   return G_SOURCE_CONTINUE;
 }
+static void ring_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer context) {
+  BuiltinControl *c = context;
+  double size = MIN(width, height);
+  if (size <= 0) return;
+  GdkRGBA ink;
+  gtk_style_context_get_color(gtk_widget_get_style_context(GTK_WIDGET(area)), &ink);
+  cairo_set_line_width(cr, size / 8.);
+  cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, ink.alpha * .2);
+  cairo_arc(cr, width / 2., height / 2., size * .4375, 0, 2 * G_PI);
+  cairo_stroke(cr);
+  double start = -G_PI / 2.;
+  if (c->ring_tick) start += (c->last_pulse % 1000000) * (2 * G_PI / 1000000.);
+  double sweep = c->value < 0 ? .3 : c->value;
+  if (sweep > 0) {
+    gdk_cairo_set_source_rgba(cr, &ink);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_arc(cr, width / 2., height / 2., size * .4375, start, start + 2 * G_PI * sweep);
+    cairo_stroke(cr);
+  }
+}
+static gboolean ring_frame(GtkWidget *widget, GdkFrameClock *clock, gpointer context) {
+  BuiltinControl *c = context;
+  c->last_pulse = gdk_frame_clock_get_frame_time(clock);
+  gtk_widget_queue_draw(widget);
+  return G_SOURCE_CONTINUE;
+}
+static void ring_sync(BuiltinControl *c) {
+  gboolean enabled = FALSE;
+  g_object_get(c->ring_settings, "gtk-enable-animations", &enabled, NULL);
+  gboolean active = enabled && c->indeterminate && gtk_widget_get_mapped(c->view);
+  if (active && !c->ring_tick)
+    c->ring_tick = gtk_widget_add_tick_callback(c->view, ring_frame, c, NULL);
+  else if (!active && c->ring_tick) {
+    gtk_widget_remove_tick_callback(c->view, c->ring_tick);
+    c->ring_tick = 0;
+  }
+  gtk_widget_queue_draw(c->view);
+}
+static void ring_motion_changed(GObject *settings, GParamSpec *property, gpointer context) {
+  (void)settings; (void)property;
+  ring_sync(context);
+}
 static void control_sync_pulse(BuiltinControl *c) {
+  if (c->kind == CONTROL_RING) { ring_sync(c); return; }
   gboolean active = c->indeterminate && gtk_widget_get_mapped(c->view);
   if (!active && c->pulse) {
     g_source_destroy(c->pulse); g_source_unref(c->pulse); c->pulse = NULL;
@@ -264,12 +309,12 @@ static void control_update(void *context, EidosBytes bytes) {
     gtk_range_set_increments(GTK_RANGE(c->view), control_increment(min, max, step, FALSE), control_increment(min, max, step, TRUE));
     gtk_range_set_value(GTK_RANGE(c->view), value);
     c->updating = FALSE;
-  } else if (c->kind == CONTROL_PROGRESS || c->kind == CONTROL_PROGRESS_OPTIONS) {
+  } else if (c->kind == CONTROL_PROGRESS || c->kind == CONTROL_PROGRESS_OPTIONS || c->kind == CONTROL_RING) {
     uint32_t mode = (uint32_t)control_integer(&r, 4); double fraction = control_double(&r);
-    if (!r.valid || r.offset != r.size || mode > (c->kind == CONTROL_PROGRESS_OPTIONS ? 4u : 1u) || !isfinite(fraction) || fraction < 0 ||
+    if (!r.valid || r.offset != r.size || mode > (c->kind == CONTROL_RING ? 5u : c->kind == CONTROL_PROGRESS_OPTIONS ? 4u : 1u) || !isfinite(fraction) || fraction < 0 ||
         fraction > 1 || ((mode != 0 && mode != 2) && fraction != 0))
       g_error("Invalid builtin progress properties");
-    gboolean decorative = mode >= 2;
+    gboolean decorative = mode >= 2 && !(c->kind == CONTROL_RING && mode == 4);
     if (decorative != c->decorative) {
       c->decorative = decorative;
       if (decorative)
@@ -279,7 +324,17 @@ static void control_update(void *context, EidosBytes bytes) {
     }
     // Setting a zero fraction exits GTK activity mode for inactive indicators.
     c->indeterminate = mode == 1 || mode == 3;
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->view), fraction);
+    if (c->kind == CONTROL_RING) {
+      GtkAccessible *ax = GTK_ACCESSIBLE(c->view);
+      c->value = mode == 0 || mode == 2 ? fraction : -1.;
+      if (c->value < 0)
+        gtk_accessible_reset_property(ax, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW);
+      else
+        gtk_accessible_update_property(ax, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, 0.,
+                                       GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, 1.,
+                                       GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, fraction, -1);
+      gtk_accessible_update_state(ax, GTK_ACCESSIBLE_STATE_BUSY, c->value < 0, -1);
+    } else gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->view), fraction);
     control_sync_pulse(c);
   } else {
     uint64_t revision = control_integer(&r, 8);
@@ -335,6 +390,8 @@ static void control_update(void *context, EidosBytes bytes) {
 }
 static EidosUiSize control_measure(void *context, float width, float height) {
   (void)height; BuiltinControl *c = context;
+  if (c->kind == CONTROL_RING)
+    return (EidosUiSize){width >= 0 ? MIN(width, 24) : 24, height >= 0 ? MIN(height, 24) : 24};
   int minimum, natural, vertical;
   gtk_widget_measure(c->view, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
   int measured_width = (c->kind == CONTROL_CHOICE || c->kind == CONTROL_SEGMENTED) ? natural : MAX(200, natural);
@@ -347,6 +404,11 @@ static EidosUiSize control_measure(void *context, float width, float height) {
 static void control_dispose(void *context) {
   BuiltinControl *c = context;
   c->indeterminate = FALSE; control_sync_pulse(c);
+  if (c->kind == CONTROL_RING) {
+    g_signal_handlers_disconnect_by_data(c->ring_settings, c);
+    g_object_unref(c->ring_settings);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(c->view), NULL, NULL, NULL);
+  }
   if (c->hide_progress) {
     g_source_destroy(c->hide_progress);
     g_source_unref(c->hide_progress);
@@ -371,6 +433,14 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
     gtk_scale_set_draw_value(GTK_SCALE(c->view), FALSE);
     gtk_range_set_round_digits(GTK_RANGE(c->view), -1);
   } else if (kind == CONTROL_PROGRESS || kind == CONTROL_PROGRESS_OPTIONS) c->view = gtk_progress_bar_new();
+  else if (kind == CONTROL_RING) {
+    c->view = g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", GTK_ACCESSIBLE_ROLE_PROGRESS_BAR, NULL);
+    gtk_widget_set_can_target(c->view, FALSE);
+    gtk_widget_set_focusable(c->view, FALSE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(c->view), ring_draw, c, NULL);
+    c->ring_settings = g_object_ref(gtk_widget_get_settings(c->view));
+    g_signal_connect(c->ring_settings, "notify::gtk-enable-animations", G_CALLBACK(ring_motion_changed), c);
+  }
   else if (kind == CONTROL_TABS)
     c->view = g_object_new(GTK_TYPE_BOX, "accessible-role", GTK_ACCESSIBLE_ROLE_TAB_LIST, NULL);
   else if (kind == CONTROL_TOOLBAR)
@@ -404,7 +474,7 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
   gtk_accessible_update_property(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
   control_update(c, properties);
   if (kind == CONTROL_SLIDER) g_signal_connect(c->view, "value-changed", G_CALLBACK(control_slider_changed), c);
-  else if (kind == CONTROL_PROGRESS || kind == CONTROL_PROGRESS_OPTIONS) {
+  else if (kind == CONTROL_PROGRESS || kind == CONTROL_PROGRESS_OPTIONS || kind == CONTROL_RING) {
     g_signal_connect(c->view, "map", G_CALLBACK(control_mapped), c);
     g_signal_connect(c->view, "unmap", G_CALLBACK(control_mapped), c);
   }
@@ -415,6 +485,7 @@ static EidosNativeComponent function(const char *label, EidosBytes props, EidosN
   (void)invalidate; return control_create(kind, label, props, emit, context); \
 }
 CONTROL_FACTORY(builtin_slider, CONTROL_SLIDER)
+CONTROL_FACTORY(builtin_ring, CONTROL_RING)
 CONTROL_FACTORY(builtin_progress, CONTROL_PROGRESS)
 CONTROL_FACTORY(builtin_progress_options, CONTROL_PROGRESS_OPTIONS)
 CONTROL_FACTORY(builtin_choice, CONTROL_CHOICE)
@@ -422,11 +493,53 @@ CONTROL_FACTORY(builtin_segmented, CONTROL_SEGMENTED)
 CONTROL_FACTORY(builtin_tabs, CONTROL_TABS)
 CONTROL_FACTORY(builtin_toolbar, CONTROL_TOOLBAR)
 #undef CONTROL_FACTORY
+static void separator_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer context) {
+  GtkWidget *view = GTK_WIDGET(area);
+  GtkStyleContext *style = gtk_widget_get_style_context(view);
+  GdkRGBA ink;
+  if (!gtk_style_context_lookup_color(style, "borders", &ink)) {
+    gtk_style_context_get_color(style, &ink);
+    ink.alpha *= .2;
+  }
+  gboolean vertical = GPOINTER_TO_INT(context);
+  int scale = gtk_widget_get_scale_factor(view);
+  double center = floor(((vertical ? width : height) * scale - 1.) / 2.) / scale;
+  gdk_cairo_set_source_rgba(cr, &ink);
+  if (vertical) cairo_rectangle(cr, center, 0, 1. / scale, height);
+  else cairo_rectangle(cr, 0, center, width, 1. / scale);
+  cairo_fill(cr);
+}
+static EidosUiSize separator_measure(void *context, float width, float height) {
+  (void)width; (void)height;
+  return GPOINTER_TO_INT(context) ? (EidosUiSize){1, 0} : (EidosUiSize){0, 1};
+}
+static gpointer separator_axis(EidosBytes bytes) {
+  ControlReader r = {bytes.data, bytes.len, 0, bytes.data && bytes.len == 4};
+  guint axis = control_integer(&r, 4);
+  if (!r.valid || axis > 1) g_error("Invalid separator properties");
+  return GUINT_TO_POINTER(axis);
+}
+static void separator_update(void *context, EidosBytes bytes) {
+  if (context != separator_axis(bytes)) g_error("Separator orientation is immutable");
+}
+static void separator_dispose(void *context) { (void)context; }
+static EidosNativeComponent builtin_separator(const char *label, EidosBytes props, EidosNativeEmit emit,
+                                               EidosNativeInvalidate invalidate, void *context) {
+  (void)label; (void)emit; (void)invalidate; (void)context;
+  gpointer axis = separator_axis(props);
+  GtkWidget *view = g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", GTK_ACCESSIBLE_ROLE_NONE, NULL);
+  gtk_widget_set_can_target(view, FALSE);
+  gtk_widget_set_focusable(view, FALSE);
+  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(view), separator_draw, axis, NULL);
+  return (EidosNativeComponent){view, axis, separator_update, separator_measure, separator_dispose, NULL, NULL};
+}
 static EidosNativeFactory builtin_control_factory(const char *name, uint32_t version) {
   if (version != 1) return NULL;
+  if (!strcmp(name, "dev.eidos.separator")) return builtin_separator;
   if (!strcmp(name, "dev.eidos.tabs")) return builtin_tabs;
   if (!strcmp(name, "dev.eidos.toolbar")) return builtin_toolbar;
   if (!strcmp(name, "dev.eidos.slider")) return builtin_slider;
+  if (!strcmp(name, "dev.eidos.progress-ring")) return builtin_ring;
   if (!strcmp(name, "dev.eidos.progress")) return builtin_progress;
   if (!strcmp(name, "dev.eidos.progress-options")) return builtin_progress_options;
   if (!strcmp(name, "dev.eidos.segmented")) return builtin_segmented;

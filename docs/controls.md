@@ -134,6 +134,48 @@ heading.accessibility_heading(2);
 
 WinUI and GTK expose the level. GTK needs the role before the label is realized, so set it in the builder. AppKit on macOS 26 and later, UIKit and Android 9 and later expose a heading without a numeric level. Earlier macOS and Android versions keep the ordinary text role. Decorative text and button children cannot be headings.
 
+## Separators
+
+Use a horizontal separator between groups in a column. Use a vertical separator between items in a row.
+
+```rust
+use eidos::{style, Orientation, Ui};
+
+fn actions(ui: &mut Ui) {
+    ui.column(style! { gap: 8 }, |ui| {
+        ui.text(|| "Recent files".into());
+        ui.separator(Orientation::Horizontal);
+        ui.row(style! { gap: 8, height: 32 }, |ui| {
+            ui.text(|| "Local".into());
+            ui.separator(Orientation::Vertical);
+            ui.text(|| "Shared".into());
+        });
+    });
+}
+```
+
+The separator stretches across its container and reserves one logical unit for its thickness. The host draws a hairline using the system separator color and display scale. Set the surrounding space with the parent's gap and padding.
+
+Separators let clicks pass through and add no keyboard or screen reader stop. If a section needs a spoken name, give it a heading. Use a split pane for a draggable divider.
+
+## Keeping a status row visible
+
+To pause a dismissal timer while someone reads a message or uses its controls, observe the row once when you build it.
+
+```rust
+let row = ui.row(style! { padding: 8 }, |ui| {
+    ui.text(|| "Download complete".into());
+    ui.button("Open", open_download);
+});
+let pointer = row.hovered();
+let focus = row.focus_within();
+let paused = eidos::memo(move || pointer.get() || focus.get());
+```
+
+Read `paused.get()` in the effect that manages your timer. Rows, columns and stacks can observe the pointer over their bounds, including padding and passive text. The observer adds no tab stop and leaves clicks to the existing controls. On Windows, the XAML root must receive mouse movement. A completely transparent area with no hit target or a child that handles movement can prevent updates. Hover alone cannot tell you which overlapping view received a click.
+
+`focus_within()` stays true while native focus moves between descendants. Use `focused()` for a single control. Hiding the container clears both hover and descendant focus.
+
 ## Polite live text on Windows
 
 For a status label that changes over time, set the live region when you create the label.
@@ -789,9 +831,28 @@ fn transfer(ui: &mut Ui, fraction: Signal<Option<f64>>, paused: Signal<bool>) {
 }
 ```
 
-Have the row announce “Size unknown” until a fraction arrives. The example waits for an explicit motion preference before animating. Inactive indeterminate indicators are always decorative. They keep their layout slot and can appear as an empty track or a stopped activity indicator. Keep the unknown state in your model. A fraction of zero means a known total with no work completed.
+Have the row announce “Size unknown” until a fraction arrives. The example waits for an explicit motion preference before animating. Inactive indeterminate bars are always decorative. They keep their layout slot and can appear as an empty track or a stopped activity indicator. Keep the unknown state in your model. A fraction of zero means a known total with no work completed.
 
 When the fraction becomes available, the same control exposes its measured value. Set `decorative: true` for every state if the row also announces percentages. The animation flag only affects indeterminate progress.
+
+### Circular progress
+
+Use a ring when you have a square space for progress. The same ring can show activity while the total is unknown and a measured fraction once it arrives.
+
+```rust
+use eidos::{style, Progress, Signal, Ui};
+
+fn loading(ui: &mut Ui, fraction: Signal<Option<f64>>) {
+    let ring = ui.progress_ring("Loading", move || {
+        fraction.get().map_or(Progress::Indeterminate, Progress::Fraction)
+    });
+    ring.style(|| style! { width: 36, height: 36 });
+}
+```
+
+A ring asks for 24 logical units per side by default. It takes no keyboard focus and lets pointer input pass through. A surrounding container can still receive clicks. The host draws the ring and runs its animation, so you only need to update the signal when progress changes.
+
+When the host reports reduced motion, unknown progress becomes a stationary arc. It keeps its accessible label without reporting a percentage. Use `ui.progress_ring_with_options` with the same `ProgressOptions` as the bar to pause motion yourself or to set `decorative: true` when another control already announces progress. A measured ring continues to show its fraction in either motion setting.
 
 ## Appearance and native behavior
 

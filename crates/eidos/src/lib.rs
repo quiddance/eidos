@@ -452,7 +452,7 @@ impl Inner {
             ));
         }
         if let Some(node) = self.nodes.remove(&id) {
-            self.focus.remove(id, focus_changes);
+            self.focus.remove(id, &self.nodes, focus_changes);
             self.interactions.remove(id, &mut self.pending);
             self.menus
                 .remove_container(id, &mut self.pending, menu_retirements);
@@ -1752,6 +1752,9 @@ pub unsafe extern "C" fn eidos_ui_event(
         }
         if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
+        }
+        if kind == 13 {
+            return focus::hover(ui, id, text, checked);
         }
         if kind == 12 {
             if text.len != 0 || checked != 0 {

@@ -302,7 +302,11 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (event == 1 || event == 2) {
         controlsSuspended = event == 2;
         for (Node node : nodes.values()) {
-          if (node.view instanceof NativeControls.Progress) {
+          if (node.view instanceof NativeControls.Ring) {
+            NativeControls.Ring ring = (NativeControls.Ring) node.view;
+            ring.suspended = controlsSuspended;
+            ring.invalidate();
+          } else if (node.view instanceof NativeControls.Progress) {
             NativeControls.Progress progress = (NativeControls.Progress) node.view;
             progress.suspended = controlsSuspended; progress.refresh();
           }
@@ -350,6 +354,20 @@ public final class EidosViewHost extends MutableContextWrapper {
       if (getChildCount() == 2 && getChildAt(0) instanceof NativeButton
           && ((NativeButton)getChildAt(0)).splitPrimary())
         info.setCollectionInfo(android.view.accessibility.AccessibilityNodeInfo.CollectionInfo.obtain(1, 2, false));
+    }
+    interface HoverObserver { void changed(boolean inside); }
+    HoverObserver hoverObserver;
+    boolean pointerInside;
+    @Override public boolean dispatchHoverEvent(android.view.MotionEvent event) {
+      boolean handled = super.dispatchHoverEvent(event);
+      if (hoverObserver != null && event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER)) {
+        boolean inside = event.getActionMasked() != android.view.MotionEvent.ACTION_HOVER_EXIT;
+        if (pointerInside != inside) {
+          pointerInside = inside;
+          hoverObserver.changed(inside);
+        }
+      }
+      return handled;
     }
     NativeOverlays overlays;
     @Override public void addFocusables(java.util.ArrayList<View> list, int direction, int mode) {
@@ -807,7 +825,11 @@ public final class EidosViewHost extends MutableContextWrapper {
       case 9:
         node.component = pendingComponent;
         node.view = node.component.view();
-        if (node.view instanceof NativeControls.Progress) {
+        if (node.view instanceof NativeControls.Ring) {
+          NativeControls.Ring ring = (NativeControls.Ring) node.view;
+          ring.suspended = controlsSuspended;
+          ring.invalidate();
+        } else if (node.view instanceof NativeControls.Progress) {
           NativeControls.Progress progress = (NativeControls.Progress) node.view;
           progress.suspended = controlsSuspended; progress.refresh();
         }
@@ -978,7 +1000,16 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 64) {
+      if (op == 72) {
+        NativeContainer container = (NativeContainer)node.view;
+        container.hoverObserver = inside -> handler.post(() -> {
+          if (closed || app == 0 || nodes.get(id) != node || container.pointerInside != inside)
+            return;
+          if (inside && (!container.isEnabled() || !container.isShown())) return;
+          event(app, id, 13, new byte[0], inside ? 1 : 0);
+          flush();
+        });
+      } else if (op == 64) {
         Node owner = nodes.get(index);
         if (owner != null && owner.view instanceof RevealScrollView)
           ((RevealScrollView)owner.view).reveal(node.mounted());

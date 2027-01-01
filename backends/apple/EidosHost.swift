@@ -229,6 +229,15 @@ import Foundation
     }
   }
   final class FlippedView: NSView {
+    weak var presence: NativePresence?
+    override func viewDidHide() {
+      super.viewDidHide()
+      presence?.update(false)
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      if newWindow == nil { presence?.update(false) }
+      super.viewWillMove(toWindow: newWindow)
+    }
     override var isFlipped: Bool { true }
     var ignoresPointer = false
     override func hitTest(_ point: NSPoint) -> NSView? { ignoresPointer ? nil : super.hitTest(point) }
@@ -415,6 +424,7 @@ public final class EidosHost: NSObject {
   var kinds: [UInt32: UInt32] = [:]
   var decorationOwners: [UInt32: UInt32] = [:]
   var buttonLabels: [UInt32: Set<UInt32>] = [:]
+  private var presence = [UInt32: NativePresence]()
   private var help = [UInt32: NativeHelp]()
   private var submitInputs = Set<UInt32>()
   private var modifiedSubmitInputs = Set<UInt32>()
@@ -667,7 +677,7 @@ public final class EidosHost: NSObject {
     if event == UInt32(EIDOS_BACKGROUND) || event == UInt32(EIDOS_FOREGROUND) {
       controlsSuspended = event == UInt32(EIDOS_BACKGROUND)
       for component in components.values {
-        if let progress = component.view as? BuiltinProgress {
+        if let progress = component.view as? NativeProgressLifecycle {
           progress.suspended = controlsSuspended; progress.refresh()
         }
       }
@@ -1000,6 +1010,7 @@ public final class EidosHost: NSObject {
       preconditionFailure("Unknown native node")
     }
     menuCoordinator?.removed(id)
+    presence.removeValue(forKey: id)?.detach()
     help.removeValue(forKey: id)
     submitInputs.remove(id)
     modifiedSubmitInputs.remove(id)
@@ -1258,6 +1269,13 @@ public final class EidosHost: NSObject {
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
+        case 72:
+          let id = command.id
+          guard let view = views[id], presence[id] == nil,
+            kinds[id] == 0 || kinds[id] == 1 || kinds[id] == 10 else { break }
+          let observer = NativePresence()
+          presence[id] = observer
+          observer.attach(self, view, id)
         case 64: pendingReveals[command.index] = command.id
         case 38: overlays.present(command, self)
         case 46:
@@ -1372,6 +1390,11 @@ public final class EidosHost: NSObject {
               }
             }
             navigation.show(view, command)
+            #if !os(macOS)
+              if command.checked == 0 {
+                for (id, observer) in presence where !presenceVisible(id) { observer.update(false) }
+              }
+            #endif
           }
         case 37:
           navigation.register(command.id, self)
@@ -2137,11 +2160,16 @@ public final class EidosHost: NSObject {
       #if os(macOS)
         (view as? NativeCanvas)?.enabled = enabled
         (view as? BuiltinProgress)?.setAccessibilityEnabled(enabled)
+        (view as? BuiltinProgressRing)?.setAccessibilityEnabled(enabled)
         if let control = view as? NSControl, control.isEnabled != enabled {
           control.isEnabled = enabled
           (control as? NativeTextLabel)?.refreshInk()
         }
       #else
+        if let ring = view as? BuiltinProgressRing {
+          ring.accessibilityTraits = enabled ? [.updatesFrequently] : [.updatesFrequently, .notEnabled]
+          continue
+        }
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
         if let control = view as? UIControl, control.isEnabled != enabled {
           control.isEnabled = enabled

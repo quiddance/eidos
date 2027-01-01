@@ -142,6 +142,39 @@ int main(void) {
   g_assert_false(activity->decorative);
   component.dispose(component.context); gtk_window_destroy(GTK_WINDOW(progressWindow));
 
+  EidosNativeFactory separator = builtin_control_factory("dev.eidos.separator", 1);
+  g_assert_nonnull(separator);
+  for (uint8_t axis = 0; axis < 2; axis++) {
+    uint8_t props[4] = {axis};
+    component = separator("", (EidosBytes){props, 4}, capture, invalidate, NULL);
+    g_object_ref_sink(component.widget);
+    g_assert_false(gtk_widget_get_can_target(component.widget));
+    g_assert_false(gtk_widget_get_focusable(component.widget));
+    gtk_test_accessible_assert_role(component.widget, GTK_ACCESSIBLE_ROLE_NONE);
+    EidosUiSize size = component.measure(component.context, 100, 100);
+    g_assert_cmpfloat(size.width, ==, axis);
+    g_assert_cmpfloat(size.height, ==, 1 - axis);
+    component.dispose(component.context); g_object_unref(component.widget);
+  }
+
+  EidosNativeFactory ring = builtin_control_factory("dev.eidos.progress-ring", 1);
+  g_assert_nonnull(ring);
+  component = ring("Loading", (EidosBytes){progress, 12}, capture, invalidate, NULL);
+  activity = component.context;
+  g_object_ref_sink(component.widget);
+  g_assert_false(gtk_widget_get_can_target(component.widget));
+  g_assert_false(gtk_widget_get_focusable(component.widget));
+  gtk_test_accessible_assert_role(component.widget, GTK_ACCESSIBLE_ROLE_PROGRESS_BAR);
+  gtk_test_accessible_assert_property(component.widget, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, .5);
+  progress[0] = 4; control_put(progress + 4, 0, 8);
+  component.update(activity, (EidosBytes){progress, 12});
+  g_assert_false(activity->decorative);
+  g_assert_cmpuint(activity->ring_tick, ==, 0);
+  g_assert_false(gtk_test_accessible_has_property(GTK_ACCESSIBLE(component.widget), GTK_ACCESSIBLE_PROPERTY_VALUE_NOW));
+  progress[0] = 5; component.update(activity, (EidosBytes){progress, 12});
+  g_assert_true(activity->decorative);
+  component.dispose(activity); g_object_unref(component.widget);
+
   g_assert_true(eidos_host_destroy(host)); gtk_window_destroy(GTK_WINDOW(window));
   registry = eidos_native_registry_create();
   eidos_native_registry_register(registry, "dev.eidos.slider", 1, override_slider);

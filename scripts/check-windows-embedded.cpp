@@ -99,6 +99,20 @@ static void checkSearchPresentation() {
 static void checkProgress() {
   using AX = xaml::Automation::AutomationProperties;
   using View = xaml::Automation::Peers::AccessibilityView;
+  for (uint8_t orientation : {0, 1}) {
+    uint8_t properties[4] = {orientation};
+    EidosNativeView separator{};
+    expect(eidos_controls::Separator::create(nullptr, {}, {properties, 4}, {}, &separator),
+           "separator factory");
+    auto line = separator.view;
+    auto size = separator.measure(separator.state, 100, 100);
+    expect(size.width == orientation && size.height == 1 - orientation, "separator size");
+    expect(!line.IsHitTestVisible() && !line.IsTabStop() && !separator.request_focus(separator.state) &&
+           AX::GetAccessibilityView(line) == View::Raw, "separator takes input or exposes a peer");
+    properties[0] = 2;
+    expect(!separator.update(separator.state, {properties, 4}), "invalid orientation accepted");
+    separator.dispose(separator.state);
+  }
   uint8_t data[12] = {4};
   EidosBytes bytes{data, sizeof data};
   EidosNativeView view{};
@@ -134,14 +148,31 @@ static void checkProgress() {
   expect(apply(1), "indeterminate did not recover");
   check(true, false);
   view.dispose(view.state);
+  expect(eidos_controls::ProgressRing::create(nullptr, {}, bytes, {}, &view), "ring factory");
+  auto root = view.view.as<controls::Grid>();
+  auto ring = root.Children().GetAt(0).as<controls::ProgressRing>();
+  expect(!root.IsHitTestVisible() && !ring.IsTabStop() && !view.request_focus(view.state),
+         "ring intercepts input");
+  expect(ring.IsActive() && ring.IsIndeterminate(), "unknown activity");
+  expect(apply(4) && !ring.IsActive() && ring.IsIndeterminate() &&
+             AX::GetAccessibilityView(ring) != View::Raw, "static unknown ring");
+  view.suspend(view.state, true);
+  view.suspend(view.state, false);
+  expect(!ring.IsActive() && apply(5) && AX::GetAccessibilityView(ring) == View::Raw,
+         "static decorative ring");
+  expect(!apply(6) && !apply(4, 0.5), "invalid ring accepted");
+  expect(apply(0, 0.5) && !ring.IsIndeterminate() && ring.IsActive() &&
+             ring.Value() == 50 && AX::GetAccessibilityView(ring) != View::Raw, "measured ring");
+  view.dispose(view.state);
 }
 
-static controls::Button findButton(xaml::DependencyObject const &root) {
+static controls::Button findButton(xaml::DependencyObject const &root, wchar_t const *id = nullptr) {
   using Tree = xaml::Media::VisualTreeHelper;
   if (auto button = root.try_as<controls::Button>())
-    return button;
+    if (!id || xaml::Automation::AutomationProperties::GetAutomationId(button) == id)
+      return button;
   for (int i = 0; i < Tree::GetChildrenCount(root); ++i)
-    if (auto button = findButton(Tree::GetChild(root, i)))
+    if (auto button = findButton(Tree::GetChild(root, i), id))
       return button;
   return nullptr;
 }
@@ -476,6 +507,23 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     checked(eidos_windows_host_resize(two.host, 300, 100));
     two.snapshot({});
     expect(two.root.Height() == 100, "fixed viewport changed with content");
+    checked(eidos_windows_host_resize(two.host, 300, 300));
+    // No dispatcher turn, host drain or caller-side layout between the
+    // snapshot and the visual tree walk. Exercise remount as well.
+    expect(two.root.IsLoaded() && two.root.XamlRoot(), "scroll surface detached");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      expect(!findButton(two.root, L"details.inspect"), "stale scroll child");
+      two.snapshot("More details");
+      auto child = findButton(two.root, L"details.inspect");
+      using AX = xaml::Automation::AutomationProperties;
+      expect(child && AX::GetAutomationId(child) == L"details.inspect" &&
+                 AX::GetName(child) == L"Inspect" && child.IsEnabled() &&
+                 child.Visibility() == xaml::Visibility::Visible &&
+                 child.ActualWidth() > 0 && child.ActualHeight() > 0,
+             "new scroll child not realized on snapshot return");
+      two.snapshot({});
+    }
+    expect(!findButton(two.root, L"details.inspect"), "removed scroll child still attached");
     panel.Children().Clear();
     two.dispose();
     finish(0, "WinUI embedded roots, wrapping, isolation, intent and deferred "

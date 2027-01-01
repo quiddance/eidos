@@ -1,6 +1,8 @@
 package dev.eidos;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Bundle;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
@@ -87,13 +89,14 @@ final class NativeControls {
   static final class ProgressState {
     final boolean indeterminate, decorative, animated;
     final double fraction;
-    ProgressState(byte[] bytes, boolean options) {
+    ProgressState(byte[] bytes, boolean options) { this(bytes, options, false); }
+    ProgressState(byte[] bytes, boolean options, boolean ring) {
       ByteBuffer in = input(bytes); require(in.remaining() == 12);
       int mode = in.getInt(); fraction = in.getDouble();
-      indeterminate = mode == 1 || mode == 3 || mode == 4;
-      decorative = mode >= 2;
+      indeterminate = mode != 0 && mode != 2;
+      decorative = mode >= 2 && !(ring && mode == 4);
       animated = mode == 1 || mode == 3;
-      require(mode >= 0 && mode <= (options ? 4 : 1) && Double.isFinite(fraction) && fraction >= 0 &&
+      require(mode >= 0 && mode <= (ring ? 5 : options ? 4 : 1) && Double.isFinite(fraction) && fraction >= 0 &&
               fraction <= 1 && (!indeterminate || fraction == 0));
     }
   }
@@ -236,6 +239,94 @@ final class NativeControls {
     @Override public void setEnabled(boolean enabled) { super.setEnabled(enabled); if (!enabled) dismiss(); }
     @Override protected void onDetachedFromWindow() { dismiss(); super.onDetachedFromWindow(); }
   }
+  private static boolean separatorVertical(byte[] bytes) {
+    require(bytes.length == 4);
+    int axis = input(bytes).getInt();
+    require(axis == 0 || axis == 1);
+    return axis == 1;
+  }
+  static final class Separator extends View {
+    final boolean vertical;
+    final android.graphics.drawable.Drawable divider;
+    Separator(Context context, byte[] properties) {
+      super(context);
+      vertical = separatorVertical(properties);
+      setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+      setFocusable(false);
+      setClickable(false);
+      android.content.res.TypedArray theme = context.obtainStyledAttributes(
+          new int[]{android.R.attr.listDivider, android.R.attr.colorForeground});
+      android.graphics.drawable.Drawable line = theme.getDrawable(0);
+      divider = line != null ? line : new android.graphics.drawable.ColorDrawable(
+          (theme.getColor(1, android.graphics.Color.GRAY) & 0xffffff) | 0x33000000);
+      theme.recycle();
+    }
+    @Override protected void onDraw(Canvas canvas) {
+      int length = vertical ? getHeight() : getWidth();
+      int offset = ((vertical ? getWidth() : getHeight()) - 1) / 2;
+      int saved = canvas.save();
+      if (vertical) {
+        canvas.translate(0, getHeight());
+        canvas.rotate(-90);
+      }
+      divider.setBounds(0, offset, length, offset + 1);
+      divider.draw(canvas);
+      canvas.restoreToCount(saved);
+    }
+  }
+  static final class Ring extends View {
+    private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private ProgressState model;
+    boolean suspended;
+    Ring(Context context) {
+      super(context);
+      setFocusable(false);
+      setClickable(false);
+      ink.setStyle(Paint.Style.STROKE);
+      ink.setStrokeCap(Paint.Cap.ROUND);
+      android.content.res.TypedArray colors = context.obtainStyledAttributes(new int[]{android.R.attr.colorAccent});
+      ink.setColor(colors.getColor(0, android.graphics.Color.GRAY));
+      colors.recycle();
+    }
+    void update(byte[] bytes) {
+      model = new ProgressState(bytes, false, true);
+      setImportantForAccessibility(model.decorative ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_YES);
+      if (android.os.Build.VERSION.SDK_INT >= 30)
+        setStateDescription(model.indeterminate ? null : java.text.NumberFormat.getPercentInstance().format(model.fraction));
+      if (!model.decorative) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+      invalidate();
+    }
+    @Override protected void onMeasure(int width, int height) {
+      int size = Math.round(24 * getResources().getDisplayMetrics().density);
+      setMeasuredDimension(resolveSize(size, width), resolveSize(size, height));
+    }
+    @Override protected void onDraw(Canvas canvas) {
+      if (model == null) return;
+      float x = getWidth() / 2f, y = getHeight() / 2f;
+      float size = Math.min(getWidth(), getHeight()), radius = size * .4375f;
+      ink.setStrokeWidth(size / 8f);
+      int alpha = ink.getAlpha();
+      ink.setAlpha(alpha / 5);
+      canvas.drawCircle(x, y, radius, ink);
+      ink.setAlpha(alpha);
+      float start = -90;
+      if (!suspended && model.animated && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
+          && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        start += (getDrawingTime() % 1000) * .36f;
+        postInvalidateOnAnimation();
+      }
+      float sweep = model.indeterminate ? 108 : (float)(360 * model.fraction);
+      if (sweep > 0) canvas.drawArc(x-radius, y-radius, x+radius, y+radius, start, sweep, false, ink);
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) { return false; }
+    @Override public CharSequence getAccessibilityClassName() { return ProgressBar.class.getName(); }
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      if (model != null && !model.indeterminate)
+        info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
+            AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, 0, 1, (float) model.fraction));
+    }
+  }
   static final class Progress extends ProgressBar {
     boolean spinning, unknown, disposed, suspended;
     double fraction;
@@ -253,7 +344,7 @@ final class NativeControls {
       unknown = model.indeterminate;
       spinning = model.animated;
       fraction = model.fraction;
-      if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(unknown ? "In progress" : Math.round(model.fraction * 100) + "%");
+      if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(unknown ? "In progress" : java.text.NumberFormat.getPercentInstance().format(model.fraction));
       setIndeterminate(spinning); setProgress((int) Math.round(model.fraction * RESOLUTION));
       refresh();
     }
@@ -318,6 +409,24 @@ final class NativeControls {
       Component component = new Component(control, label) {
         public void update(byte[] bytes) { control.update(bytes); }
         public void dispose() { control.dismiss(); control.emit = null; control.setOnClickListener(null); }
+      };
+      component.update(properties); return component;
+    };
+    case "dev.eidos.separator": return (context, label, properties, emit, invalidate) -> {
+      Separator line = new Separator(context, properties);
+      return new Component(line, null) {
+        public void update(byte[] bytes) { require(separatorVertical(bytes) == line.vertical); }
+        public float[] measure(float width, float height) {
+          return line.vertical ? new float[]{1, 0} : new float[]{0, 1};
+        }
+        public void dispose() {}
+      };
+    };
+    case "dev.eidos.progress-ring": return (context, label, properties, emit, invalidate) -> {
+      Ring ring = new Ring(context);
+      Component component = new Component(ring, label) {
+        public void update(byte[] bytes) { ring.update(bytes); }
+        public void dispose() { ring.model = null; }
       };
       component.update(properties); return component;
     };
