@@ -13,49 +13,79 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   EidosHost *host;
   std::shared_ptr<eidos_focus::Observation> focus;
   std::map<uint32_t, Binding> bindings;
-  std::unordered_map<uint32_t, std::function<void()>> subscriptions;
+  struct Subscription {
+    Object editor;
+    std::function<void()> detach;
+  };
+  std::unordered_map<uint32_t, Subscription> subscriptions;
+  void compositionStarted(uint32_t id);
+  EidosHost::Node *current(uint32_t id, Object const &sender) {
+    if (!host || host->stopped) return nullptr;
+    auto it = subscriptions.find(id);
+    if (it == subscriptions.end() || it->second.editor != sender) return nullptr;
+    auto node = host->nodes.find(id);
+    if (node == host->nodes.end()) return nullptr;
+    return &node->second;
+  }
   CompositionTracker &composition;
   uint64_t epoch = 0;
   size_t pending = 0;
   Coordinator(EidosHost *h, std::shared_ptr<eidos_focus::Observation> f)
       : host(h), focus(std::move(f)), composition(focus->composition) {}
+  void finishComposition(uint32_t id, bool returnDown) {
+    auto ticket = composition.end(id, returnDown);
+    ++epoch;
+    // A commit can remove the marked range without changing the text.
+    if (host) host->defer([weak = weak_from_this(), id, ticket](EidosHost &h) {
+      auto owner = weak.lock();
+      if (!owner || owner->host != &h || !owner->composition.settle(id, ticket)) return;
+      auto it = h.nodes.find(id);
+      if (it == h.nodes.end()) return;
+      auto &node = it->second;
+      if (node.kind != EIDOS_UI_INPUT && node.kind != EIDOS_UI_SEARCH_FIELD) return;
+      if (node.observeComposition &&
+          (node.disabled || !eidos_focus::active(&h, node.view))) return;
+      auto text = winrt::to_string(node.kind == EIDOS_UI_INPUT
+          ? node.view.as<controls::TextBox>().Text()
+          : node.view.as<controls::AutoSuggestBox>().Text());
+      h.check(eidos_ui_event(h.app, id, EIDOS_TEXT_EDIT,
+               {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, 2));
+      h.flush();
+    });
+  }
   template <class Editor> void track(uint32_t id, Editor editor) {
     auto start = editor.TextCompositionStarted(
-        [weak = weak_from_this(), id](auto const &, auto const &) {
+        [weak = weak_from_this(), id](auto const &sender, auto const &) {
           if (auto self = weak.lock()) {
+            auto editorView = sender.template try_as<Object>();
+            auto node = self->current(id, editorView);
+            if (!node) return;
+            if (node->observeComposition &&
+                (self->host->applying || node->disabled ||
+                 !eidos_focus::active(self->host, editorView))) return;
             self->composition.begin(id);
             // A queued selection must not outlive a new IME session.
             if (self->focus->selectAll)
               self->focus->request = 0;
             ++self->epoch;
+            // Dispatch last. A listener can synchronously remove this field.
+            if (node->observeComposition) self->compositionStarted(id);
           }
         });
     auto end = editor.TextCompositionEnded(
-        [weak = weak_from_this(), id](auto const &, auto const &) {
+        [weak = weak_from_this(), id](auto const &sender, auto const &) {
           if (auto self = weak.lock()) {
-            auto ticket = self->composition.end(id, (GetKeyState(VK_RETURN) & 0x8000) != 0);
-            ++self->epoch;
-            // A commit can remove the marked range without changing the text.
-            if (self->host) self->host->defer([weak, id, ticket](EidosHost &h) {
-              auto owner = weak.lock();
-              if (!owner || owner->host != &h || !owner->composition.settle(id, ticket)) return;
-              auto it = h.nodes.find(id);
-              if (it == h.nodes.end()) return;
-              auto &node = it->second;
-              if (node.kind != EIDOS_UI_INPUT && node.kind != EIDOS_UI_SEARCH_FIELD) return;
-              auto text = winrt::to_string(node.kind == EIDOS_UI_INPUT
-                  ? node.view.as<controls::TextBox>().Text()
-                  : node.view.as<controls::AutoSuggestBox>().Text());
-              h.check(eidos_ui_event(h.app, id, EIDOS_TEXT_EDIT,
-                       {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, 2));
-              h.flush();
-            });
+            auto editorView = sender.template try_as<Object>();
+            auto node = self->current(id, editorView);
+            if (!node || (node->observeComposition &&
+                          !self->composition.blockCommand(id))) return;
+            self->finishComposition(id, (GetKeyState(VK_RETURN) & 0x8000) != 0);
           }
         });
-    subscriptions[id] = [editor, start, end] {
+    subscriptions.insert_or_assign(id, Subscription{editor, [editor, start, end] {
       editor.TextCompositionStarted(start);
       editor.TextCompositionEnded(end);
-    };
+    }});
   }
   void attach(EidosHost::Node &node) {
     if (auto editor = node.view.try_as<controls::TextBox>())
@@ -69,9 +99,17 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
         auto it = self->host->nodes.find(id);
         if (it == self->host->nodes.end() || it->second.view != sender) return;
         if (auto box = args.OriginalSource().template try_as<controls::TextBox>()) {
-          if (auto prior = self->subscriptions.find(id); prior != self->subscriptions.end())
-            prior->second();
-          self->composition.remove(id);
+          if (auto prior = self->subscriptions.find(id); prior != self->subscriptions.end()) {
+            if (it->second.observeComposition && prior->second.editor == box) return;
+            prior->second.detach();
+          }
+          // A template replacement may detach the old editor without an end
+          // notification. Settle from the retained search control unless a
+          // new composition or edit supersedes the pending read.
+          if (it->second.observeComposition && self->composition.protectDraft(id))
+            self->finishComposition(id, false);
+          else
+            self->composition.remove(id);
           self->track(id, box);
         }
       });
@@ -184,7 +222,7 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   }
   void removeNode(uint32_t id) {
     if (auto it = subscriptions.find(id); it != subscriptions.end()) {
-      it->second();
+      it->second.detach();
       subscriptions.erase(it);
     }
     composition.remove(id);
@@ -327,8 +365,8 @@ struct Coordinator : std::enable_shared_from_this<Coordinator> {
   }
   void close() {
     host = nullptr;
-    for (auto &[id, remove] : subscriptions)
-      remove();
+    for (auto &[id, subscription] : subscriptions)
+      subscription.detach();
     subscriptions.clear();
     bindings.clear();
   }

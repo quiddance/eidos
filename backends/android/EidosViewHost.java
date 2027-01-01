@@ -230,6 +230,8 @@ public final class EidosViewHost extends MutableContextWrapper {
     refreshSemanticColors();
     int[] cancelled=detachedRequests;detachedRequests=new int[0];
     services.cancelledOwnerRequests(cancelled);
+    for (Node node : nodes.values())
+      if (node.composition != null) node.composition.schedule(node.composition.buffer);
   }
 
   private NativeShortcuts shortcuts;
@@ -421,7 +423,8 @@ public final class EidosViewHost extends MutableContextWrapper {
     View view;
     NativeButton owner;
     boolean insetFree, defaultFontPadding;
-    boolean explicitTint, semanticTint, focusBorder, textProbed, ellipsis, secondaryPlaceholder;
+    boolean explicitTint, semanticTint, focusBorder, textProbed, secondaryPlaceholder;
+    TextUtils.TruncateAt ellipsis;
     ColorStateList defaultHints;
     Integer placeholderColor;
     Runnable restoreAppearance;
@@ -431,6 +434,7 @@ public final class EidosViewHost extends MutableContextWrapper {
     int parent, kind;
     float x, y, width, height, reportedWidth = -1, reportedHeight = -1;
     TextWatcher watcher;
+    CompositionObserver composition;
     boolean contextMenu;
     int overlayKind, surfaceMask, surfaceColor;
     float surfaceRadius;
@@ -743,7 +747,58 @@ public final class EidosViewHost extends MutableContextWrapper {
           navigate(id, node, mask, direction));
     });
   }
+  // finishComposingText and setComposingRegion can change only spans.
+  // Reconcile after the IME operation: replacing composing text temporarily
+  // removes the old span, which must not count as a commit.
+  private final class CompositionObserver implements SpanWatcher, Runnable {
+    final Node node;
+    final int id;
+    Editable buffer;
+    boolean marked, pending;
+    CompositionObserver(Node node, int id) {
+      this.node = node;
+      this.id = id;
+      attach(((EditText)node.view).getText());
+    }
+    void attach(Editable text) {
+      if (buffer == text && text.getSpanStart(this) >= 0) return;
+      detach();
+      buffer = text;
+      text.setSpan(this, 0, text.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+      schedule(text);
+    }
+    void detach() {
+      if (buffer != null) buffer.removeSpan(this);
+      buffer = null;
+      handler.removeCallbacks(this);
+      pending = false;
+    }
+    void schedule(Spannable text) {
+      if (!pending && text == buffer && composing(node.view) != marked)
+        pending = handler.post(this);
+    }
+    public void onSpanAdded(Spannable s, Object span, int a, int b) { schedule(s); }
+    public void onSpanRemoved(Spannable s, Object span, int a, int b) { schedule(s); }
+    public void onSpanChanged(Spannable s, Object span, int a, int b, int c, int d) { schedule(s); }
+    public void run() {
+      pending = false;
+      if (closed || app == 0 || nodes.get(id) != node ||
+          buffer != ((EditText)node.view).getText() || !node.view.isEnabled() ||
+          !node.view.isShown() || composing(node.view) == marked) return;
+      if (applying || pumping || activityDetached) {
+        if (!activityDetached) schedule(buffer);
+        return;
+      }
+      marked = composing(node.view);
+      if (marked) send(id, 14, "", true);
+      else {
+        event(app, id, 1, buffer.toString().getBytes(StandardCharsets.UTF_8), 2);
+        flush();
+      }
+    }
+  }
   private void disconnect(Node node) {
+    if (node.composition != null) node.composition.detach();
     if (node.kind == 15 || node.kind == 17) node.view.setOnKeyListener(null);
     if (node.kind == 15) ((NativeButton)node.view).navigation = null;
     if (node.component != null)
@@ -900,7 +955,10 @@ public final class EidosViewHost extends MutableContextWrapper {
       case 20:
       case 21:
         CompoundButton option = kind == 20 ? new RadioButton(this) : new NativeFields.Mark(this);
-        option.setText(text);
+        if (kind == 21 && text.isEmpty() && !label.isEmpty())
+          option.setContentDescription(label);
+        else
+          option.setText(text);
         node.view = option;
         break;
       case 5:
@@ -987,9 +1045,16 @@ public final class EidosViewHost extends MutableContextWrapper {
                                     int count) {
             boolean marked = s instanceof Spannable &&
                 android.view.inputmethod.BaseInputConnection.getComposingSpanStart((Spannable)s) >= 0;
+            if (node.composition != null) {
+              if (nodes.get(id) != node || closed) return;
+              if (!applying) node.composition.marked = marked;
+            }
             send(id, 1, s.toString(), marked);
           }
-          public void afterTextChanged(Editable e) {}
+          public void afterTextChanged(Editable e) {
+            if (node.composition != null && nodes.get(id) == node && !closed)
+              node.composition.attach(((EditText)node.view).getText());
+          }
         };
         ((EditText)node.view).addTextChangedListener(node.watcher);
       }
@@ -1009,6 +1074,10 @@ public final class EidosViewHost extends MutableContextWrapper {
           event(app, id, 13, new byte[0], inside ? 1 : 0);
           flush();
         });
+        return;
+      }
+      if (op == 75) {
+        if (node.composition == null) node.composition = new CompositionObserver(node, id);
       } else if (op == 64) {
         Node owner = nodes.get(index);
         if (owner != null && owner.view instanceof RevealScrollView)
@@ -1050,6 +1119,8 @@ public final class EidosViewHost extends MutableContextWrapper {
           node.view.setBackground(null);
           node.applyInsets();
         }
+      } else if (op == 69) {
+        ((EditText)node.view).setHint(text);
       } else if (op == 47) {
         node.view.setContentDescription(text.isEmpty() ? null : text);
       } else if (op == 45) {
@@ -1309,12 +1380,14 @@ public final class EidosViewHost extends MutableContextWrapper {
         if (refreshHint) applyPlaceholder(n);
       }
       if (n.kind == 2) {
-        boolean ellipsis = (mask & (1 << 24)) != 0;
+        TextUtils.TruncateAt ellipsis = null;
+        if ((mask & (1 << 24)) != 0)
+          ellipsis = (mask & (1 << 31)) != 0 ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.END;
         if (n.ellipsis != ellipsis || n.insetFree != insetFree) {
           field.setIncludeFontPadding(!insetFree && n.defaultFontPadding);
-          field.setMaxLines(ellipsis || insetFree ? 1 : Integer.MAX_VALUE);
+          field.setMaxLines(ellipsis != null || insetFree ? 1 : Integer.MAX_VALUE);
           n.insetFree = insetFree;
-          field.setEllipsize(ellipsis ? TextUtils.TruncateAt.END : null);
+          field.setEllipsize(ellipsis);
           n.ellipsis = ellipsis;
         }
         String features = n.defaultFontFeatures;
@@ -1379,8 +1452,13 @@ public final class EidosViewHost extends MutableContextWrapper {
         enabled = parent.enabled;
         parent = nodes.get(parent.parent);
       }
-      if (node.view.isEnabled() != enabled)
+      if (node.view.isEnabled() != enabled) {
         node.view.setEnabled(enabled);
+        if (node.composition != null) {
+          if (!enabled) node.composition.marked = false;
+          else node.composition.schedule(node.composition.buffer);
+        }
+      }
     }
   }
   private void queueScroll(int id, double offset, float width, float height) {

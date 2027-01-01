@@ -284,6 +284,9 @@ pub struct Style {
     pub focus_border: bool,
     /// Display text on one line, trimming the end with an ellipsis when constrained.
     pub character_ellipsis: bool,
+    /// Keep the beginning and end of one line when space is limited.
+    /// WinUI falls back to trailing ellipsis. Takes precedence over character_ellipsis.
+    pub middle_ellipsis: bool,
     /// Lay out one line of text without extra native label padding.
     /// Use character_ellipsis to truncate instead of clipping.
     pub inset_free_text: bool,
@@ -373,6 +376,19 @@ impl Style {
         self.font_weight = font.weight;
         self.font_italic = font.italic;
     }
+    pub(super) fn appearance_for(&self, kind: u32) -> Appearance {
+        let mut appearance = self.appearance();
+        // Bit 31 is scoped by node kind. INPUT uses it for Return selection.
+        // Keep bit 24 for the constrained measurement path and tail fallback.
+        if kind == 2 {
+            appearance.mask &= !(1 << 31);
+            if self.middle_ellipsis {
+                appearance.mask |= (1 << 24) | (1 << 31);
+            }
+        }
+        appearance
+    }
+
     pub(super) fn appearance(&self) -> Appearance {
         assert!(
             self.font_weight.is_none_or(|w| (1..=1000).contains(&w)),
@@ -1507,6 +1523,54 @@ mod tests {
         assert!(inner.nodes[&glyph.id].decorative);
         assert_eq!(inner.nodes[&glyph.id].appearance.mask, 1 << 26);
         assert!(!inner.outgoing.iter().any(|c| c.op == 13));
+    }
+
+    #[test]
+    fn middle_ellipsis_retains_text_and_remeasures_when_switching_to_tail() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let mode = signal(0);
+        let read = mode.clone();
+        let full = "東京.example.very-long-name.test";
+        let label = ui.text(move || full.into());
+        label.text_accessible_label(|| "Full site name".into());
+        label.style(move || style! {middle_ellipsis: read.get() == 1, character_ellipsis: read.get() == 2, max_width: 96});
+        drain(&mut ui);
+        assert!(ui
+            .inner
+            .borrow()
+            .outgoing
+            .iter()
+            .any(|c| c.id == label.id && c.op == 47 && c.text == b"Full site name"));
+        intrinsic(&mut ui, 180., &metrics);
+        let tail = 1u32 << 24;
+        let middle = tail | (1 << 31);
+        for (state, mask) in [(1, middle), (2, tail), (1, middle), (0, 0)] {
+            let before = metrics.calls.get();
+            mode.set(state);
+            drain(&mut ui);
+            intrinsic(&mut ui, 180., &metrics);
+            assert!(metrics.calls.get() > before);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.nodes[&label.id].text, full);
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.id, c.op, c.appearance.mask), (label.id, 5, mask));
+        }
+        assert_eq!(style! {middle_ellipsis:true}.appearance_for(4).mask, 0);
+        assert_eq!(
+            style! {macos_select_all_on_submit:true,character_ellipsis:true}
+                .appearance_for(2)
+                .mask,
+            tail
+        );
+        assert_eq!(
+            style! {middle_ellipsis:true, character_ellipsis:true}
+                .appearance_for(2)
+                .mask,
+            middle
+        );
     }
 
     #[test]

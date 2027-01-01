@@ -7,6 +7,7 @@ pub(super) const CHECK_MARK: u32 = 21;
 pub(super) enum MarkRole {
     Radio,
     Checkbox,
+    StandaloneCheckbox,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,16 +38,21 @@ impl Ui {
     ) -> Element {
         let kind = match role {
             MarkRole::Radio => RADIO_MARK,
-            MarkRole::Checkbox => CHECK_MARK,
+            MarkRole::Checkbox | MarkRole::StandaloneCheckbox => CHECK_MARK,
         };
         let label = label.into();
         assert!(!label.trim().is_empty(), "an option needs a label");
+        let (caption, name) = if matches!(role, MarkRole::StandaloneCheckbox) {
+            (String::new(), label)
+        } else {
+            (label, String::new())
+        };
         let button = self.create(
             kind,
             Some(self.parent),
             style! { min_height:layout::button_target() },
-            label,
-            String::new(),
+            caption,
+            name,
             false,
             Some(ControlBinding::Click(Rc::new(RefCell::new(action)), None)),
         );

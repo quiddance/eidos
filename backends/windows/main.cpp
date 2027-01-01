@@ -213,6 +213,10 @@ static void sendControl(std::weak_ptr<EidosHost> weak, uint32_t id,
   if (!h || h->stopped || h->applying || !h->nodes.contains(id))
     return;
   try {
+    if ((kind == EIDOS_TEXT_EDIT || kind == EIDOS_COMPOSITION) &&
+        h->nodes.at(id).observeComposition &&
+        (h->nodes.at(id).disabled || !eidos_focus::active(h.get(), h->nodes.at(id).view)))
+      return;
     if (kind == EIDOS_TEXT_EDIT && h->input->shortcuts->composition.isPreedit(id))
       checked = 1;
     h->check(eidos_ui_event(
@@ -223,6 +227,12 @@ static void sendControl(std::weak_ptr<EidosHost> weak, uint32_t id,
   } catch (...) {
     recordException();
   }
+}
+void EidosHost::cancelComposition(uint32_t id) {
+  input->shortcuts->composition.remove(id);
+}
+void eidos_shortcuts::Coordinator::compositionStarted(uint32_t id) {
+  sendControl(host->weak_from_this(), id, EIDOS_COMPOSITION, {}, 1);
 }
 #include "suggestions.h"
 static void extensionEvent(void *context, EidosBytes value, bool invalidate) {
@@ -597,7 +607,13 @@ void EidosHost::create(EidosCommand const &c) {
       v = controls::RadioButton();
     else
       v = controls::CheckBox();
-    v.Content(winrt::box_value(wide(c.text)));
+    if (c.kind == EIDOS_UI_CHECKBOX && !c.text.len && c.label.len) {
+      // Leave Content null so the template has no caption presenter width.
+      v.MinWidth(0);
+      v.Padding(xaml::Thickness{});
+    } else {
+      v.Content(winrt::box_value(wide(c.text)));
+    }
     v.Click([weak, id](auto const &, auto const &) {
       sendControl(weak, id, EIDOS_CLICK, {}, false);
     });
@@ -881,6 +897,15 @@ void EidosHost::apply(EidosCommand const &c) {
     node.view.IsTabStop(false);
     xaml::Automation::AutomationProperties::SetAccessibilityView(
         node.view, xaml::Automation::Peers::AccessibilityView::Raw);
+    break;
+  }
+  case EIDOS_OBSERVE_COMPOSITION:
+    nodes.at(c.id).observeComposition = true;
+    break;
+  case EIDOS_INPUT_PLACEHOLDER: {
+    auto &node = nodes.at(c.id);
+    node.view.as<controls::TextBox>().PlaceholderText(wide(c.text));
+    node.measuredEpoch = 0;
     break;
   }
   case EIDOS_SET_TEXT_LABEL: {

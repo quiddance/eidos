@@ -7,7 +7,7 @@
     let text: String
     let font: NSFont
     let color: Color
-    let truncate: Bool
+    let truncation: Text.TruncationMode?
     let alignment: Alignment
 
     var body: some View {
@@ -15,8 +15,8 @@
         .font(Font(font))
         .foregroundColor(color)
         .lineLimit(1)
-        .truncationMode(.tail)
-        .fixedSize(horizontal: !truncate, vertical: true)
+        .truncationMode(truncation ?? .tail)
+        .fixedSize(horizontal: truncation == nil, vertical: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         .clipped()
         .allowsHitTesting(false)
@@ -70,7 +70,8 @@
       default: placement = .leading
       }
       let content = NativeLabelInk(text: stringValue, font: line().font, color: color,
-        truncate: lineBreakMode == .byTruncatingTail, alignment: placement)
+        truncation: lineBreakMode == .byTruncatingMiddle ? .middle : (lineBreakMode == .byTruncatingTail ? .tail : nil),
+        alignment: placement)
       if let ink {
         ink.rootView = content
       } else {
@@ -152,9 +153,10 @@
       guard let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
       let value = line()
       var shaped = value.shaped
-      if lineBreakMode == .byTruncatingTail, value.size.width > bounds.width {
+      if value.size.width > bounds.width, lineBreakMode == .byTruncatingTail || lineBreakMode == .byTruncatingMiddle {
         let token = shape("…", font: value.font)
-        guard let truncated = CTLineCreateTruncatedLine(shaped, bounds.width, .end, token) else { return }
+        let mode: CTLineTruncationType = lineBreakMode == .byTruncatingMiddle ? .middle : .end
+        guard let truncated = CTLineCreateTruncatedLine(shaped, bounds.width, mode, token) else { return }
         shaped = truncated
       }
       context.saveGState()

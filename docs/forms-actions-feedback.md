@@ -34,6 +34,8 @@ fn profile(ui: &mut Ui) {
 | Control | Binding and behavior |
 | --- | --- |
 | `ui.radio_group` | Pass pairs of unique keys and labels plus a signal holding one key. Use a key from the options as the initial selection. |
+| `ui.checkbox` | Pass a spoken name and a Boolean signal. The checkbox has no visible caption. Use it beside your own row content. |
+| `ui.checkbox_with_action` | Add a callback that receives the new Boolean after activation. Programmatic changes to the signal leave the callback silent. |
 | `ui.checkbox_group` | Pass the same kind of pairs and a signal holding a vector of keys. Select all adds the missing options or clears the group. Keys outside the group stay in the vector. |
 | `ui.tag_input` | Bind a vector of strings. Return or Add tag trims the new text and skips blanks and exact duplicates. Activate a tag to remove it. |
 | `ui.password_field` | Bind a string signal. The field starts masked. Show password reveals the same value and Hide password masks it again. |

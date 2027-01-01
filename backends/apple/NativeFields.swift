@@ -329,6 +329,7 @@ struct NativeHelp {
 #else
   final class NativeInput: UITextField {
     var placeholderLabel = ""
+    var hasExplicitPlaceholder = false
     private(set) var plainInsets: CGSize?
     func makePlain(_ insets: CGSize) {
       plainInsets = insets
