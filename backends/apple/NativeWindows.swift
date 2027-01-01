@@ -92,7 +92,7 @@ final class NativeWindows {
 final class EidosChildWindow:NSWindow{
   weak var host:EidosHost?
   override func performKeyEquivalent(with event:NSEvent)->Bool{if event.modifierFlags.contains(.command),host?.handleKeyEvent(event)==true{return true};return super.performKeyEquivalent(with:event)}
-  override func sendEvent(_ event:NSEvent){if event.type == .keyDown,event.keyCode == 53,host?.handleKeyEvent(event)==true{return};super.sendEvent(event)}
+  override func sendEvent(_ event:NSEvent){if host?.handleWindowKey(event)==true{return};super.sendEvent(event)}
 }
 final class EidosWindowOwner:NSObject,NSWindowDelegate{
   private static var live:[UInt64:EidosWindowOwner]=[:]

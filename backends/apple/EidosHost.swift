@@ -41,9 +41,20 @@ import Foundation
     var spokenValue: String?
     override func accessibilityValue() -> Any? { spokenValue ?? super.accessibilityValue() }
     var arrows: NativeArrows?
-    override var acceptsFirstResponder: Bool { arrows == nil ? super.acceptsFirstResponder : isEnabled }
+    private var grid: FlippedView? {
+      guard let parent = superview as? FlippedView, parent.gridColumns > 0 else { return nil }
+      return parent
+    }
+    override var acceptsFirstResponder: Bool {
+      arrows == nil && grid == nil ? super.acceptsFirstResponder : isEnabled
+    }
+    override var canBecomeKeyView: Bool {
+      guard let grid else { return super.canBecomeKeyView }
+      return grid.tabStop === self
+    }
     override func keyDown(with event: NSEvent) {
-      if arrows?.handle(event) != true { super.keyDown(with: event) }
+      if arrows?.handle(event) == true || grid?.moveFocus(from: self, event: event) == true { return }
+      super.keyDown(with: event)
     }
     override class var cellClass: AnyClass? { get { NativeButtonCell.self } set {} }
     var leading = false
@@ -229,6 +240,33 @@ import Foundation
     }
   }
   final class FlippedView: NSView {
+    var gridColumns = 0
+    var gridAdmission: ((NativeButton) -> Bool)?
+    private var cells: [NativeButton] { subviews.compactMap { $0.isHidden ? nil : $0 as? NativeButton } }
+    private func available(_ button: NativeButton) -> Bool {
+      button.window != nil && button.isEnabled && !button.isHiddenOrHasHiddenAncestor
+        && gridAdmission?(button) == true
+    }
+    var tabStop: NativeButton? {
+      let eligible = cells.filter(available)
+      return eligible.first { $0 === window?.firstResponder }
+        ?? eligible.first { $0.rowSelected == true } ?? eligible.first
+    }
+    func moveFocus(from button: NativeButton, event: NSEvent) -> Bool {
+      guard let window, event.window === window, window.firstResponder === button,
+        available(button), event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+        [115, 119, 123, 124, 125, 126].contains(event.keyCode) else { return false }
+      let buttons = cells
+      guard let index = buttons.firstIndex(where: { $0 === button }) else { return false }
+      if let next = GridKeyRoute.destination(event.keyCode, from: index, columns: gridColumns,
+        count: buttons.count, enabled: { available(buttons[$0]) }) {
+        let target = buttons[next]
+        if window.makeFirstResponder(target), target.window === window {
+          target.scrollToVisible(target.bounds)
+        }
+      }
+      return true
+    }
     weak var presence: NativePresence?
     override func viewDidHide() {
       super.viewDidHide()
@@ -519,7 +557,51 @@ public final class EidosHost: NSObject {
   private var searchPopups: [UInt32: NativeSuggestions] = [:]
   func isComposingSearch(_ id: UInt32) -> Bool { markedInputs.contains(id) }
 
+  private var dialogKeys: [UInt32: (primary: UInt32, cancel: UInt32)] = [:]
+
+  private func routeDialogKey(_ event: NSEvent) -> Bool {
+    guard !dialogKeys.isEmpty, !closed, !applying, !pumping, event.type == .keyDown,
+      [36, 76, 53].contains(event.keyCode),
+      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+      let window = root.window, event.window === window, window.isKeyWindow,
+      let origin = shortcutOrigin(), let view = views[origin.owner],
+      acceptsAction(origin.owner, from: view) else { return false }
+    // Leave multiline editing, suggestion popups, and custom controls to their
+    // native handlers. A field's own submit callback wins over the default.
+    if let field = view as? NSTextField {
+      guard let editor = origin.view as? NSTextView, editor.isFieldEditor,
+        field.currentEditor() === editor, !editor.hasMarkedText(), !markedInputs.contains(origin.owner),
+        !(field is NSSearchField), event.keyCode == 53 || !submitInputs.contains(origin.owner)
+      else { return false }
+      if let key = confirmationKeys[origin.owner], key == (event.timestamp, event.keyCode) { return false }
+    } else if !(view is NSButton || view is NSSwitch) { return false }
+    var node = origin.owner
+    while let parent = parents[node], parent >= 0 {
+      node = UInt32(parent)
+      guard let keys = dialogKeys[node] else { continue }
+      let id = event.keyCode == 53 ? keys.cancel : keys.primary
+      guard let scope = views[node], let button = views[id] as? NativeButton,
+        button.window === window, button.isDescendant(of: scope),
+        admittedControl(button) == id else { return false }
+      if !event.isARepeat { button.performClick(nil) }
+      return true
+    }
+    return false
+  }
+
+  func handleWindowKey(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, event.keyCode == 53 ||
+      (!dialogKeys.isEmpty && [36, 76].contains(event.keyCode) &&
+        event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty)
+      else { return false }
+    return handleKeyEvent(event)
+  }
+
   public func handleKeyEvent(_ event: NSEvent) -> Bool {
+    if !dialogKeys.isEmpty, event.type == .keyDown, [36, 76, 53].contains(event.keyCode),
+       let editor = root.window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+      return false
+    }
     if event.type == .keyDown, event.keyCode == 53, !searchPopups.isEmpty,
        let window = root.window, event.window === window,
        let editor = window.firstResponder as? NSTextView,
@@ -544,7 +626,7 @@ public final class EidosHost: NSObject {
       }
     }
     if shortcutCoordinator?.handle(event) == true { return true }
-    return navigation.handle(event)
+    return navigation.handle(event) || routeDialogKey(event)
   }
   #else
   public var shortcutKeyCommands: [UIKeyCommand] { shortcutCoordinator?.keyCommands() ?? [] }
@@ -1039,6 +1121,9 @@ public final class EidosHost: NSObject {
   func remove(_ id: UInt32) {
     cancelReveals(in: id)
     #if os(macOS)
+      dialogKeys.removeValue(forKey: id)
+      (views[id] as? FlippedView)?.gridColumns = 0
+      (views[id] as? FlippedView)?.gridAdmission = nil
       if let input = projectedInput, input.field === views[id] {
         input.retire()
         projectedInput = nil
@@ -1287,7 +1372,7 @@ public final class EidosHost: NSObject {
       } else if markedInputs.contains(id) {
         #if os(macOS)
           // An IME may commit before dispatching a command for this same key.
-          if plainTabInputs.contains(id) || nonrepeatingInputs.contains(id),
+          if plainTabInputs.contains(id) || nonrepeatingInputs.contains(id) || !dialogKeys.isEmpty,
             let event = NSApp.currentEvent, event.type == .keyDown {
             confirmationKeys[id] = (event.timestamp, event.keyCode)
           }
@@ -1366,6 +1451,22 @@ public final class EidosHost: NSObject {
           let observer = NativePresence()
           presence[id] = observer
           observer.attach(self, view, id)
+        case 76:
+          #if os(macOS)
+            let id = command.id
+            guard let grid = views[id] as? FlippedView else { break }
+            grid.gridColumns = Int(command.index)
+            grid.gridAdmission = { [weak self, weak grid] button in
+              guard let self, !self.closed, let grid, self.views[id] === grid,
+                let child = UInt32(exactly: button.tag), self.views[child] === button,
+                self.parents[child] == Int32(exactly: id) else { return false }
+              return self.acceptsAction(child, from: button)
+            }
+          #endif
+        case 77:
+          #if os(macOS)
+            if views[command.id] != nil { dialogKeys[command.id] = (command.index, command.kind) }
+          #endif
         case 75:
           if kinds[command.id] == 4 || kinds[command.id] == 17 { observedInputs.insert(command.id) }
         case 64: pendingReveals[command.index] = command.id

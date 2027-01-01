@@ -342,6 +342,12 @@ enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
  * EIDOS_COMPOSITION (checked 1 begin, 0 cancel). TEXT_EDIT phase 0 or 2
  * ends composition with final text. A phase 1 edit also begins composition. */
 enum { EIDOS_OBSERVE_COMPOSITION=75 };
+/* Grid id, index = positive column count. Direct button children share
+ * one tab stop. Navigation moves focus without invoking a button. */
+enum { EIDOS_ICON_GRID_NAVIGATION=76 };
+/* Container id, index = default button id, kind = cancel button id.
+ * Both targets must remain mounted descendants of the container. */
+enum { EIDOS_DIALOG_KEYS=77 };
 /* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
  * No message, focus request or explicit automation event. */
 enum { EIDOS_LIVE_POLITE=66 };
@@ -351,6 +357,9 @@ enum { EIDOS_OBSERVE_HOVER=72 };
 /* INPUT only. Borrowed UTF-8 text replaces the visible placeholder.
  * Empty clears it. The editor value and accessible name are independent. */
 enum { EIDOS_INPUT_PLACEHOLDER=69 };
+/* Windows INPUT only. index is the native TextBox.MaxLength, 0..INT32_MAX.
+ * Zero removes the explicit limit. No text payload. */
+enum { EIDOS_INPUT_MAX_LENGTH=67 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order
