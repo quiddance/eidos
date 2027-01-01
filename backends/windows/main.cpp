@@ -170,7 +170,8 @@ void EidosHost::close() {
   if (images)
     images->close();
   for (auto &[id, n] : nodes) {
-    if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
+    n.cancelScrim();
+  if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
     if (n.timer) n.timer.Stop();
     if (n.flyout) n.flyout.Hide();
     if (n.dialog) n.dialog.Hide();
@@ -361,6 +362,56 @@ void EidosHost::create(EidosCommand const &c) {
           xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
       n.drawing = std::make_shared<NativeDrawing>();
     }
+    break;
+  }
+  case EIDOS_UI_SCRIM: {
+    controls::Canvas shield;
+    shield.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
+    shield.IsTabStop(false);
+    shield.AllowFocusOnInteraction(false);
+    auto press = n.scrim = std::make_shared<ScrimPress>();
+    auto admitted = [weak, id](auto const &sender) {
+      auto host = weak.lock();
+      if (!host || host->stopped || host->applying)
+        return false;
+      auto it = host->nodes.find(id);
+      return it != host->nodes.end() && it->second.view == sender &&
+             it->second.view.IsLoaded() &&
+             eidos_focus::enabled(host.get(), it->second) &&
+             eidos_focus::active(host.get(), it->second.view);
+    };
+    shield.PointerPressed([admitted, press](auto const &sender, auto const &args) {
+      args.Handled(true);
+      auto pointer = args.Pointer();
+      if (!admitted(sender) || !press->begin(pointer.PointerId()))
+        return;
+      if (!sender.template as<xaml::UIElement>().CapturePointer(pointer))
+        press->cancel(pointer.PointerId());
+    });
+    shield.PointerReleased([weak, id, admitted, press](auto const &sender, auto const &args) {
+      args.Handled(true);
+      auto pointer = args.Pointer();
+      if (!press->finish(pointer.PointerId()))
+        return;
+      // Releasing capture can synchronously deliver PointerCaptureLost.
+      auto view = sender.template as<xaml::UIElement>();
+      bool canceled = args.GetCurrentPoint(view).Properties().IsCanceled();
+      view.ReleasePointerCapture(pointer);
+      if (!canceled && admitted(sender))
+        sendControl(weak, id, EIDOS_CLICK);
+    });
+    auto cancel = [press](auto const &, auto const &args) {
+      args.Handled(true);
+      press->cancel(args.Pointer().PointerId());
+    };
+    shield.PointerCanceled(cancel);
+    shield.PointerCaptureLost(cancel);
+    shield.Unloaded([press](auto const &, auto const &) { press->reset(); });
+    auto consume = [](auto const &, auto const &args) { args.Handled(true); };
+    shield.PointerWheelChanged(consume);
+    shield.Tapped(consume);
+    shield.RightTapped(consume);
+    n.view = shield;
     break;
   }
   case EIDOS_UI_TEXT: {
@@ -580,7 +631,12 @@ void EidosHost::create(EidosCommand const &c) {
     n.view = v;
     v.HorizontalScrollMode(controls::ScrollMode::Disabled);
     v.VerticalScrollBarVisibility(controls::ScrollBarVisibility::Auto);
-    if (c.kind == EIDOS_UI_VIRTUAL_LIST) {
+    if (c.kind == EIDOS_UI_SCROLL) {
+      v.Loaded([weak](auto const &, auto const &) {
+        if (auto h = weak.lock(); h && !h->stopped)
+          h->scheduleReveals();
+      });
+    } else {
       v.ViewChanged([weak, id](auto const &, auto const &) {
         auto h = weak.lock();
         if (!h || h->stopped || !h->nodes.contains(id))
@@ -640,7 +696,7 @@ void EidosHost::create(EidosCommand const &c) {
     auto &owner = nodes.at(n.parent);
     n.buttonContent = owner.buttonContent || owner.kind == EIDOS_UI_CONTENT_BUTTON;
   }
-  if (n.buttonContent || (c.kind == EIDOS_UI_ICON && !c.label.len))
+  if (n.buttonContent || c.kind == EIDOS_UI_SCRIM || (c.kind == EIDOS_UI_ICON && !c.label.len))
     xaml::Automation::AutomationProperties::SetAccessibilityView(
         n.view, xaml::Automation::Peers::AccessibilityView::Raw);
   auto parent = n.parent < 0 ? root : nodes.at(n.parent).content;
@@ -648,8 +704,68 @@ void EidosHost::create(EidosCommand const &c) {
   input->attach(n);
 }
 #include "overlays.h"
+void EidosHost::cancelReveals(uint32_t id) {
+  std::erase_if(reveals, [&](auto const &entry) {
+    for (auto it = nodes.find(entry.second); it != nodes.end();
+         it = nodes.find(it->second.parent))
+      if (it->first == id)
+        return true;
+    return false;
+  });
+}
+
+void EidosHost::scheduleReveals() {
+  if (reveals.empty() || revealPosted || size.width <= 0 || size.height <= 0)
+    return;
+  revealPosted = true;
+  defer([](EidosHost &h) {
+    h.revealPosted = false;
+    if (h.reveals.empty())
+      return;
+    h.root.UpdateLayout();
+    auto pending = std::exchange(h.reveals, {});
+    for (auto [scope, target] : pending) {
+      auto it = h.nodes.find(target);
+      if (it == h.nodes.end())
+        continue;
+      auto frame = it->second.frame;
+      Node *nearest = nullptr;
+      for (; it != h.nodes.end(); it = h.nodes.find(it->second.parent)) {
+        auto &n = it->second;
+        if (n.mounted().Visibility() != xaml::Visibility::Visible) {
+          nearest = nullptr;
+          break;
+        }
+        if (!nearest && n.id != target &&
+            (n.kind == EIDOS_UI_SCROLL || n.kind == EIDOS_UI_VIRTUAL_LIST))
+          nearest = &n;
+      }
+      if (!nearest || nearest->kind != EIDOS_UI_SCROLL || nearest->id != scope)
+        continue;
+      auto viewer = nearest->view.as<controls::ScrollViewer>();
+      if (!viewer.IsLoaded()) {
+        h.reveals.try_emplace(scope, target); // Retry on Loaded.
+        continue;
+      }
+      double height = viewer.ViewportHeight();
+      if (height <= 0 || frame.height <= 0)
+        continue;
+      double top = frame.y - nearest->frame.y;
+      double end = top + frame.height - height;
+      double y = std::clamp(viewer.VerticalOffset(), std::min(top, end),
+                            std::max(top, end));
+      y = std::clamp(y, 0., viewer.ScrollableHeight());
+      if (y != viewer.VerticalOffset())
+        viewer.ChangeView(nullptr, winrt::box_value(y).as<
+            winrt::Windows::Foundation::IReference<double>>(), nullptr, true);
+    }
+  });
+}
+
 void EidosHost::remove(uint32_t id) {
+  cancelReveals(id);
   auto &n = nodes.at(id);
+  n.cancelScrim();
   if (n.suggestions) n.view.as<controls::AutoSuggestBox>().IsSuggestionListOpen(false);
   eidos_overlays::remove(*this, n);
   input->remove(id);
@@ -724,6 +840,11 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_CENTER_TEXT:
     nodes.at(c.id).view.as<controls::TextBlock>().TextAlignment(xaml::TextAlignment::Center);
     break;
+  case EIDOS_LIVE_POLITE:
+    xaml::Automation::AutomationProperties::SetLiveSetting(
+        nodes.at(c.id).view.as<controls::TextBlock>(),
+        xaml::Automation::Peers::AutomationLiveSetting::Polite);
+    break;
   case EIDOS_SET_HEADING:
     xaml::Automation::AutomationProperties::SetHeadingLevel(
         nodes.at(c.id).view, static_cast<xaml::Automation::Peers::AutomationHeadingLevel>(c.index));
@@ -791,9 +912,24 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_BIND_CONTEXT_MENU:
     eidos_overlays::bind(*this, nodes.at(c.id));
     break;
+  case EIDOS_SCROLL_INTO_VIEW:
+    reveals[c.index] = c.id;
+    break;
   case EIDOS_SET_VISIBLE:
-    if (!c.checked)
+    if (!c.checked) {
+      cancelReveals(c.id);
       input->focus->cancelWithin(c.id);
+      for (auto &[target, node] : nodes) {
+        if (!node.scrim) continue;
+        for (auto it = nodes.find(target); it != nodes.end();
+             it = nodes.find(it->second.parent)) {
+          if (it->first == c.id) {
+            node.cancelScrim();
+            break;
+          }
+        }
+      }
+    }
     nodes.at(c.id).mounted().Visibility(c.checked ? xaml::Visibility::Visible
                                                 : xaml::Visibility::Collapsed);
     break;
@@ -1226,6 +1362,7 @@ void EidosHost::flush() {
     if (presenting)
       root.UpdateLayout();
     layout();
+    scheduleReveals();
     applying = false;
   }
   defer([](EidosHost &h) { h.flush(); });

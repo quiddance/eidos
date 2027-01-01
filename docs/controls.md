@@ -134,6 +134,17 @@ heading.accessibility_heading(2);
 
 WinUI and GTK expose the level. GTK needs the role before the label is realized, so set it in the builder. AppKit on macOS 26 and later, UIKit and Android 9 and later expose a heading without a numeric level. Earlier macOS and Android versions keep the ordinary text role. Decorative text and button children cannot be headings.
 
+## Polite live text on Windows
+
+For a status label that changes over time, set the live region when you create the label.
+
+```rust
+let status = ui.text(move || message.get());
+status.windows_live_polite();
+```
+
+Windows sets `AutomationProperties.LiveSetting` to `Polite` on the native TextBlock. Eidos leaves focus alone and raises no explicit notification. Other platforms ignore this setting. Keep the label mounted and update its text through the signal when possible. If you replace a keyed row, call the method on each new label. Assistive technology decides whether to announce a newly mounted label. Avoid sending a separate notification for the same change.
+
 ## Selectable text and copy feedback
 
 Use `ui.selectable_text` for read-only text that people may want to copy in part. It wraps across lines and follows the same reactive updates as `ui.text`. Place it outside buttons. For a separate Copy button, write the entire value through [system services](system-services.md). Wait for the clipboard callback before announcing success.

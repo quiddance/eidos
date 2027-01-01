@@ -243,6 +243,26 @@ Register factories in each host's registry before creating its views. Registries
 
 Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space. Conditional containers otherwise keep their content-based size.
 
+### Cancel a pending focus request
+
+A native view can stay mounted while its contents change. If the view starts showing a different document, cancel any queued focus request for the previous document in the same update.
+
+```rust
+fn replace(slot: &eidos::Element, key: &eidos::Signal<u64>, next: u64, focus: bool) {
+    if key.get() != next {
+        slot.cancel_pending_focus();
+        key.set(next);
+    }
+    if focus {
+        slot.request_focus();
+    }
+}
+```
+
+Cancellation also clears a pending select-all request for this element. It leaves current focus, marked text and requests for other elements alone. If your native focus callback schedules more work, check the document generation again when that work runs. Eidos can only cancel requests it still holds.
+
+Build the Rust crate and native host from the same revision so both understand the cancellation command.
+
 ## Package native source
 
 Declare package-relative directories and a registration function in `Cargo.toml`.
@@ -289,6 +309,35 @@ Implement the keyboard state hook to report what the focused editor is doing.
 | GTK | `EidosNativeComponent.keyboard_state`, a `uint32_t (*)(void *)` callback | The same `EIDOS_KEYBOARD_*` constants |
 
 The host queries this hook on the UI thread. Report the editor's actual current state. The default is unknown, which blocks shortcuts. Leave focus and input handling to the native editor. See [keyboard shortcuts](shortcuts.md) for scope and editing-policy rules.
+
+## Block pointer input behind a panel
+
+Place a scrim between the page and panel in the same stack. Keep the panel sized to its visible bounds and give it a background so WinUI hit tests the gaps between controls. Bind visibility on both siblings to keep the editor mounted.
+
+```rust
+let open = signal(true);
+let query = signal(String::new());
+ui.stack(style! { grow: 1 }, |ui| {
+    ui.text(|| "Page".into());
+    let dismiss = open.clone();
+    let shield = ui.scrim(move || dismiss.set(false));
+    let shown = open.clone();
+    shield.visible(move || shown.get());
+
+    let panel = ui.column(style! {
+        align_self: Align::Start, padding: 12, background: 0xffffffffu32
+    }, |ui| {
+        ui.input("Search", query.clone());
+        let close_panel = open.clone();
+        ui.button("Close", move || close_panel.set(false));
+    });
+    panel.visible(move || open.get());
+});
+```
+
+The scrim starts transparent. Set its background to dim the page. WinUI consumes the press and asks for dismissal when the same captured pointer is released. Cancellation, lost capture or hiding the scrim ends the gesture without dismissal. AppKit waits for a primary click that ends on the scrim and cancels on drag. The scrim takes no keyboard focus and adds no accessible action. Keep an accessible close button in the panel and handle focus restoration in the owner.
+
+This shield covers siblings in the same native view tree. The host still controls separate windows and child HWNDs. It also owns keyboard routing, animation and any modal restrictions on the rest of the accessibility tree.
 
 ## Presentation and window ownership
 

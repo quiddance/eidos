@@ -247,6 +247,10 @@ public final class EidosViewHost extends MutableContextWrapper {
   private java.util.IdentityHashMap<View, Integer> focusOwners;
   public void focusCommand(int op, int id) { focusCommand(op, id, 0); }
   public void focusCommand(int op, int id, int index) {
+    if (op == 65) {
+      if (focus != null) focus.cancelPending(id);
+      return;
+    }
     if (focus == null) {
       ensureFocusOwners();
       focus = new NativeFocus(this);
@@ -311,6 +315,33 @@ public final class EidosViewHost extends MutableContextWrapper {
     mainThread();
     if (!closed)
       flush();
+  }
+
+  private static final class RevealScrollView extends ScrollView {
+    private java.lang.ref.WeakReference<View> pending;
+    RevealScrollView(Context context) { super(context); }
+    void reveal(View target) {
+      pending = new java.lang.ref.WeakReference<>(target);
+      requestLayout();
+    }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+      super.onLayout(changed, l, t, r, b);
+      if (pending == null) return;
+      View target = pending.get();
+      pending = null;
+      if (target == null || !target.isShown() || target.getHeight() == 0 || getHeight() == 0) return;
+      for (View child = target; child != this; ) {
+        if (!(child.getParent() instanceof View)) return;
+        child = (View)child.getParent();
+        if (child instanceof ScrollView && child != this) return;
+      }
+      android.graphics.Rect rect = new android.graphics.Rect();
+      target.getDrawingRect(rect);
+      offsetDescendantRectToMyCoords(target, rect);
+      int top = rect.top - getPaddingTop();
+      int end = rect.bottom - getHeight() + getPaddingBottom();
+      scrollTo(getScrollX(), Math.max(Math.min(top, end), Math.min(getScrollY(), Math.max(top, end))));
+    }
   }
 
   static class NativeContainer extends FrameLayout {
@@ -836,6 +867,14 @@ public final class EidosViewHost extends MutableContextWrapper {
       case 14:
         node.view = new NativeOtpDisplay(this, index, label, text);
         break;
+      case 22:
+        node.view = new View(this);
+        node.view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        node.view.setFocusable(false);
+        node.view.setOnClickListener(v -> {
+          if (nodes.get(id) == node && v.isShown()) send(id, 0, "", false);
+        });
+        break;
       case 20:
       case 21:
         CompoundButton option = kind == 20 ? new RadioButton(this) : new NativeFields.Mark(this);
@@ -874,7 +913,7 @@ public final class EidosViewHost extends MutableContextWrapper {
         node.view = canvas;
         break;
       case 6:
-        node.view = new ScrollView(this);
+        node.view = new RevealScrollView(this);
         break;
       case 0:
       case 1:
@@ -939,7 +978,11 @@ public final class EidosViewHost extends MutableContextWrapper {
       Node node = nodes.get(id);
       if (node == null)
         throw new IllegalStateException("Unknown native node");
-      if (op == 61) {
+      if (op == 64) {
+        Node owner = nodes.get(index);
+        if (owner != null && owner.view instanceof RevealScrollView)
+          ((RevealScrollView)owner.view).reveal(node.mounted());
+      } else if (op == 61) {
         node.view.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
       } else if (op == 54) {
         if (android.os.Build.VERSION.SDK_INT >= 28)

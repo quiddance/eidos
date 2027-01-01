@@ -53,6 +53,7 @@ typedef struct {
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
   guint navigation_keys;
+  uint32_t reveal_target;
   gboolean observes_button, navigation_back, context_menu, middle_click, blocked, disabled;
   guint overlay_event, overlay_action;
   struct OverlaySurface *surface;
@@ -250,6 +251,20 @@ static void schedule_callbacks(EidosHost *h) {
     g_source_unref(source);
   }
 }
+static void reveal_target(Node *scroll) {
+  Node *target = g_hash_table_lookup(scroll->host->nodes, GUINT_TO_POINTER(scroll->reveal_target));
+  scroll->reveal_target = 0;
+  if (!target || !gtk_widget_is_ancestor(target->widget, scroll->widget) ||
+      !gtk_widget_is_visible(target->widget) || target->frame.height <= 0)
+    return;
+  GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll->widget));
+  double page = gtk_adjustment_get_page_size(a);
+  if (page <= 0)
+    return;
+  double top = target->frame.y - scroll->frame.y;
+  double end = top + target->frame.height - page;
+  gtk_adjustment_set_value(a, CLAMP(gtk_adjustment_get_value(a), MIN(top, end), MAX(top, end)));
+}
 static void layout(EidosHost *h) {
   EidosFrames frames = {0};
   if (h->intrinsic) {
@@ -300,11 +315,13 @@ static void layout(EidosHost *h) {
     native_place(n->widget, assigned->x, assigned->y, (int)r->width,
                  (int)r->height);
   }
+  gboolean reveal = FALSE;
   GHashTableIter it;
   gpointer item;
   g_hash_table_iter_init(&it, h->nodes);
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *n = item;
+    reveal |= n->reveal_target != 0;
     if (n->kind == EIDOS_UI_VIRTUAL_LIST)
       virtual_sync(n);
   }
@@ -312,6 +329,14 @@ static void layout(EidosHost *h) {
   if (h->tree)
     gtk_widget_allocate(h->tree->widget, (int)h->tree->frame.width,
                         (int)h->tree->frame.height, -1, NULL);
+  if (reveal) {
+    g_hash_table_iter_init(&it, h->nodes);
+    while (g_hash_table_iter_next(&it, NULL, &item)) {
+      Node *scroll = item;
+      if (scroll->reveal_target)
+        reveal_target(scroll);
+    }
+  }
   if (!h->settling)
     schedule(h);
 }
@@ -352,6 +377,14 @@ static void middle_released(GtkGestureClick *gesture, int count, double x,
     return;
   check(h, eidos_ui_event(h->app, n->id, EIDOS_MIDDLE_CLICK, (EidosBytes){0}, 0));
   flush(h);
+}
+static void scrim_released(GtkGestureClick *gesture, int count, double x,
+                           double y, gpointer data) {
+  (void)count;
+  GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  if (gtk_widget_get_mapped(widget) && gtk_widget_is_sensitive(widget) &&
+      gtk_widget_contains(widget, x, y))
+    changed(widget, data);
 }
 static void switch_changed(GObject *object, GParamSpec *property, gpointer data) {
   (void)property;
@@ -594,6 +627,15 @@ static void create(EidosHost *h, const EidosCommand *c) {
     else
       g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
     break;
+  case EIDOS_UI_SCRIM: {
+    n->widget = g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role",
+                             GTK_ACCESSIBLE_ROLE_NONE, NULL);
+    gtk_widget_set_focusable(n->widget, FALSE);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "released", G_CALLBACK(scrim_released), n);
+    gtk_widget_add_controller(n->widget, GTK_EVENT_CONTROLLER(click));
+    break;
+  }
   case EIDOS_UI_CONTENT_BUTTON:
     n->widget = gtk_button_new();
     n->document = native_fixed_new();
@@ -739,7 +781,8 @@ static void remove_node(EidosHost *h, uint32_t id) {
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->context_menu || n->middle_click || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+  if (n->context_menu || n->middle_click || n->kind == EIDOS_UI_SCRIM ||
+      n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
       GObject *controller = g_list_model_get_item(controllers, i);
@@ -1084,6 +1127,11 @@ static void flush(EidosHost *h) {
         if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
         shortcuts_command(h->shortcuts, c); continue;
       }
+      if (c->op == EIDOS_CANCEL_PENDING_FOCUS) {
+        if (h->focus && h->focus->request == c->id)
+          h->focus->request = 0;
+        continue;
+      }
       if (c->op == EIDOS_REQUEST_FOCUS || c->op == EIDOS_OBSERVE_FOCUS) {
         if (!h->focus) h->focus = focus_create(h);
         focus_command(h->focus, c);
@@ -1106,6 +1154,12 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SCROLL_INTO_VIEW) {
+        Node *scroll = lookup(h, c->index);
+        if (scroll->kind == EIDOS_UI_SCROLL)
+          scroll->reveal_target = n->id;
+        continue;
+      }
       if (c->op == EIDOS_SET_PLACEHOLDER_COLOR) {
         placeholder_color(n, c->checked, c->index);
         continue;

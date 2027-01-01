@@ -98,7 +98,9 @@ pub(super) fn fanout(origin: Option<&Rc<RefCell<Inner>>>) {
             let Ok(mut inner) = root.try_borrow_mut() else {
                 continue;
             };
-            if (inner.pending.is_empty() && inner.focus.selection.is_none())
+            if (inner.pending.is_empty()
+                && inner.focus.selection.is_none()
+                && inner.scroll_targets.is_empty())
                 || inner.native_notified
                 || inner.dispatcher.is_closing()
             {

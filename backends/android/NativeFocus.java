@@ -54,7 +54,8 @@ final class NativeFocus implements ViewTreeObserver.OnGlobalFocusChangeListener,
   @Override public void onViewDetachedFromWindow(View view) { pending = null; detach(); refresh(); }
   @Override public void onGlobalFocusChanged(View oldFocus, View newFocus) { refresh(); }
   @Override public void onWindowFocusChanged(boolean focused) { refresh(); }
-  void removed(int id) { if (pending != null && pending == id) pending = null; refresh(); }
+  void cancelPending(int id) { if (pending != null && pending == id) pending = null; }
+  void removed(int id) { cancelPending(id); refresh(); }
   void refresh() { if (!closed) { dirty = true; resume(); } }
   void resume() {
     EidosViewHost owner = host.get();

@@ -374,3 +374,55 @@ func builtinControlFactory(_ name: String, _ version: UInt32) -> EidosNativeRegi
   default: return nil
   }
 }
+
+#if os(macOS)
+  final class NativeScrim: NSView {
+    var dismiss: (() -> Void)?
+    var dismissalEnabled = true { didSet { if !dismissalEnabled { down = false } } }
+    private var down = false
+    override var acceptsFirstResponder: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func isAccessibilityElement() -> Bool { false }
+    override func viewDidHide() { super.viewDidHide(); down = false }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      down = false
+      super.viewWillMove(toWindow: newWindow)
+    }
+    override func mouseDown(with event: NSEvent) {
+      down = dismissalEnabled && !event.modifierFlags.contains(.control)
+    }
+    override func mouseDragged(with event: NSEvent) { down = false }
+    override func mouseUp(with event: NSEvent) {
+      let started = down
+      down = false
+      guard started, let content = window?.contentView,
+        content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
+          ?? event.locationInWindow) === self else { return }
+      dismiss?()
+    }
+    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseDragged(with event: NSEvent) {}
+    override func rightMouseUp(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func otherMouseDragged(with event: NSEvent) {}
+    override func otherMouseUp(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+  }
+#else
+  final class NativeScrim: UIView {
+    var dismiss: (() -> Void)?
+    override var canBecomeFocused: Bool { false }
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    var dismissalEnabled: Bool {
+      get { tap.isEnabled }
+      set { if tap.isEnabled != newValue { tap.isEnabled = newValue } }
+    }
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      isAccessibilityElement = false
+      addGestureRecognizer(tap)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func tapped() { dismiss?() }
+  }
+#endif

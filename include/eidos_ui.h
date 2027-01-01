@@ -9,7 +9,7 @@ typedef struct EidosUi EidosUi;
 typedef struct { const uint8_t *data; size_t len; } EidosBytes;
 typedef struct { float width, height; } EidosUiSize;
 typedef struct { uint32_t id; float x, y, width, height; } EidosFrame;
-enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10, EIDOS_UI_SWITCH=11, EIDOS_UI_SECURE_INPUT=12, EIDOS_UI_OTP_INPUT=13, EIDOS_UI_OTP_DISPLAY=14, EIDOS_UI_CONTENT_BUTTON=15, EIDOS_UI_ICON=16, EIDOS_UI_SEARCH_FIELD=17, EIDOS_UI_NUMBER_FIELD=18, EIDOS_UI_BADGE=19, EIDOS_UI_RADIO=20, EIDOS_UI_CHECKBOX=21 };
+enum { EIDOS_UI_COLUMN=0, EIDOS_UI_ROW=1, EIDOS_UI_TEXT=2, EIDOS_UI_BUTTON=3, EIDOS_UI_INPUT=4, EIDOS_UI_TOGGLE=5, EIDOS_UI_SCROLL=6, EIDOS_UI_VIRTUAL_LIST=7, EIDOS_UI_CANVAS=8, EIDOS_UI_STACK=10, EIDOS_UI_SWITCH=11, EIDOS_UI_SECURE_INPUT=12, EIDOS_UI_OTP_INPUT=13, EIDOS_UI_OTP_DISPLAY=14, EIDOS_UI_CONTENT_BUTTON=15, EIDOS_UI_ICON=16, EIDOS_UI_SEARCH_FIELD=17, EIDOS_UI_NUMBER_FIELD=18, EIDOS_UI_BADGE=19, EIDOS_UI_RADIO=20, EIDOS_UI_CHECKBOX=21, EIDOS_UI_SCRIM=22 };
 enum { EIDOS_CREATE=0, EIDOS_REMOVE=1, EIDOS_SET_TEXT=2, EIDOS_SET_BOOL=3, EIDOS_MOVE=4, EIDOS_SET_APPEARANCE=5, EIDOS_SET_VIRTUAL=6, EIDOS_SET_DRAWING=7 };
 /* Standalone TEXT CREATE.checked=1 allows native selection and copying. */
 /* Service IDs occupy a separate namespace from view IDs. Copy text/label before
@@ -156,6 +156,9 @@ enum { EIDOS_ENABLE_PLAIN_TAB=62 };
 /* Opt in per BUTTON or CONTENT_BUTTON. Send MIDDLE_CLICK alone with
  * empty text and checked=0. Do not activate the primary action. */
 enum { EIDOS_ENABLE_MIDDLE_CLICK=63 };
+/* After layout, reveal target id vertically in the nearest SCROLL (index)
+ * with minimal movement. Do not change focus or scroll other ancestors. */
+enum { EIDOS_SCROLL_INTO_VIEW=64 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,
@@ -283,6 +286,9 @@ int32_t eidos_ui_layout_intrinsic(EidosUi *app, float width, EidosUiMeasure meas
 typedef struct { float left, right; } EidosHorizontalOverflow;
 int32_t eidos_ui_horizontal_overflow(EidosUi *app, EidosHorizontalOverflow *out);
 int32_t eidos_ui_invalidate_measurements(EidosUi *app);
+/* Report the width reserved by a SCROLL's vertical scrollbar in logical units
+ * before layout. Use zero for overlay or absent scrollbars. */
+int32_t eidos_ui_set_scrollbar_width(EidosUi *app, uint32_t id, float width);
 /* Scroll offsets are logical f64 values, not the bounded native scrollbar offset.
  * Report actual viewport width/height. Layout can enqueue new rows and corrected
  * offsets after native measurement; apply updates and repeat layout until settled.
@@ -324,6 +330,12 @@ int32_t eidos_ui_environment(EidosUi *app, EidosBytes snapshot);
  * index=0 requests focus only. index=1 selects all in an input or search field
  * even if already focused. Skip selection during native text composition. */
 enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
+/* In command order, discard earlier deferred focus or selection requests for
+ * id only. Leave current focus, composition and later requests intact. */
+enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
+/* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
+ * No message, focus request or explicit automation event. */
+enum { EIDOS_LIVE_POLITE=66 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order

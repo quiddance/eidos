@@ -279,6 +279,8 @@ import Foundation
       if let action = action { sendAction(action, to: target) }
     }
   }
+  typealias NativeControl = NSControl
+  typealias SwitchControl = NSSwitch
   public typealias NativeView = NSView
 #else
   import UIKit
@@ -349,7 +351,7 @@ import Foundation
     }
   }
   final class NativeToggle: UIView {
-    let control = UISwitch()
+    let control = BoundSwitch(frame: .zero)
     let label = UILabel()
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -377,8 +379,24 @@ import Foundation
         x: 0, y: 0, width: max(0, bounds.width - size.width - 8), height: bounds.height)
     }
   }
+  typealias NativeControl = UIControl
+  typealias SwitchControl = UISwitch
   public typealias NativeView = UIView
 #endif
+
+// Native switches move before sending their action. Keep the accepted value
+// on the control so a rejected action can restore it without emitting an edit.
+final class BoundSwitch: SwitchControl {
+  var accepted = false
+  func display(_ value: Bool) {
+    accepted = value
+    #if os(macOS)
+      state = value ? .on : .off
+    #else
+      isOn = value
+    #endif
+  }
+}
 
 func string(_ bytes: EidosBytes) -> String {
   guard let data = bytes.data, bytes.len > 0 else { return "" }
@@ -508,6 +526,8 @@ public final class EidosHost: NSObject {
   private var imagePool: NativeImages?
   var images: NativeImages { if imagePool == nil { imagePool = NativeImages(host: self) }; return imagePool! }
   #if os(macOS)
+    var dirtyViewports = Set<UInt32>()
+    var viewportUpdateScheduled = false
     private var labelMeasurements: [UInt32: (width: Float, size: NSSize)] = [:]
   #else
     let measurements = LabelMeasurements()
@@ -515,6 +535,7 @@ public final class EidosHost: NSObject {
   #endif
   var pendingScroll: [UInt32: (Double, CGFloat, CGFloat)] = [:]
   var scrollScheduled = false
+  var pendingReveals: [UInt32: UInt32] = [:]
   var reportedViewports: [UInt32: CGSize] = [:]
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
@@ -600,6 +621,7 @@ public final class EidosHost: NSObject {
     var error = closing == 1 ? nil : string(eidos_ui_last_error(app))
     if eidos_ui_clear_waker(app) != 1, error == nil { error = string(eidos_ui_last_error(app)) }
     closed = true
+    pendingReveals.removeAll()
     #if os(macOS)
       for popup in searchPopups.values { popup.close() }
       searchPopups.removeAll()
@@ -712,6 +734,7 @@ public final class EidosHost: NSObject {
     let view: NativeView
     #if os(macOS)
       switch command.kind {
+      case 22: view = NativeScrim(frame: .zero)
       case 19: view = NativeBadge(text, label: label)
       case 16:
         let parent = UInt32(exactly: command.parent)
@@ -735,10 +758,10 @@ public final class EidosHost: NSObject {
         button.tag = Int(command.id)
         view = button
       case 11:
-        let control = NSSwitch(frame: .zero)
+        let control = BoundSwitch(frame: .zero)
         control.setAccessibilityLabel(label)
         control.tag = Int(command.id)
-        control.state = command.checked != 0 ? .on : .off
+        control.display(command.checked != 0)
         control.target = self
         control.action = #selector(changed(_:))
         view = control
@@ -763,9 +786,10 @@ public final class EidosHost: NSObject {
       case 7: view = NativeVirtualList(frame: .zero)
       case 8: view = NativeCanvas(frame: .zero)
       case 6:
-        let scroll = NSScrollView()
+        let scroll = NativeScrollViewport(frame: .zero)
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        trackViewport(scroll, id: command.id)
         view = scroll
       case 0, 1, 10: view = FlippedView()
       default: preconditionFailure("Unsupported native node kind")
@@ -773,6 +797,7 @@ public final class EidosHost: NSObject {
       if !(view is NativeOTP) { view.setAccessibilityIdentifier("eidos-\(command.id)") }
     #else
       switch command.kind {
+      case 22: view = NativeScrim(frame: .zero)
       case 19: view = NativeBadge(text, label: label)
       case 16: view = makeSymbol(text, label: label, registry: registry)
       case 9: view = makeExtension(command)
@@ -838,20 +863,20 @@ public final class EidosHost: NSObject {
         field.addTarget(self, action: #selector(changed(_:)), for: .editingChanged)
         view = field
       case 5, 11:
-        let control: UISwitch
+        let control: BoundSwitch
         if command.kind == 5 {
           let toggle = NativeToggle(frame: .zero)
           toggle.label.text = text
           control = toggle.control
           view = toggle
         } else {
-          control = UISwitch(frame: .zero)
+          control = BoundSwitch(frame: .zero)
           view = control
         }
         control.accessibilityLabel = label.isEmpty ? text : label
         control.accessibilityIdentifier = "eidos-\(command.id)"
         control.tag = Int(command.id)
-        control.isOn = command.checked != 0
+        control.display(command.checked != 0)
         control.addTarget(self, action: #selector(changed(_:)), for: .valueChanged)
       case 7: view = NativeVirtualList(frame: .zero)
       case 8: view = NativeCanvas(frame: .zero)
@@ -862,6 +887,16 @@ public final class EidosHost: NSObject {
       view.tag = Int(command.id)
       view.accessibilityIdentifier = view is NativeToggle || view is NativeOTP ? nil : "eidos-\(command.id)"
     #endif
+    if let scrim = view as? NativeScrim {
+      let id = command.id
+      scrim.dismiss = { [weak self, weak scrim] in
+        guard let self, let scrim, !self.closed, !self.applying, !self.pumping,
+          scrim.window != nil, self.views[id] === scrim, self.acceptsAction(id, from: scrim)
+        else { return }
+        self.check(eidos_ui_event(self.app, id, 0, EidosBytes(data: nil, len: 0), 0))
+        self.flush()
+      }
+    }
     if let list = view as? NativeVirtualList {
       #if os(macOS)
         list.setAccessibilityLabel(label)
@@ -949,7 +984,12 @@ public final class EidosHost: NSObject {
     #endif
   }
   func remove(_ id: UInt32) {
+    cancelReveals(in: id)
     #if os(macOS)
+      if let scroll = views[id] as? NativeScrollViewport {
+        scroll.viewportChanged = nil
+        dirtyViewports.remove(id)
+      }
       searchPopups.removeValue(forKey: id)?.close()
     #endif
     overlays.remove(id)
@@ -1049,14 +1089,54 @@ public final class EidosHost: NSObject {
     changed(field)
   }
 
-  @objc func changed(_ sender: AnyObject) {
-    guard !closed, !applying else { return }
-    #if os(macOS)
-      let id = UInt32((sender as! NSControl).tag)
+  private func admittedControl(_ sender: NativeControl) -> UInt32? {
+    guard !closed, !applying, let id = UInt32(exactly: sender.tag),
+          let view = views[id], let kind = kinds[id] else { return nil }
+    switch kind {
+    case 13: guard (view as? NativeOTP)?.field === sender else { return nil }
+    #if !os(macOS)
+    case 5: guard (view as? NativeToggle)?.control === sender else { return nil }
     #else
-      let id = UInt32((sender as! UIView).tag)
+    case 5: guard view === sender else { return nil }
     #endif
-    guard let kind = kinds[id] else { return }
+    case 3, 4, 11, 12, 15, 17, 18, 20, 21: guard view === sender else { return nil }
+    default: return nil
+    }
+
+    guard acceptsAction(id, from: sender) else {
+      if let toggle = sender as? BoundSwitch { toggle.display(toggle.accepted) }
+      return nil
+    }
+    return id
+  }
+
+  private func acceptsAction(_ id: UInt32, from sender: NativeView) -> Bool {
+    func interactive(_ item: NativeView) -> Bool {
+      if item.isHidden || (item as? NativeControl)?.isEnabled == false { return false }
+      #if !os(macOS)
+        if !item.isUserInteractionEnabled { return false }
+      #endif
+      return true
+    }
+    var native: NativeView? = sender
+    while let item = native {
+      guard interactive(item) else { return false }
+      native = item.superview
+    }
+    // Overlays can present a native control outside its logical parent.
+    var current = id
+    while true {
+      guard let item = views[current], interactive(item), let parent = parents[current] else { return false }
+      if let style = appearances[current], style.mask & 128 != 0, style.enabled == 0 { return false }
+      if parent < 0 { break }
+      current = UInt32(parent)
+    }
+    return !overlays.blocks(id)
+  }
+
+  @objc func changed(_ sender: AnyObject) {
+    guard let control = sender as? NativeControl, let id = admittedControl(control),
+          let kind = kinds[id] else { return }
     var text = ""
     var checked: UInt8 = 0
     if let otp = views[id] as? NativeOTP {
@@ -1122,6 +1202,7 @@ public final class EidosHost: NSObject {
           app, id, (kind == 4 || kind == 12 || kind == 13 || kind == 17 || kind == 18) ? 1 : (kind == 5 || kind == 11) ? 2 : 0,
           EidosBytes(data: buffer.baseAddress, len: buffer.count), checked))
     }
+    (sender as? BoundSwitch)?.accepted = checked != 0
     flush()
   }
   private func submit(_ id: UInt32, modifiers: UInt8 = 0) -> Bool {
@@ -1158,7 +1239,12 @@ public final class EidosHost: NSObject {
         needsLayout = true
         continue
       }
-      if count == 0 && !needsLayout { return }
+      if count == 0 && !needsLayout {
+        if !pendingReveals.isEmpty {
+          applyReveals(ready: intrinsicWidth != nil || !root.bounds.isEmpty)
+        }
+        return
+      }
       performLayout()
       needsLayout = false
     }
@@ -1172,6 +1258,7 @@ public final class EidosHost: NSObject {
     if let commands = batch.data {
       for command in UnsafeBufferPointer(start: commands, count: batch.len) {
         switch command.op {
+        case 64: pendingReveals[command.index] = command.id
         case 38: overlays.present(command, self)
         case 46:
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
@@ -1274,6 +1361,7 @@ public final class EidosHost: NSObject {
         case 36:
           if let view = views[command.id] {
             if command.checked == 0 {
+              cancelReveals(in: command.id)
               focusCoordinator?.hidden(view)
               // End-editing notifications during a batch cannot reenter Rust.
               // Invalidate marked-text observers before the native resignation.
@@ -1390,6 +1478,7 @@ public final class EidosHost: NSObject {
         case 9, 10: services.command(command)
         case 11, 12: images.command(command)
         case 13, 14: focus.command(command)
+        case 65: focusCoordinator?.cancelPending(command.id)
         case 15, 16: shortcuts.command(command)
         case 26...29: transfers.command(command)
         case 24:
@@ -1472,11 +1561,10 @@ public final class EidosHost: NSObject {
         case 3:
           #if os(macOS)
             (views[command.id] as? NSButton)?.state = command.checked != 0 ? .on : .off
-            (views[command.id] as? NSSwitch)?.state = command.checked != 0 ? .on : .off
           #else
-            (views[command.id] as? NativeToggle)?.control.isOn = command.checked != 0
-            (views[command.id] as? UISwitch)?.isOn = command.checked != 0
+            (views[command.id] as? NativeToggle)?.control.display(command.checked != 0)
           #endif
+          (views[command.id] as? BoundSwitch)?.display(command.checked != 0)
         default: preconditionFailure("Unknown Eidos command")
         }
       }
@@ -1504,6 +1592,22 @@ public final class EidosHost: NSObject {
     }
     let width = intrinsicWidth ?? root.bounds.width
     guard width > 0 else { return }
+    var preferred = EidosUiSize()
+    guard layoutFrames(width, preferred: &preferred) else { return }
+    #if os(macOS)
+      // Finish consuming the borrowed frame batch before reporting widths.
+      // Bound retries in case a native layout oscillates between two sizes.
+      for _ in 0..<2 {
+        guard updateScrollbarWidths() else { break }
+        guard layoutFrames(width, preferred: &preferred) else { return }
+      }
+    #endif
+    if intrinsicWidth != nil {
+      preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
+    }
+    overlays.layout()
+  }
+  private func layoutFrames(_ width: CGFloat, preferred: inout EidosUiSize) -> Bool {
     var frames = EidosFrames()
     let measure: EidosUiMeasure = { context, id, width, height in
       let host = Unmanaged<EidosHost>.fromOpaque(context!).takeUnretainedValue()
@@ -1577,10 +1681,8 @@ public final class EidosHost: NSObject {
     }
     let context = Unmanaged.passUnretained(self).toOpaque()
     if intrinsicWidth != nil {
-      var preferred = EidosUiSize()
       check(eidos_ui_layout_intrinsic(app, Float(width), measure, context, &frames, &preferred))
-      guard preferred.height >= 0 else { return }
-      preferredSizeDidChange(CGSize(width: width, height: CGFloat(preferred.height)))
+      guard preferred.height >= 0 else { return false }
     } else {
       check(eidos_ui_layout(app, Float(width), Float(root.bounds.height), measure, context, &frames))
     }
@@ -1615,6 +1717,7 @@ public final class EidosHost: NSObject {
             rect = rect.insetBy(dx: -field.editorOutset, dy: 0)
           }
           views[frame.id]?.frame = rect
+          if kinds[frame.id] == 6 { dirtyViewports.insert(frame.id) }
         #endif
         #if !os(macOS)
           if parentID >= 0, kinds[UInt32(parentID)] != 7,
@@ -1625,7 +1728,7 @@ public final class EidosHost: NSObject {
         #endif
       }
     }
-    overlays.layout()
+    return true
   }
   func reportViewports() -> Bool {
     for (id, view) in views where kinds[id] == 7 {
@@ -2025,6 +2128,11 @@ public final class EidosHost: NSObject {
         current = parents[UInt32(current)] ?? -1
       }
       if overlays.blocks(id) { enabled = false }
+      // A disabled scrim still shields siblings underneath it.
+      if let scrim = view as? NativeScrim {
+        scrim.dismissalEnabled = enabled
+        continue
+      }
       (view as? NativeEditingEnabled)?.editingEnabled(enabled)
       #if os(macOS)
         (view as? NativeCanvas)?.enabled = enabled
@@ -2089,8 +2197,9 @@ public final class EidosHost: NSObject {
   extension EidosHost: NSTextFieldDelegate {
     public func control(_ control: NSControl, textView: NSTextView,
       doCommandBy commandSelector: Selector) -> Bool {
+      guard let id = admittedControl(control) else { return false }
       if let popup = (control as? NativeSearch)?.suggestions {
-        guard !textView.hasMarkedText(), !markedInputs.contains(UInt32(control.tag)) else { return false }
+        guard !textView.hasMarkedText(), !markedInputs.contains(id) else { return false }
         if NSApp.currentEvent?.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty != false,
            popup.command(commandSelector, editor: textView) { return true }
       }
@@ -2103,7 +2212,6 @@ public final class EidosHost: NSObject {
       let flags = event.flatMap { $0.type == .keyDown ? $0.modifierFlags : nil } ?? []
       let bits: UInt8 = (flags.contains(.shift) ? 1 : 0) | (flags.contains(.control) ? 2 : 0)
         | (flags.contains(.option) ? 4 : 0) | (flags.contains(.command) ? 8 : 0)
-      let id = UInt32(control.tag)
       let tab = commandSelector == #selector(NSResponder.insertTab(_:))
       let lineBreak = commandSelector == #selector(NSResponder.insertLineBreak(_:)) ||
         commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
@@ -2184,8 +2292,8 @@ public final class EidosHost: NSObject {
     }
     public func textFieldDidEndEditing(_ textField: UITextField) { finishMarked(UInt32(textField.tag)) }
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-      guard textField.isEnabled, textField.markedTextRange == nil else { return false }
-      return submit(UInt32(textField.tag))
+      guard let id = admittedControl(textField), textField.markedTextRange == nil else { return false }
+      return submit(id)
     }
   }
 #endif

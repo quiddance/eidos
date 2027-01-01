@@ -97,6 +97,12 @@ struct Observation : std::enable_shared_from_this<Observation> {
            kind != EIDOS_UI_STACK && kind != EIDOS_UI_SCROLL &&
            kind != EIDOS_UI_VIRTUAL_LIST && kind != EIDOS_UI_OTP_DISPLAY;
   }
+  void cancelPending(uint32_t id) {
+    if (request && request == id) {
+      request = 0;
+      selectAll = false;
+    }
+  }
   void cancelWithin(uint32_t id) {
     auto within = [&](uint32_t target) {
       for (auto it = host->nodes.find(target); it != host->nodes.end();) {

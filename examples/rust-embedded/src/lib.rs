@@ -219,3 +219,49 @@ pub extern "C" fn overflow_create() -> *mut Ui {
         ui
     })
 }
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn switch_admission_create() -> *mut Ui {
+    eidos::create_app(|| {
+        let mut ui = Ui::new("Switch events", "dev.eidos.switch", 180., 64.);
+        let mounted = signal(true);
+        let enabled = signal(true);
+        let show = mounted.clone();
+        let allow = enabled.clone();
+        ui.on_snapshot(move |bytes| {
+            show.set(bytes != b"removed");
+            allow.set(bytes == b"enabled");
+            Ok(())
+        });
+        ui.show_when(
+            move || mounted.get(),
+            move |ui| {
+                let intents = ui.host_intents();
+                let control = ui.switch_with_action("Alerts", signal(false), move |checked| {
+                    intents.send(if checked { "on" } else { "off" });
+                });
+                let read = enabled.clone();
+                control.style(move || style! { enabled: read.get() });
+            },
+        );
+        ui
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn scroll_viewport_create() -> *mut Ui {
+    eidos::create_app(|| {
+        let mut ui = Ui::new("Scroll viewport", "dev.eidos.viewport", 480., 300.);
+        ui.scroll(style! { grow: 1, shrink: 1, min_height: 0 }, |ui| {
+            ui.text(|| "Viewport heading".into());
+            ui.row(style! { gap: 8 }, |ui| {
+                ui.text(|| "Action".into()).style(|| style! { grow: 1 });
+                ui.button("Trailing", || {});
+            });
+            ui.column(style! { min_height: 600 }, |_| {});
+        });
+        ui
+    })
+}

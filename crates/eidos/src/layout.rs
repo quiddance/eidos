@@ -990,6 +990,72 @@ mod tests {
         panic!("layout did not settle")
     }
     #[test]
+    fn reserved_scrollbar_width_tracks_the_native_viewport() {
+        let mut ui = fixture();
+        let height = signal(120.);
+        let read = height.clone();
+        let mut nested = 0;
+        let mut row = 0;
+        let mut trailing = 0;
+        let outer = ui.scroll(Style::default(), |ui| {
+            row = ui
+                .row(style! {height: 32, justify: Justify::End}, |ui| {
+                    trailing = ui.button("Action", || {}).id;
+                })
+                .id;
+            nested = ui
+                .scroll(style! {height: 48}, |ui| {
+                    ui.text(|| "Nested".into());
+                })
+                .id;
+        });
+        outer.style(move || style! {height: read.get()});
+        let child = |owner| {
+            ui.inspect()
+                .into_iter()
+                .find(|node| node.parent == Some(owner))
+                .unwrap()
+                .id
+        };
+        let outer_content = child(outer.id);
+        let nested_content = child(nested);
+        let check = |ui: &mut Ui, width, nested_width| {
+            let f = frames(ui, 480., 300.);
+            assert_eq!(f[&outer.id].width, 480.);
+            assert_eq!(f[&outer.id].height, height.get());
+            assert_eq!(f[&outer_content].width, width);
+            assert_eq!(f[&row].width, width);
+            assert_eq!(f[&trailing].x + f[&trailing].width, width);
+            assert_eq!(f[&nested].width, width);
+            assert_eq!(f[&nested_content].width, nested_width);
+        };
+        check(&mut ui, 480., 480.);
+        let set = |ui: &mut Ui, id, width| unsafe { eidos_ui_set_scrollbar_width(ui, id, width) };
+        assert_eq!(set(&mut ui, outer.id, 17.), 1);
+        check(&mut ui, 463., 463.);
+        assert_eq!(set(&mut ui, outer.id, 17.), 1);
+        for width in [-1., f32::INFINITY, f32::NAN] {
+            assert_eq!(set(&mut ui, outer.id, width), 0);
+        }
+        assert_eq!(set(&mut ui, row, 17.), 0);
+        assert_eq!(set(&mut ui, u32::MAX, 17.), 0);
+        {
+            let inner = ui.inner.borrow();
+            assert!(!inner.tree.dirty(inner.nodes[&0].layout).unwrap());
+        }
+        check(&mut ui, 463., 463.);
+        assert!(ui.inner.borrow().frames.is_empty());
+        height.set(144.);
+        check(&mut ui, 463., 463.);
+        assert_eq!(set(&mut ui, nested, 11.), 1);
+        check(&mut ui, 463., 452.);
+        assert_eq!(set(&mut ui, outer.id, 0.), 1);
+        check(&mut ui, 480., 469.);
+        assert_eq!(set(&mut ui, nested, 0.), 1);
+        check(&mut ui, 480., 480.);
+    }
+
+    #[test]
     fn hidden_stack_collapses_and_restores_grid_without_remounting() {
         let mut ui = fixture();
         let shown = signal(true);

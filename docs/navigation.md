@@ -96,6 +96,26 @@ On macOS, the row exposes selection and the spoken value separately. On Windows,
 On macOS, Windows and Linux, `on_middle_click` binds a separate mouse action to a button or content button. Rebinding replaces the handler. The handler runs on release inside the button. On Windows, leaving the button cancels the gesture. Keyboard activation still uses the primary action. Provide another way to reach the secondary action for keyboard and touch users.
 
 Eidos does not request focus for a middle click. The window manager may activate a background window before the button receives the press. The embedding app owns window activation policy.
+## Reveal an element in a scroll view
+
+Call `scroll_into_view()` on a mounted element to bring it into view without moving keyboard focus. For example, a button can reveal a heading while the user keeps typing in a search field.
+
+```rust
+use eidos::{style, Ui};
+
+fn sections(ui: &mut Ui) {
+    ui.scroll(style! { height: 240 }, |ui| {
+        let heading = ui.text(|| "Preferences".into());
+        heading.accessibility_heading(2);
+        // Build the rest of the section here.
+        ui.button("Back to preferences", move || heading.scroll_into_view());
+    });
+}
+```
+
+The nearest ordinary scroll view moves vertically after layout, just enough to show the target. If the target is taller than the viewport, scrolling stops when the target fills it. An outer scroll view stays in place. Only the last request for each scroll view in a batch applies.
+
+Request the reveal when the target is mounted and visible in the UI tree. For a newly built section, issue the request from its builder after creating the heading. A hidden or removed target cannot trigger a later scroll. The request runs once, so subsequent updates leave the user’s scroll position alone. For a virtual list, use `VirtualList::reveal(index)` instead.
 
 ## Tabs
 

@@ -46,7 +46,7 @@ final class NativeFocus {
   func added(_ id: UInt32, _ view: NativeView) { owners[ObjectIdentifier(view)] = id; refresh() }
   func removed(_ id: UInt32, _ view: NativeView) {
     owners.removeValue(forKey: ObjectIdentifier(view))
-    if pending?.id == id { pending = nil }
+    cancelPending(id)
     if customInput == id { customInput = 0 }
     refresh()
   }
@@ -85,6 +85,9 @@ final class NativeFocus {
   func command(_ command: EidosCommand) {
     if command.op == 13 { pending = (command.id, command.index == 1) }
     refresh()
+  }
+  func cancelPending(_ id: UInt32) {
+    if pending?.id == id { pending = nil }
   }
   func hidden(_ view: NativeView) {
     if let pending, let target = host?.views[pending.id],

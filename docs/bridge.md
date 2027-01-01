@@ -114,6 +114,8 @@ Send `EIDOS_DISMISS_OVERLAY` to the panel ID for a native dismissal or timeout. 
 
 ### Measure a section at a given width
 
+For an ordinary `EIDOS_UI_SCROLL`, keep the outer frame at its assigned width. If a native vertical scrollbar reserves space, report that width in layout units with `eidos_ui_set_scrollbar_width(app, id, width)`. Report zero when the scrollbar overlays the content. Finish reading the current frame batch first. Run layout again when the reservation changes, before revealing a target or publishing the preferred size. Each scroll view has its own reservation.
+
 For a width-constrained section, call `eidos_ui_layout_intrinsic` with the proposed width and an `EidosUiSize` output. The function commits changed frames and returns the preferred root size, even when the frame batch is empty. A preferred height of `-1` means the host must apply pending commands and retry. A subsequent `eidos_ui_layout` call restores fixed sizing.
 
 ### Exchange host messages

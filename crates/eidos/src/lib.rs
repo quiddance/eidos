@@ -363,6 +363,7 @@ struct Inner {
     tree: TaffyTree<(u32, u32)>,
     next: u32,
     pending: Vec<OwnedCommand>,
+    scroll_targets: BTreeMap<u32, u32>,
     outgoing: Vec<OwnedCommand>,
     commands: Vec<Command>,
     frames: Vec<Frame>,
@@ -392,6 +393,36 @@ struct Inner {
     native_notified: bool,
 }
 impl Inner {
+    fn scroll_owner(&self, target: u32) -> Option<u32> {
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = self.nodes.get(&id)?;
+            match node.kind {
+                7 => return None,
+                6 if id != target => return Some(id),
+                _ => current = node.parent,
+            }
+        }
+        None
+    }
+
+    fn flush_scroll_targets(&mut self) {
+        let targets = std::mem::take(&mut self.scroll_targets);
+        if self.dispatcher.is_closing() {
+            return;
+        }
+        for (owner, id) in targets {
+            if self.scroll_owner(id) == Some(owner) && !self.blocked(id) {
+                self.pending.push(OwnedCommand {
+                    op: 64,
+                    id,
+                    index: owner,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
     fn remove(
         &mut self,
         id: u32,
@@ -638,6 +669,7 @@ impl Ui {
             tree: TaffyTree::new(),
             next: 0,
             pending: Vec::new(),
+            scroll_targets: BTreeMap::new(),
             outgoing: Vec::new(),
             commands: Vec::new(),
             frames: Vec::new(),
@@ -1198,6 +1230,23 @@ impl Ui {
     }
 }
 impl Element {
+    /// Scrolls the nearest enclosing [Ui::scroll] vertically just enough to
+    /// reveal this element after layout, without moving focus. Only the last
+    /// request per scroll view in a batch applies. Hidden or removed targets
+    /// are ignored. Requests do not cross virtual list boundaries.
+    pub fn scroll_into_view(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() || inner.blocked(self.id) {
+            return;
+        }
+        if let Some(owner) = inner.scroll_owner(self.id) {
+            inner.scroll_targets.insert(owner, self.id);
+        }
+    }
+
     /// Registers a Return or Done action on a single-line input or OTP field.
     /// Read the field's signal in the action. Registering again replaces it.
     ///
@@ -1396,7 +1445,12 @@ impl Element {
                         layout_style.position = taffy::Position::Absolute;
                     }
                     let family_changed = node.font_family != style.font_family;
-                    if inner.tree.style(layout).unwrap() != &layout_style {
+                    let current = inner.tree.style(layout).unwrap();
+                    // The native viewport owns the scrollbar reservation.
+                    if kind == 6 {
+                        layout_style.scrollbar_width = current.scrollbar_width;
+                    }
+                    if current != &layout_style {
                         inner.tree.set_style(layout, layout_style).unwrap();
                     }
                     // Keep this input-only property out of every native appearance record.
@@ -1633,6 +1687,7 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         }
         let mut inner = ui.inner.borrow_mut();
         focus::flush_selection(&mut inner);
+        inner.flush_scroll_targets();
         inner.outgoing = std::mem::take(&mut inner.pending);
         inner.native_notified = false;
         windows::dispatched(&inner.outgoing);
@@ -1841,6 +1896,36 @@ pub unsafe extern "C" fn eidos_ui_invalidate_measurements(app: *mut Ui) -> i32 {
         let nodes: Vec<_> = inner.nodes.values().map(|n| n.layout).collect();
         for node in nodes {
             inner.tree.mark_dirty(node).unwrap();
+        }
+        Ok(())
+    })
+}
+/// Reserve horizontal space for a vertical scrollbar in an ordinary [Ui::scroll].
+/// Pass zero when the scrollbar overlays the content or is absent.
+///
+/// # Safety
+/// Use a live app on its owning thread outside layout and borrowed batches.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_set_scrollbar_width(app: *mut Ui, id: u32, width: f32) -> i32 {
+    boundary(app, |ui| {
+        if !width.is_finite() || width < 0. {
+            return Err("invalid scrollbar width".into());
+        }
+        let mut inner = ui.inner.borrow_mut();
+        let layout = inner
+            .nodes
+            .get(&id)
+            .filter(|node| node.kind == 6)
+            .ok_or("scrollbar width requires a mounted scroll view")?
+            .layout;
+        let current = inner.tree.style(layout).map_err(|e| e.to_string())?;
+        if current.scrollbar_width != width {
+            let mut style = current.clone();
+            style.scrollbar_width = width;
+            inner
+                .tree
+                .set_style(layout, style)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     })
