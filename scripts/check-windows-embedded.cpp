@@ -34,6 +34,8 @@ static void trace(const char *format, Args... args) {
 [[noreturn]] static void finish(int status, const char *message) {
   std::fprintf(stderr, "%s: %s\n", status ? "FAIL" : "PASS", message);
   std::fflush(stderr);
+  if (status)
+    OwnedFixtureWatchdog::fail(static_cast<UINT>(status));
   ExitProcess(status);
 }
 static void expect(bool condition, const char *message) {
