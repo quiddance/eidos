@@ -611,6 +611,7 @@ inline void syncEnabled(EidosHost &host) {
       continue;
     node.disabled = !enabled;
     if (!enabled) node.cancelScrim();
+    if (!enabled && node.observeComposition) host.cancelComposition(id);
     if (node.selectableText) {
       node.view.IsTabStop(enabled);
       node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);

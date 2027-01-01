@@ -443,7 +443,8 @@ impl Ui {
                         ..Default::default()
                     },
                 );
-                let changes = focus::clear_hidden(&mut inner);
+                let mut changes = focus::clear_hidden(&mut inner);
+                changes.extend(composition::cancel_blocked(&mut inner));
                 drop(inner);
                 for (signal, focused) in changes {
                     signal.set(focused);

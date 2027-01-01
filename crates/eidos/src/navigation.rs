@@ -106,7 +106,8 @@ impl Element {
                 targets.retain(|_, target| !inner.hidden(*target));
                 inner.scroll_targets = targets;
                 let dismiss = inner.hidden_overlays();
-                let changes = focus::clear_hidden(&mut inner);
+                let mut changes = focus::clear_hidden(&mut inner);
+                changes.extend(composition::cancel_blocked(&mut inner));
                 drop(inner);
                 for open in dismiss {
                     open.set(false);

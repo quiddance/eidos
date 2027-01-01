@@ -429,6 +429,8 @@ public final class EidosHost: NSObject {
   private var submitInputs = Set<UInt32>()
   private var modifiedSubmitInputs = Set<UInt32>()
   private var markedInputs = Set<UInt32>()
+  private var observedInputs = Set<UInt32>()
+  private var markObservers: [UInt32: CFRunLoopObserver] = [:]
   #if os(macOS)
     private var plainTabInputs = Set<UInt32>()
     private var nonrepeatingInputs = Set<UInt32>()
@@ -636,7 +638,7 @@ public final class EidosHost: NSObject {
       for popup in searchPopups.values { popup.close() }
       searchPopups.removeAll()
     #endif
-    for id in markedInputs { clearMarked(id) }
+    for id in markedInputs.union(markObservers.keys) { clearMarked(id) }
     onIntent = nil
     onPreferredSizeChanged = nil
     overlays.close()
@@ -763,6 +765,11 @@ public final class EidosHost: NSObject {
           : NativeButton(title: text, target: self, action: #selector(changed(_:)))
         if command.kind == 5 || command.kind == 20 || command.kind == 21 {
           button.setButtonType(command.kind == 20 ? .radio : .switch)
+          if command.kind == 21 && text.isEmpty && !label.isEmpty {
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel(label)
+            button.cell?.setAccessibilityLabel(label)
+          }
           button.state = command.checked != 0 ? .on : .off
         }
         button.tag = Int(command.id)
@@ -826,12 +833,13 @@ public final class EidosHost: NSObject {
       case 20, 21:
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
-        config.title = text
-        config.imagePadding = 8
+        let standalone = command.kind == 21 && text.isEmpty && !label.isEmpty
+        config.title = standalone ? nil : text
+        config.imagePadding = standalone ? 0 : 8
         config.contentInsets = .zero
         button.configuration = config
-        button.contentHorizontalAlignment = .leading
-        button.accessibilityLabel = text
+        button.contentHorizontalAlignment = standalone ? .center : .leading
+        button.accessibilityLabel = standalone ? label : text
         button.addTarget(self, action: #selector(changed(_:)), for: .touchUpInside)
         view = button
       case 3, 15:
@@ -1019,6 +1027,7 @@ public final class EidosHost: NSObject {
       nonrepeatingInputs.remove(id)
       confirmationKeys.removeValue(forKey: id)
     #endif
+    observedInputs.remove(id)
     clearMarked(id)
     shortcutCoordinator?.removedNode(id)
     focusCoordinator?.removed(id, view)
@@ -1079,13 +1088,49 @@ public final class EidosHost: NSObject {
       defaultClipping.removeValue(forKey: id)
     #endif
   }
-  private func clearMarked(_ id: UInt32) {
+  private func clearMarked(_ id: UInt32, keepWatching: Bool = false) {
     markedInputs.remove(id)
+    if !keepWatching, let observer = markObservers.removeValue(forKey: id) {
+      CFRunLoopObserverInvalidate(observer)
+    }
     #if os(macOS)
       if let observer = selectionObservers.removeValue(forKey: id) {
         NotificationCenter.default.removeObserver(observer)
       }
     #endif
+  }
+
+  // Unmarking unchanged text need not change the selection either. Check
+  // the opted-in editor before the main loop sleeps. No timer or wakeup
+  // is needed. Stop on editing end, detach, or loss of the editor.
+  private func watchMark(_ id: UInt32) {
+    guard observedInputs.contains(id), markObservers[id] == nil, !closed else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+    ) { [weak self] observer, _ in
+      guard let self, let observer, self.markObservers[id] === observer else { return }
+      guard !self.applying, !self.pumping, !self.closed else { return }
+      #if os(macOS)
+        let field = self.views[id] as? NSTextField
+        let editor = field?.currentEditor() as? NSTextView
+        let editing = editor != nil
+        let marked = editor?.hasMarkedText() == true
+      #else
+        let field = self.views[id] as? UITextField
+        let editing = field?.isFirstResponder == true
+        let marked = field?.markedTextRange != nil
+      #endif
+      if let field, editing && marked && !self.markedInputs.contains(id) {
+        self.changed(field)
+      } else if !marked {
+        self.finishMarked(id)
+      }
+      if !editing && self.markObservers[id] === observer && !self.markedInputs.contains(id) {
+        self.clearMarked(id)
+      }
+    }
+    markObservers[id] = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   // Some IMEs remove the marked range without another text change.
@@ -1097,7 +1142,7 @@ public final class EidosHost: NSObject {
     #else
       guard let field = views[id] as? UITextField, field.markedTextRange == nil else { return }
     #endif
-    changed(field)
+    sendChange(field, finishing: observedInputs.contains(id))
   }
 
   private func admittedControl(_ sender: NativeControl) -> UInt32? {
@@ -1145,7 +1190,9 @@ public final class EidosHost: NSObject {
     return !overlays.blocks(id)
   }
 
-  @objc func changed(_ sender: AnyObject) {
+  @objc func changed(_ sender: AnyObject) { sendChange(sender, finishing: false) }
+
+  private func sendChange(_ sender: AnyObject, finishing: Bool) {
     guard let control = sender as? NativeControl, let id = admittedControl(control),
           let kind = kinds[id] else { return }
     var text = ""
@@ -1157,7 +1204,7 @@ public final class EidosHost: NSObject {
       #if os(macOS)
         if let field = sender as? NSTextField {
           if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { checked = 1 }
-          text = field.stringValue
+          text = observedInputs.contains(id) ? (field.currentEditor()?.string ?? field.stringValue) : field.stringValue
           if text.utf8.contains(0) {
             text = text.replacingOccurrences(of: "\0", with: "")
             field.stringValue = text
@@ -1185,8 +1232,11 @@ public final class EidosHost: NSObject {
     if kind == 4 || kind == 17 {
       if checked == 1 {
         if markedInputs.insert(id).inserted {
+          if observedInputs.contains(id) {
+            watchMark(id)
+          }
           #if os(macOS)
-            if let editor = (sender as? NSTextField)?.currentEditor() {
+            if !observedInputs.contains(id), let editor = (sender as? NSTextField)?.currentEditor() {
               selectionObservers[id] = NotificationCenter.default.addObserver(
                 forName: NSTextView.didChangeSelectionNotification, object: editor, queue: .main
               ) { [weak self] _ in
@@ -1203,7 +1253,8 @@ public final class EidosHost: NSObject {
             confirmationKeys[id] = (event.timestamp, event.keyCode)
           }
         #endif
-        clearMarked(id)
+        clearMarked(id, keepWatching: true)
+        if finishing { checked = 2 }
       }
     }
     let bytes = Array(text.utf8)
@@ -1276,6 +1327,8 @@ public final class EidosHost: NSObject {
           let observer = NativePresence()
           presence[id] = observer
           observer.attach(self, view, id)
+        case 75:
+          if kinds[command.id] == 4 || kinds[command.id] == 17 { observedInputs.insert(command.id) }
         case 64: pendingReveals[command.index] = command.id
         case 38: overlays.present(command, self)
         case 46:
@@ -1285,12 +1338,25 @@ public final class EidosHost: NSObject {
             field.editorOutset = command.checked != 0 ? 2 : 0
           #endif
         case 48: hideDecorativeText(command.id)
+        case 69:
+          guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
+          let hint = string(command.text)
+          #if os(macOS)
+            applyPlaceholder(command.id, replacement: hint)
+            if let name = spokenTextLabels[command.id] { field.cell?.setAccessibilityLabel(name) }
+          #else
+            field.placeholderLabel = hint
+            field.hasExplicitPlaceholder = true
+            applyPlaceholder(command.id)
+          #endif
+          field.invalidateIntrinsicContentSize()
         case 49:
           guard kinds[command.id] == 4 else { break }
           placeholderColors[command.id] = command.checked != 0 ? command.index : nil
           applyPlaceholder(command.id)
         case 47:
-          guard kinds[command.id] == 2, let view = views[command.id] else { break }
+          guard let kind = kinds[command.id], kind == 2 || kind == 4 || kind == 17,
+                let view = views[command.id] else { break }
           let spoken = string(command.text)
           #if os(macOS)
             let name = spoken.isEmpty ? nil : spoken
@@ -1383,7 +1449,7 @@ public final class EidosHost: NSObject {
               focusCoordinator?.hidden(view)
               // End-editing notifications during a batch cannot reenter Rust.
               // Invalidate marked-text observers before the native resignation.
-              for id in markedInputs {
+              for id in markedInputs.union(markObservers.keys) {
                 if let field = views[id], field === view || field.isDescendant(of: view) {
                   clearMarked(id)
                 }
@@ -1812,11 +1878,11 @@ public final class EidosHost: NSObject {
     }
   #endif
 
-  private func applyPlaceholder(_ id: UInt32) {
+  private func applyPlaceholder(_ id: UInt32, replacement: String? = nil) {
     guard let field = views[id] as? NativeInput else { return }
     let secondary = (appearances[id]?.mask ?? 0) & (1 << 25) != 0
     #if os(macOS)
-      let text = field.placeholderAttributedString?.string ?? field.placeholderString ?? ""
+      let text = replacement ?? field.placeholderAttributedString?.string ?? field.placeholderString ?? ""
       let tint = placeholderColors[id].map { rgba in
         NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
           ? NSColor.labelColor.withAlphaComponent(1) : color(rgba)
@@ -1832,6 +1898,11 @@ public final class EidosHost: NSObject {
         field.traitCollection.accessibilityContrast == .high
           ? UIColor.label.withAlphaComponent(1) : color(rgba)
       } ?? (secondary ? UIColor.secondaryLabel : nil)
+      if tint == nil && field.hasExplicitPlaceholder {
+        field.attributedPlaceholder = nil
+        field.placeholder = field.placeholderLabel
+        return
+      }
       // UIKit inputs normally use the label only for accessibility.
       field.attributedPlaceholder = tint.map {
         NSAttributedString(string: field.placeholderLabel, attributes: [.foregroundColor: $0])
@@ -1871,22 +1942,24 @@ public final class EidosHost: NSObject {
       (view as? NativeButton)?.preserveDisabledContent = has(28)
       enabledDirty = true
     }
-    if changed & ((1 << 24) | (1 << 26)) != 0, kinds[id] == 2 {
+    if changed & ((1 << 24) | (1 << 26) | (1 << 31)) != 0, kinds[id] == 2 {
+      // Bit 31 selects middle truncation only on single-line ellipsized labels.
       // Leave the complete string and any explicit accessibility name intact.
+      let truncation: NSLineBreakMode = has(24) && has(31) ? .byTruncatingMiddle : .byTruncatingTail
       #if os(macOS)
         if let label = view as? NativeTextLabel {
           label.insetFree = has(26) && !label.isSelectable
           label.maximumNumberOfLines = has(24) || has(26) ? 1 : 0
-          label.lineBreakMode = has(24) ? .byTruncatingTail : (has(26) ? .byClipping : .byWordWrapping)
+          label.lineBreakMode = has(24) ? truncation : (has(26) ? .byClipping : .byWordWrapping)
         }
       #else
         if let label = view as? NativeSelectableText {
           label.textContainer.maximumNumberOfLines = has(24) || has(26) ? 1 : 0
-          label.textContainer.lineBreakMode = has(24) ? .byTruncatingTail : (has(26) ? .byClipping : .byWordWrapping)
+          label.textContainer.lineBreakMode = has(24) ? truncation : (has(26) ? .byClipping : .byWordWrapping)
         }
         if let label = view as? UILabel {
           label.numberOfLines = has(24) || has(26) ? 1 : 0
-          label.lineBreakMode = has(26) && !has(24) ? .byClipping : .byTruncatingTail
+          label.lineBreakMode = has(26) && !has(24) ? .byClipping : truncation
         }
       #endif
     }
@@ -2151,6 +2224,7 @@ public final class EidosHost: NSObject {
         current = parents[UInt32(current)] ?? -1
       }
       if overlays.blocks(id) { enabled = false }
+      if !enabled, observedInputs.contains(id) { clearMarked(id) }
       // A disabled scrim still shields siblings underneath it.
       if let scrim = view as? NativeScrim {
         scrim.dismissalEnabled = enabled
@@ -2299,9 +2373,13 @@ public final class EidosHost: NSObject {
       }
       return true
     }
+    public func controlTextDidBeginEditing(_ notification: Notification) {
+      if let field = notification.object as? NSTextField, let id = UInt32(exactly: field.tag),
+         views[id] === field { watchMark(id) }
+    }
     public func controlTextDidEndEditing(_ notification: Notification) {
       if let field = notification.object as? NSTextField {
-        finishMarked(UInt32(field.tag))
+        if let id = UInt32(exactly: field.tag), views[id] === field { finishMarked(id) }
         (field as? NativeSearch)?.suggestions?.dismiss()
       }
     }
@@ -2311,14 +2389,19 @@ public final class EidosHost: NSObject {
   }
 #else
   extension EidosHost: UITextFieldDelegate {
+    public func textFieldDidBeginEditing(_ field: UITextField) {
+      if let id = UInt32(exactly: field.tag), views[id] === field { watchMark(id) }
+    }
     public func textFieldDidChangeSelection(_ textField: UITextField) {
       (textField.superview as? NativeOTP)?.redraw()
       let id = UInt32(textField.tag)
-      if markedInputs.contains(id) {
+      if markedInputs.contains(id), !observedInputs.contains(id) {
         DispatchQueue.main.async { [weak self] in self?.finishMarked(id) }
       }
     }
-    public func textFieldDidEndEditing(_ textField: UITextField) { finishMarked(UInt32(textField.tag)) }
+    public func textFieldDidEndEditing(_ textField: UITextField) {
+      if let id = UInt32(exactly: textField.tag), views[id] === textField { finishMarked(id) }
+    }
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
       guard let id = admittedControl(textField), textField.markedTextRange == nil else { return false }
       return submit(id)

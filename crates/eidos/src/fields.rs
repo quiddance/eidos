@@ -391,6 +391,51 @@ impl Element {
         self.describe(47, String::new(), move || (read(), false, false));
     }
 
+    /// Updates the visible placeholder of a retained [Ui::input]. An empty
+    /// string clears the placeholder. The original label remains the spoken
+    /// name unless you bind [Element::input_accessible_label] separately.
+    pub fn input_placeholder(&self, read: impl Fn() -> String + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(node.kind == 4, "expected ui.input");
+        }
+        self.describe(69, String::new(), move || (read(), false, false));
+    }
+
+    /// Binds a spoken name to [Ui::input] or [Ui::search_field] without changing
+    /// the placeholder. Return an empty string to restore the original label.
+    pub fn input_accessible_label(&self, read: impl Fn() -> String + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let original = {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(
+                matches!(node.kind, 4 | SEARCH_FIELD),
+                "expected ui.input or ui.search_field"
+            );
+            node.label.clone()
+        };
+        self.describe(47, String::new(), move || {
+            let name = read();
+            let name = if name.is_empty() {
+                original.clone()
+            } else {
+                name
+            };
+            (name, false, false)
+        });
+    }
+
     /// Binds the platform tooltip to this element. An empty string clears it.
     pub fn tooltip(&self, read: impl Fn() -> String + 'static) {
         self.describe(33, String::new(), move || (read(), false, false));
@@ -463,6 +508,10 @@ impl Element {
                 return;
             };
             let kind = node.kind;
+            if op == 69 {
+                let layout = node.layout;
+                inner.tree.mark_dirty(layout).unwrap();
+            }
             inner.pending.push(OwnedCommand {
                 op,
                 id,
@@ -481,6 +530,143 @@ impl Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_placeholder_and_name_update_independently_on_the_same_editor() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let value = signal(String::from("draft"));
+        let field = ui.input("Filter", value.clone());
+        field.on_submit(|| panic!("unexpected submit"));
+        field.on_committed_edit(|_| panic!("unexpected edit"));
+        ui.inner.borrow_mut().pending.clear();
+        let labels = signal(("Search…", "Search"));
+        let hint = labels.clone();
+        let name = labels.clone();
+        field.input_placeholder(move || hint.get().0.into());
+        field.input_accessible_label(move || name.get().1.into());
+        labels.set(("Find…", "Search"));
+        labels.set(("Find…", "Find"));
+        labels.set(("", ""));
+        assert_eq!(value.get(), "draft");
+        value.set("restored".into());
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&field.id].label, "Filter");
+        assert_eq!(inner.nodes[&field.id].text, "restored");
+        let updates = |op| {
+            inner
+                .pending
+                .iter()
+                .filter(|c| c.op == op)
+                .map(|c| {
+                    assert_eq!((c.id, c.kind), (field.id, 4));
+                    std::str::from_utf8(&c.text).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(updates(69), ["Search…", "Find…", ""]);
+        assert_eq!(updates(47), ["Search", "Find", "Filter"]);
+        assert_eq!(updates(2), ["restored"]);
+        assert_eq!(inner.pending.len(), 7);
+    }
+
+    #[test]
+    fn input_placeholder_binding_ends_on_removal() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let hint = signal("Search…");
+        let value = hint.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let read = value.clone();
+                ui.input("Search", signal(String::new()))
+                    .input_placeholder(move || read.get().into());
+            },
+        );
+        mounted.set(false);
+        ui.inner.borrow_mut().pending.clear();
+        hint.set("Find…");
+        assert!(ui.inner.borrow().pending.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected ui.input")]
+    fn input_placeholder_rejects_search_fields() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.search_field("Search", signal(String::new()))
+            .input_placeholder(|| "Find…".into());
+    }
+
+    #[test]
+    fn input_names_update_and_restore_without_changing_placeholder_or_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let name = signal("Search");
+        let plain = ui.input("Search…", signal("Idle".into()));
+        let search = ui.search_field("Search…", signal("Active".into()));
+        ui.inner.borrow_mut().pending.clear();
+        for field in [&plain, &search] {
+            let read = name.clone();
+            field.input_accessible_label(move || read.get().into());
+        }
+        name.set("Find");
+        name.set("Search…");
+        name.set("");
+        name.set("Again");
+        name.set("");
+        let inner = ui.inner.borrow();
+        for (id, kind, text) in [(plain.id, 4, "Idle"), (search.id, SEARCH_FIELD, "Active")] {
+            assert_eq!(inner.nodes[&id].label, "Search…");
+            assert_eq!(inner.nodes[&id].text, text);
+            let names = inner
+                .pending
+                .iter()
+                .filter(|c| c.id == id)
+                .map(|c| {
+                    assert_eq!((c.op, c.kind), (47, kind));
+                    std::str::from_utf8(&c.text).unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, ["Search", "Find", "Search…", "Again", "Search…"]);
+        }
+    }
+
+    #[test]
+    fn input_name_binding_ends_on_removal() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let name = signal("Search");
+        let value = name.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let read = value.clone();
+                ui.search_field("Search…", signal(String::new()))
+                    .input_accessible_label(move || read.get().into());
+            },
+        );
+        mounted.set(false);
+        ui.inner.borrow_mut().pending.clear();
+        name.set("Find");
+        assert!(ui.inner.borrow().pending.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot contain NUL")]
+    fn input_name_rejects_nul() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.input("Search…", signal(String::new()))
+            .input_accessible_label(|| "Bad\0name".into());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected ui.input or ui.search_field")]
+    fn input_name_rejects_other_controls() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.button("Open", || {})
+            .input_accessible_label(|| "Find".into());
+    }
 
     #[test]
     fn macos_swiftui_text_retains_heading_and_reactive_label() {

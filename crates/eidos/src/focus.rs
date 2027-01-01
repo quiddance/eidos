@@ -322,6 +322,7 @@ pub(super) fn clear_hidden(inner: &mut Inner) -> Vec<(Signal<bool>, bool)> {
 }
 
 pub(super) fn close(inner: &Rc<RefCell<Inner>>) {
+    composition::close(inner);
     let (current, observers, within, hover) = {
         let mut inner = inner.borrow_mut();
         inner.focus.closed = true;

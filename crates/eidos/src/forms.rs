@@ -112,6 +112,31 @@ impl Ui {
         })
     }
 
+    /// A standalone checkbox with a spoken name and no visible caption.
+    pub fn checkbox(&mut self, label: impl Into<String>, value: Signal<bool>) -> Element {
+        self.checkbox_with_action(label, value, |_| {})
+    }
+
+    /// Notify the caller after user activation. Programmatic writes stay silent.
+    pub fn checkbox_with_action(
+        &mut self,
+        label: impl Into<String>,
+        value: Signal<bool>,
+        mut edited: impl FnMut(bool) + 'static,
+    ) -> Element {
+        let read = value.clone();
+        self.mark_button(
+            label,
+            MarkRole::StandaloneCheckbox,
+            move || mark(read.get()),
+            move || {
+                let checked = !untrack(|| value.get());
+                value.set(checked);
+                edited(checked);
+            },
+        )
+    }
+
     pub fn checkbox_group<T: Clone + PartialEq + 'static, L: Into<String>>(
         &mut self,
         label: impl Into<String>,
@@ -287,6 +312,44 @@ mod tests {
         form.clone().reset();
         assert_eq!(form.value().get(), 2);
     }
+    #[test]
+    fn standalone_checkbox_keeps_name_and_reports_only_activations() {
+        let mut ui = app();
+        let value = signal(true);
+        let edits = signal(Vec::new());
+        let log = edits.clone();
+        let before = ui.inspect().len();
+        let checkbox = ui.checkbox_with_action("Use filter", value.clone(), move |next| {
+            log.update(|v| v.push(next))
+        });
+        assert_eq!(ui.inspect().len(), before + 1);
+        {
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&checkbox.id];
+            assert_eq!(node.kind, CHECK_MARK);
+            assert_eq!(node.label, "Use filter");
+            assert!(node.text.is_empty());
+        }
+        value.set(false);
+        assert!(edits.get().is_empty());
+        for expected in [true, false] {
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, checkbox.id, 0, Bytes::default(), 0) },
+                1
+            );
+            assert_eq!(value.get(), expected);
+        }
+        assert_eq!(edits.get(), [true, false]);
+        let inner = ui.inner.borrow();
+        let updates: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.id == checkbox.id && c.op == 42)
+            .map(|c| c.index)
+            .collect();
+        assert_eq!(updates, [1, 0, 1, 0]);
+    }
+
     #[test]
     fn groups_preserve_values_outside_options() {
         let mut ui = app();

@@ -96,6 +96,8 @@ enum { EIDOS_SET_LIST_ITEM=35, EIDOS_SET_VISIBLE=36, EIDOS_NAVIGATION_BACK=37 };
  * the toast timeout in ms (0 keeps it visible). REMOVE ends presentation.
  * BIND_CONTEXT_MENU attaches secondary activation to an existing view. */
 enum { EIDOS_PRESENT_OVERLAY=38, EIDOS_BIND_CONTEXT_MENU=39 };
+/* Standalone CHECKBOX has empty text and a nonempty accessible label.
+ * Group members use text for the caption. Both receive SET_MARK and send CLICK. */
 /* BIND_NAVIGATION_KEYS sets an arrow mask in index (up 1, down 2, left 4,
  * right 8). Send NAVIGATION_KEY with a single direction in checked and empty
  * text. SET_ITEM_INFO updates a content button's accessible label. index is
@@ -107,7 +109,9 @@ enum { EIDOS_SET_COLOR_SCHEME=44, EIDOS_SET_AUTOMATION_ID=45 };
  * low 16 bits horizontal, high 16 bits vertical. Keep the native editor.
  * When checked, AppKit extends the field horizontally to compensate for
  * native editor padding. Other hosts ignore checked.
- * SET_TEXT_LABEL overrides the spoken name of TEXT with borrowed UTF-8 text.
+ * SET_TEXT_LABEL overrides the spoken name of TEXT, INPUT or SEARCH_FIELD
+ * with borrowed UTF-8 text. For inputs Rust sends the original placeholder
+ * when clearing an override. The visible placeholder stays unchanged.
  * Empty text restores the native name. Neither command changes the value. */
 enum { EIDOS_PLAIN_INPUT=46, EIDOS_SET_TEXT_LABEL=47 };
 /* Keep a standalone TEXT visible but exclude it from native accessibility,
@@ -162,7 +166,7 @@ enum { EIDOS_SCROLL_INTO_VIEW=64 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,
-       EIDOS_SUGGESTIONS_ESCAPE=11, EIDOS_MIDDLE_CLICK=12, EIDOS_HOVER=13 };
+       EIDOS_SUGGESTIONS_ESCAPE=11, EIDOS_MIDDLE_CLICK=12, EIDOS_HOVER=13, EIDOS_COMPOSITION=14 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
  * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel,
@@ -179,7 +183,8 @@ enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EI
  * 28 preserve disabled CONTENT_BUTTON content opacity on Apple platforms,
  * 29 use macOS labelColor for INPUT, ICON or CONTENT_BUTTON unless foreground is explicit.
  * 30 keep the normal text foreground for selected ranges in macOS INPUT.
- * 31 select all on handled Return in macOS INPUT with ENABLE_SUBMIT.
+ * 31 INPUT: select all on handled Return in macOS with ENABLE_SUBMIT.
+ *    TEXT with bit 24: truncate in the middle when supported, else at the end.
  * Bit 26 clips unless bit 24 requests ellipsis. Clear to restore defaults.
  * Packed colors are 0xRRGGBBAA. Platform-only bits are ignored on other hosts. */
 typedef struct {
@@ -333,12 +338,19 @@ enum { EIDOS_REQUEST_FOCUS=13, EIDOS_OBSERVE_FOCUS=14 };
 /* In command order, discard earlier deferred focus or selection requests for
  * id only. Leave current focus, composition and later requests intact. */
 enum { EIDOS_CANCEL_PENDING_FOCUS=65 };
+/* INPUT and SEARCH_FIELD. Report composition boundaries without text as
+ * EIDOS_COMPOSITION (checked 1 begin, 0 cancel). TEXT_EDIT phase 0 or 2
+ * ends composition with final text. A phase 1 edit also begins composition. */
+enum { EIDOS_OBSERVE_COMPOSITION=75 };
 /* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
  * No message, focus request or explicit automation event. */
 enum { EIDOS_LIVE_POLITE=66 };
 /* COLUMN, ROW or STACK. Observe pointer presence without claiming input.
  * HOVER carries checked=0/1 and no payload. */
 enum { EIDOS_OBSERVE_HOVER=72 };
+/* INPUT only. Borrowed UTF-8 text replaces the visible placeholder.
+ * Empty clears it. The editor value and accessible name are independent. */
+enum { EIDOS_INPUT_PLACEHOLDER=69 };
 /* Exactly 12 little-endian bytes: u32 version=1, u32 native input owner,
  * u32 hardware-navigation owner. Zero means none. Owners may differ; IDs stay
  * private to the bridge. Removed/unknown IDs are ignored; duplicates and order

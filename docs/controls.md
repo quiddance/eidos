@@ -325,6 +325,15 @@ Use `inset_free_text: true` on `ui.text` or `ui.decorative_text` when you want a
 
 `character_ellipsis` keeps a text label on one line and trims its end when the available width is too small. Give it a width constraint such as `max_width` or let the parent constrain it. The signal and spoken label keep their full strings. The native control decides how many characters fit and restores the text when the available width grows.
 
+Use `middle_ellipsis` when the ending helps identify a long name.
+
+```rust
+let site = ui.text(|| "reports.europe.example.org".into());
+site.style(|| style! { middle_ellipsis: true, max_width: 180 });
+```
+
+AppKit, UIKit, GTK and Android keep text from both ends when space allows. WinUI uses its native trailing ellipsis. The full text and any separate accessible name stay intact. If both ellipsis flags are set, `middle_ellipsis` takes precedence.
+
 On macOS, `ui.input` uses AppKit’s selected text color by default. Set `macos_inherit_selection_foreground: true` to keep the field’s text color when the user selects a range. For example, use both settings below to keep the system label color during selection.
 
 ```rust
@@ -382,6 +391,29 @@ Integer values retain their original type and precision. Floating-point fields a
 
 ## Search fields
 
+Use `input_accessible_label` when the spoken name differs from the placeholder. Both `ui.input` and `ui.search_field` support this binding.
+
+```rust
+let field = ui.input("Search…", query.clone());
+field.input_accessible_label(|| "Search".into());
+```
+
+The closure can read a signal. Return an empty string to restore the original name. Changing the name leaves the placeholder, query and focus alone. For a custom clear action, use a separate named button beside `ui.input`. The native search field keeps its built-in clear behavior.
+
+When a plain input stays mounted across sections, bind the placeholder and spoken name separately. Keep the field outside any keyed subtree that changes with the section.
+
+```rust
+let labels = signal(("Search books…", "Search books"));
+let field = ui.input("Search", query.clone());
+let hint = labels.clone();
+let name = labels.clone();
+field.input_placeholder(move || hint.get().0.into());
+field.input_accessible_label(move || name.get().1.into());
+labels.set(("Search authors…", "Search authors"));
+```
+
+An empty placeholder clears the hint. An empty spoken name restores the original constructor label. Neither binding writes the query or requests focus. Restore a saved query through its signal. Programmatic writes do not call `on_committed_edit`. Replacing the query itself can change the native selection.
+
 Bind `ui.search_field` to a string. Read the string to filter results as the query changes. The native clear action sets the same signal to an empty string. Use `on_submit` for an explicit search.
 
 ```rust
@@ -396,6 +428,31 @@ fn search(ui: &mut Ui) {
     ui.text(move || format!("Last search · {}", last.get()));
 }
 ```
+
+### Actions during composition
+
+A valid draft can still be on screen when the user starts composing another character. Read `field.is_composing()` to disable an action until the input method finishes. Check the same condition in the action itself.
+
+```rust
+use eidos::{memo, signal, style, Ui};
+
+fn add_item(ui: &mut Ui, mut add: impl FnMut(String) + 'static) {
+    let draft = signal(String::new());
+    let field = ui.input("Item", draft.clone());
+    let composing = field.is_composing();
+    let read = draft.clone();
+    let ready = memo(move || !composing.get() && !read.get().trim().is_empty());
+    let allowed = ready.clone();
+    let button = ui.button("Add", move || {
+        if allowed.get() {
+            add(draft.get());
+        }
+    });
+    button.style(move || style! { enabled: ready.get() });
+}
+```
+
+Call `is_composing()` when building a plain input or search field. It follows that editor’s native composition session, even if the final string matches the previous draft. Hiding, disabling or removing the field clears the observation. Use `on_committed_edit` for side effects that require a changed, committed string.
 
 ### Search after composition
 

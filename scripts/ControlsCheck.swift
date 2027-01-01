@@ -34,6 +34,42 @@ import UIKit
     #endif
   }
   func settle() async { try? await Task.sleep(nanoseconds: 40_000_000) }
+  func checkMiddleEllipsis() {
+    let id = UInt32.max
+    let full = "東京.long-subdomain.example.test"
+    #if os(macOS)
+    let field = NativeTextLabel(labelWithString: full)
+    field.setAccessibilityLabel("Full site name")
+    #else
+    let field = UILabel()
+    field.text = full
+    field.accessibilityLabel = "Full site name"
+    #endif
+    host.kinds[id] = 2
+    host.views[id] = field
+    defer {
+      host.views.removeValue(forKey: id)
+      host.kinds.removeValue(forKey: id)
+      host.appearances.removeValue(forKey: id)
+    }
+    var style = EidosAppearance()
+    let tail: UInt32 = 1 << 24
+    let middle: UInt32 = tail | (1 << 31)
+    for mask in [tail, middle, middle | (1 << 26), tail, 0] {
+      style.mask = mask
+      host.applyAppearance(id, style)
+      let expected: NSLineBreakMode = mask & middle == middle ? .byTruncatingMiddle : .byTruncatingTail
+      if mask != 0 { require(field.lineBreakMode == expected) }
+      #if os(macOS)
+      require(field.maximumNumberOfLines == (mask == 0 ? 0 : 1))
+      require(field.stringValue == full && field.accessibilityLabel() == "Full site name")
+      #else
+      require(field.numberOfLines == (mask == 0 ? 0 : 1))
+      require(field.text == full && field.accessibilityLabel == "Full site name")
+      #endif
+    }
+  }
+  checkMiddleEllipsis()
   func checkGroupedCode() {
     let otp = host.views.values.compactMap { $0 as? NativeOTP }.first!
     let display = host.views.values.compactMap { $0 as? NativeOTPDisplay }.first!

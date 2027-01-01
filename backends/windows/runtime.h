@@ -41,6 +41,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     bool disabled = false, navigationBack = false, listSelected = false;
     bool selectableText = false;
     bool plainInput = false, decorativeText = false, placeholderOverride = false;
+    bool observeComposition = false;
     bool plainTabEnabled = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
@@ -126,6 +127,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   void defer(std::function<void(EidosHost &)>);
   void flush();
   void create(const EidosCommand &);
+  void cancelComposition(uint32_t);
   void remove(uint32_t);
   void apply(const EidosCommand &);
   void place(Node &);

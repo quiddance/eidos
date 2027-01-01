@@ -49,6 +49,7 @@ typedef struct {
   GtkCssProvider *css;
   char *spoken_label;
   gboolean secondary_placeholder, custom_placeholder;
+  GtkEditable *composition_delegate;
   GtkOverflow overflow;
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
@@ -341,6 +342,19 @@ static void layout(EidosHost *h) {
   }
   if (!h->settling)
     schedule(h);
+}
+// GtkText keeps preedit outside the editable buffer. A cancellation may
+// therefore clear the preedit without a corresponding "changed" signal.
+static void input_preedit(GtkText *editor, const char *text, gpointer context) {
+  Node *n = context;
+  EidosHost *h = n->host;
+  if (h->closed || h->applying || GTK_EDITABLE(editor) != n->composition_delegate ||
+      g_hash_table_lookup(h->nodes, GUINT_TO_POINTER(n->id)) != n ||
+      !gtk_widget_is_sensitive(n->widget) || !gtk_widget_is_visible(n->widget))
+    return;
+  check(h, eidos_ui_event(h->app, n->id, EIDOS_COMPOSITION,
+                          (EidosBytes){NULL, 0}, text && *text));
+  flush(h);
 }
 static void changed(GtkWidget *widget, gpointer context) {
   Node *n = context;
@@ -692,7 +706,13 @@ static void create(EidosHost *h, const EidosCommand *c) {
   case EIDOS_UI_RADIO:
   case EIDOS_UI_CHECKBOX:
   case EIDOS_UI_TOGGLE:
-    n->widget = gtk_check_button_new_with_label(value);
+    if (c->kind == EIDOS_UI_CHECKBOX && !c->text.len && c->label.len) {
+      n->widget = gtk_check_button_new();
+      gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                     GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    } else {
+      n->widget = gtk_check_button_new_with_label(value);
+    }
     gtk_check_button_set_active(GTK_CHECK_BUTTON(n->widget), c->checked);
     break;
   case EIDOS_UI_SWITCH:
@@ -788,6 +808,10 @@ static void remove_node(EidosHost *h, uint32_t id) {
   menus_remove_node(h->menus,n);
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
+  if (n->composition_delegate) {
+    g_signal_handlers_disconnect_by_data(n->composition_delegate, n);
+    g_clear_object(&n->composition_delegate);
+  }
   g_signal_handlers_disconnect_by_data(n->widget, n);
   if (n->hover || n->context_menu || n->middle_click || n->kind == EIDOS_UI_SCRIM ||
       n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
@@ -831,7 +855,8 @@ static void append_color(GString *css, const char *property, uint32_t rgba) {
                          (rgba >> 8) & 255, alpha);
 }
 static void sync_placeholder(Node *n) {
-  const char *hint = n->secondary_placeholder || n->custom_placeholder
+  const char *hint = g_object_get_data(G_OBJECT(n->widget), "eidos-explicit-placeholder");
+  if (!hint) hint = n->secondary_placeholder || n->custom_placeholder
       ? g_object_get_data(G_OBJECT(n->widget), "eidos-input-label") : NULL;
   if (g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(n->widget)), hint))
     gtk_entry_set_placeholder_text(GTK_ENTRY(n->widget), hint);
@@ -940,7 +965,9 @@ static void appearance(Node *n, const EidosAppearance *a) {
       g_string_append(css, "padding:0;");
     gtk_label_set_wrap(label, !(ellipsis || inset_free));
     gtk_label_set_single_line_mode(label, ellipsis || inset_free);
-    gtk_label_set_ellipsize(label, ellipsis ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
+    PangoEllipsizeMode mode =
+        (a->mask & (1u << 31)) ? PANGO_ELLIPSIZE_MIDDLE : PANGO_ELLIPSIZE_END;
+    gtk_label_set_ellipsize(label, ellipsis ? mode : PANGO_ELLIPSIZE_NONE);
     if ((a->mask & (1u << 20)) && !(a->mask & 2))
       gtk_widget_add_css_class(n->widget, "error");
     else
@@ -1178,6 +1205,24 @@ static void flush(EidosHost *h) {
           scroll->reveal_target = n->id;
         continue;
       }
+      if (c->op == EIDOS_OBSERVE_COMPOSITION) {
+        if (!n->composition_delegate) {
+          GtkEditable *delegate = GTK_EDITABLE(n->widget);
+          while (delegate && !GTK_IS_TEXT(delegate))
+            delegate = gtk_editable_get_delegate(delegate);
+          if (delegate) {
+            n->composition_delegate = g_object_ref(delegate);
+            g_signal_connect(delegate, "preedit-changed", G_CALLBACK(input_preedit), n);
+          }
+        }
+        continue;
+      }
+      if (c->op == EIDOS_INPUT_PLACEHOLDER) {
+        g_object_set_data_full(G_OBJECT(n->widget), "eidos-explicit-placeholder",
+                               c->text.len ? text(c->text) : g_strdup(""), g_free);
+        sync_placeholder(n);
+        continue;
+      }
       if (c->op == EIDOS_SET_PLACEHOLDER_COLOR) {
         placeholder_color(n, c->checked, c->index);
         continue;
@@ -1196,9 +1241,14 @@ static void flush(EidosHost *h) {
       if (c->op == EIDOS_SET_TEXT_LABEL) {
         g_free(n->spoken_label);
         n->spoken_label = c->text.len ? text(c->text) : NULL;
-        gtk_accessible_update_property(
-            GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
-            n->spoken_label ? n->spoken_label : gtk_label_get_text(GTK_LABEL(n->widget)), -1);
+        const char *name = n->spoken_label;
+        if (!name && GTK_IS_LABEL(n->widget))
+          name = gtk_label_get_text(GTK_LABEL(n->widget));
+        if (name)
+          gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                         GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+        else
+          gtk_accessible_reset_property(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_PROPERTY_LABEL);
         continue;
       }
       if (c->op == EIDOS_SET_AUTOMATION_ID) {
@@ -1411,6 +1461,8 @@ static void flush(EidosHost *h) {
         case EIDOS_UI_INPUT:
         case EIDOS_UI_SECURE_INPUT:
         case EIDOS_UI_OTP_INPUT:
+          if (n->composition_delegate && focus_composing(GTK_WIDGET(n->composition_delegate)))
+            break;
           if (!g_str_equal(gtk_editable_get_text(GTK_EDITABLE(n->widget)),
                            value))
             gtk_editable_set_text(GTK_EDITABLE(n->widget), value);

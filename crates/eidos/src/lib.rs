@@ -51,6 +51,7 @@ mod windows;
 pub use windows::*;
 mod shortcuts;
 pub use shortcuts::*;
+mod composition;
 mod focus;
 pub use focus::*;
 mod environment;
@@ -382,6 +383,7 @@ struct Inner {
     theme_scheme: Signal<Option<ColorScheme>>,
     environment: Signal<Option<Environment>>,
     windows_palette: Signal<Option<WindowsPalette>>,
+    composition: BTreeMap<u32, Signal<bool>>,
     focus: focus::State,
     shortcuts: shortcuts::State,
     menus: menus::State,
@@ -453,6 +455,7 @@ impl Inner {
         }
         if let Some(node) = self.nodes.remove(&id) {
             self.focus.remove(id, &self.nodes, focus_changes);
+            focus_changes.extend(self.composition.remove(&id));
             self.interactions.remove(id, &mut self.pending);
             self.menus
                 .remove_container(id, &mut self.pending, menu_retirements);
@@ -688,6 +691,7 @@ impl Ui {
             environment: signal(None),
             windows_palette: signal(None),
             theme_scheme: signal(None),
+            composition: BTreeMap::new(),
             focus: focus::State::default(),
             shortcuts: shortcuts::State::default(),
             menus: menus::State::default(),
@@ -784,7 +788,7 @@ impl Ui {
         let id = inner.next;
         assert!(id < i32::MAX as u32, "native node IDs exhausted");
         inner.next += 1;
-        let appearance = style.appearance();
+        let appearance = style.appearance_for(kind);
         let layout_kind = match kind {
             1 | CONTENT_BUTTON => Layout::Row,
             10 => Layout::Stack,
@@ -1423,11 +1427,11 @@ impl Element {
         let id = self.id;
         let effect = effect(move || {
             let style = read();
-            let appearance = style.appearance();
             if let Some(inner) = weak.upgrade() {
                 let mut inner = inner.borrow_mut();
                 if let Some(node) = inner.nodes.get(&id) {
                     let (layout, kind, old) = (node.layout, node.kind, node.appearance);
+                    let appearance = style.appearance_for(kind);
                     let mut layout_style =
                         style.for_node(&inner, kind, node.layout_kind, node.parent);
                     if node.hidden {
@@ -1490,6 +1494,7 @@ impl Element {
                             | (1 << 12)
                             | (1 << 21)
                             | (1 << 24)
+                            | if kind == 2 { 1 << 31 } else { 0 }
                             | (1 << 25)
                             | (1 << 26)
                             | (1 << 14)
@@ -1519,7 +1524,19 @@ impl Element {
                             font_family: style.font_family,
                             ..OwnedCommand::default()
                         });
-                        if let Some(enabled) = step_enabled {
+                        if appearance.mask & 128 != 0
+                            && appearance.enabled == 0
+                            && !inner.composition.is_empty()
+                        {
+                            let changes = composition::cancel_blocked(&mut inner);
+                            drop(inner);
+                            for (state, next) in changes {
+                                state.set(next);
+                            }
+                            if let Some(enabled) = step_enabled {
+                                enabled.set(false);
+                            }
+                        } else if let Some(enabled) = step_enabled {
                             drop(inner);
                             enabled.set(appearance.enabled != 0);
                         }
@@ -1772,6 +1789,9 @@ pub unsafe extern "C" fn eidos_ui_event(
             }
             return Ok(());
         }
+        if kind == 14 {
+            return composition::event(ui, id, text, checked);
+        }
         if matches!(kind, 8..=11) {
             return suggestions::event(ui, id, kind, text, checked);
         }
@@ -1830,35 +1850,51 @@ pub unsafe extern "C" fn eidos_ui_event(
                         if checked > 2 {
                             return Err("invalid edit phase".into());
                         }
-                        {
+                        let observed = {
                             let mut inner = ui.inner.borrow_mut();
+                            let observed = inner.composition.get(&id).cloned();
                             if checked == 1 {
                                 inner.focus.composing.insert(id);
                                 inner.focus.selection = None;
-                            } else {
-                                inner.focus.composing.remove(&id);
+                            } else if !inner.focus.composing.remove(&id)
+                                && checked == 2
+                                && observed.is_some()
+                            {
+                                return Ok(());
                             }
-                        }
-                        if let Some(observer) = committed {
-                            let notify = {
-                                let mut edit = observer.borrow_mut();
-                                if checked == 1 {
-                                    edit.before.get_or_insert_with(|| value.get());
-                                    false
-                                } else if let Some(before) = edit.before.take() {
-                                    before != text
-                                } else if checked == 2 {
-                                    return Ok(());
-                                } else {
-                                    value.with(|old| old != text)
+                            observed
+                        };
+                        let publish = || -> Result<(), String> {
+                            if let Some(state) = &observed {
+                                state.set(checked == 1);
+                            }
+                            if let Some(observer) = committed {
+                                let notify = {
+                                    let mut edit = observer.borrow_mut();
+                                    if checked == 1 {
+                                        edit.before.get_or_insert_with(|| value.get());
+                                        false
+                                    } else if let Some(before) = edit.before.take() {
+                                        before != text
+                                    } else if checked == 2 {
+                                        return Ok(());
+                                    } else {
+                                        value.with(|old| old != text)
+                                    }
+                                };
+                                value.set(text.into());
+                                if notify && ui.inner.borrow().nodes.contains_key(&id) {
+                                    (observer.borrow_mut().callback)(text.to_owned());
                                 }
-                            };
-                            value.set(text.into());
-                            if notify && ui.inner.borrow().nodes.contains_key(&id) {
-                                (observer.borrow_mut().callback)(text.to_owned());
+                            } else if checked != 2 || observed.is_some() {
+                                value.set(text.into());
                             }
-                        } else if checked != 2 {
-                            value.set(text.into());
+                            Ok(())
+                        };
+                        if observed.is_some() {
+                            batch(publish)?;
+                        } else {
+                            publish()?;
                         }
                     }
                     _ => unreachable!(),
@@ -1877,7 +1913,8 @@ pub unsafe extern "C" fn eidos_ui_event(
                 3,
             ) if text.len == 0 && checked <= 15 => {
                 if committed.is_some_and(|edit| edit.borrow().before.is_some())
-                    || (suggestions.is_some() && ui.inner.borrow().focus.composing.contains(&id))
+                    || ((suggestions.is_some() || ui.inner.borrow().composition.contains_key(&id))
+                        && ui.inner.borrow().focus.composing.contains(&id))
                 {
                     return Ok(());
                 }
@@ -2269,6 +2306,7 @@ macro_rules! style {
     (@assign $style:ident,macos_inherit_selection_foreground,$value:expr) => {$style.macos_inherit_selection_foreground=$value};
     (@assign $style:ident,macos_select_all_on_submit,$value:expr) => {$style.macos_select_all_on_submit=$value};
     (@assign $style:ident,inset_free_text,$value:expr) => {$style.inset_free_text=$value};
+    (@assign $style:ident,middle_ellipsis,$value:expr) => {$style.middle_ellipsis=$value};
     (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
     (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};
     (@assign $style:ident,secondary_placeholder,$value:expr) => {$style.secondary_placeholder=$value};
