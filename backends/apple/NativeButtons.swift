@@ -18,7 +18,31 @@ private final class ButtonContent: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func accessibilityChildren() -> [Any]? { [] }
 }
-typealias NativeSymbol = NSImageView
+final class NativeSymbolCell: NSImageCell {
+  override func accessibilityValue() -> Any? {
+    (controlView as? NativeSymbol)?.spokenValue ?? super.accessibilityValue()
+  }
+}
+
+class NativeSymbol: NSImageView {
+  override class var cellClass: AnyClass? { get { NativeSymbolCell.self } set {} }
+  var spokenValue: String?
+  override func accessibilityValue() -> Any? { spokenValue ?? super.accessibilityValue() }
+  override var acceptsFirstResponder: Bool { false }
+}
+
+// Decorative symbols need no spoken value. Keep AppKit's native image-cell drawing.
+private final class DecorativeSymbol: NativeSymbol {
+  override class var cellClass: AnyClass? { get { NSImageCell.self } set {} }
+}
+
+private func hideDecorativeSymbol(_ view: NSImageView) {
+  // AppKit may expose the image cell directly in the window's AX children.
+  view.setAccessibilityElement(false)
+  view.setAccessibilityChildren([])
+  view.cell?.setAccessibilityElement(false)
+  view.refusesFirstResponder = true
+}
 #else
 import UIKit
 typealias NativeSymbol = UIImageView
@@ -47,16 +71,28 @@ func nativeSymbolName(_ name: String) -> String {
   return symbol
 }
 
-func makeSymbol(_ name: String, label: String) -> NativeSymbol {
-  let symbol = nativeSymbolName(name)
+func makeSymbol(_ name: String, label: String, registry: EidosNativeRegistry? = nil) -> NativeSymbol {
+  let parts = name.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+  let symbol = nativeSymbolName(String(parts[0]))
+  let key = parts.count == 2 ? String(parts[1]) : ""
+  let template = registry?.templateImages[key]
+  if parts[0] == "required", template == nil {
+    preconditionFailure("Missing required template image: \(key)")
+  }
   #if os(macOS)
-    let view = NSImageView()
-    view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
+    let view = label.isEmpty ? DecorativeSymbol() : NativeSymbol()
+    view.image = template ?? NSImage(
+      systemSymbolName: symbol, accessibilityDescription: label.isEmpty ? nil : label)
     view.imageScaling = .scaleProportionallyUpOrDown
-    view.setAccessibilityElement(!label.isEmpty)
-    if !label.isEmpty { view.setAccessibilityLabel(label) }
+    if label.isEmpty {
+      hideDecorativeSymbol(view)
+    } else {
+      view.setAccessibilityElement(true)
+      view.setAccessibilityLabel(label)
+      view.cell?.setAccessibilityLabel(label)
+    }
   #else
-    let view = UIImageView(image: UIImage(systemName: symbol))
+    let view = UIImageView(image: template ?? UIImage(systemName: symbol))
     view.contentMode = .scaleAspectFit
     view.isAccessibilityElement = !label.isEmpty
     view.accessibilityLabel = label.isEmpty ? nil : label
@@ -106,8 +142,16 @@ extension EidosHost {
   func attachDecoration(_ id: UInt32, parent: UInt32) {
     guard let owner = kinds[parent] == 15 ? parent : decorationOwners[parent] else { return }
     decorationOwners[id] = owner
+    if kinds[id] == 2 { hideDecorativeText(id) }
     #if os(macOS)
-      views[id]?.setAccessibilityElement(false)
+      if let image = views[id] as? NativeImageView {
+        image.buttonDecoration = true
+        hideDecorativeSymbol(image)
+      } else if kinds[id] == 16, let symbol = views[id] as? NSImageView {
+        hideDecorativeSymbol(symbol)
+      } else {
+        views[id]?.setAccessibilityElement(false)
+      }
       if let content = (views[owner] as? NativeButton)?.decoration as? ButtonContent,
         content.updateForeground == nil {
         content.updateForeground = { [weak self] in
@@ -123,7 +167,11 @@ extension EidosHost {
   }
 
   func inheritForeground(_ id: UInt32, from owner: UInt32) {
-    guard (appearances[id]?.mask ?? 0) & 2 == 0 else { return }
+    let childMask = appearances[id]?.mask ?? 0
+    guard childMask & (2 | (1 << 22)) == 0 else { return }
+    #if os(macOS)
+      guard childMask & (1 << 29) == 0 else { return }
+    #endif
     let mask = appearances[owner]?.mask ?? 0
     let prominent = mask & (1 << 15) != 0 && mask & 53 == 0
     let destructive = mask & (1 << 17) != 0

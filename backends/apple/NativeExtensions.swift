@@ -46,7 +46,29 @@ public final class EidosNativeRegistry {
   public typealias Factory = (String, Data, @escaping (Data) -> Void, @escaping () -> Void) ->
     EidosNativeComponent
   private var factories: [String: [UInt32: Factory]] = [:]
+  #if os(macOS)
+    private(set) var templateImages: [String: NSImage] = [:]
+    public func registerTemplateImage(_ key: String, image: NSImage) {
+      precondition(Thread.isMainThread)
+      precondition(!key.isEmpty && templateImages[key] == nil, "Invalid or duplicate template image key")
+      let template = image.copy() as! NSImage
+      template.isTemplate = true
+      template.accessibilityDescription = nil
+      templateImages[key] = template
+    }
+  #else
+    private(set) var templateImages: [String: UIImage] = [:]
+    public func registerTemplateImage(_ key: String, image: UIImage) {
+      precondition(Thread.isMainThread)
+      precondition(!key.isEmpty && templateImages[key] == nil, "Invalid or duplicate template image key")
+      templateImages[key] = image.withRenderingMode(.alwaysTemplate)
+    }
+  #endif
   public init() {}
+  public func hasTemplateImage(_ key: String) -> Bool {
+    precondition(Thread.isMainThread)
+    return templateImages[key] != nil
+  }
   public func register(_ name: String, version: UInt32, factory: @escaping Factory) {
     precondition(Thread.isMainThread)
     precondition(factories[name]?[version] == nil, "Duplicate native extension registration")

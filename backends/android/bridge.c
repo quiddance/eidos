@@ -100,7 +100,7 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
   jmethodID image_register = (*env)->GetMethodID(env, cls, "imageRegister", "(I[B)V");
   jmethodID image_release = (*env)->GetMethodID(env, cls, "imageRelease", "(I)V");
   if (!image_prepare || !image_register || !image_release) return 0;
-  jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(II)V");
+  jmethodID focus_command = (*env)->GetMethodID(env, cls, "focusCommand", "(III)V");
   if (!focus_command) return 0;
   jmethodID shortcut_command = (*env)->GetMethodID(env, cls, "shortcutCommand", "(IIII[B[B)V");
   if (!shortcut_command) return 0;
@@ -146,8 +146,8 @@ JNIEXPORT jint JNICALL Java_dev_eidos_EidosViewHost_updates(JNIEnv *env,
       if ((*env)->ExceptionCheck(env)) return 0;
       continue;
     }
-    if (c->op == 13 || c->op == 14) {
-      (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id);
+    if (c->op == 13 || c->op == 14 || c->op == EIDOS_CANCEL_PENDING_FOCUS) {
+      (*env)->CallVoidMethod(env, self, focus_command, (jint)c->op, (jint)c->id, (jint)c->index);
       if ((*env)->ExceptionCheck(env)) return 0;
       continue;
     }
@@ -362,6 +362,17 @@ JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_invalidateMeasurements(
     JNIEnv *env, jobject self, jlong value) {
   (void)self;
   check(env, app(value), eidos_ui_invalidate_measurements(app(value)));
+}
+JNIEXPORT void JNICALL Java_dev_eidos_EidosViewHost_readHorizontalOverflow(
+    JNIEnv *env, jobject self, jlong value, jfloatArray edges) {
+  (void)self;
+  EidosHorizontalOverflow overflow;
+  if (!eidos_ui_horizontal_overflow(app(value), &overflow)) {
+    check(env, app(value), 0);
+    return;
+  }
+  jfloat values[] = {overflow.left, overflow.right};
+  (*env)->SetFloatArrayRegion(env, edges, 0, 2, values);
 }
 JNIEXPORT jfloat JNICALL Java_dev_eidos_EidosViewHost_layout(
     JNIEnv *env, jobject self, jlong value, jfloat width, jfloat height) {

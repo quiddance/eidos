@@ -17,6 +17,8 @@ void eidos_host_set_callbacks(EidosHost *host, EidosHostIntent intent,
                               EidosHostPreferredSize preferred, void *context);
 int eidos_host_update_snapshot(EidosHost *host, EidosBytes payload);
 EidosUiSize eidos_host_size_that_fits(EidosHost *host, float width);
+/* Returns {-1, -1} if the host or its last layout is unavailable. */
+EidosHorizontalOverflow eidos_host_horizontal_overflow(EidosHost *host);
 void eidos_host_use_fixed_viewport(EidosHost *host);
 /* Returns 0 on Closing failure after unconditional cleanup. */
 int eidos_host_destroy(EidosHost *host);

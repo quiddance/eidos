@@ -47,10 +47,13 @@ typedef struct {
   EidosFrame frame;
   EidosHost *host;
   GtkCssProvider *css;
+  char *spoken_label;
+  gboolean secondary_placeholder, custom_placeholder;
   GtkOverflow overflow;
   GtkAlign button_alignment;
   GtkWidget *caption, *disclosure;
   guint navigation_keys;
+  uint32_t reveal_target;
   gboolean observes_button, navigation_back, context_menu, blocked, disabled;
   guint overlay_event, overlay_action;
   struct OverlaySurface *surface;
@@ -197,6 +200,9 @@ static EidosUiSize measure(void *context, uint32_t id, float width,
                        width < 0 ? -1 : MAX((int)width, minimum), &minimum, &v,
                        NULL, NULL);
   }
+  if (node->kind == EIDOS_UI_TEXT && width >= 0 &&
+      gtk_label_get_single_line_mode(GTK_LABEL(widget)))
+    return (EidosUiSize){MIN(width, w), v};
   return (EidosUiSize){w, v};
 }
 static void schedule(EidosHost *h);
@@ -244,6 +250,20 @@ static void schedule_callbacks(EidosHost *h) {
     h->callback_source = g_source_attach(source, h->wake->context);
     g_source_unref(source);
   }
+}
+static void reveal_target(Node *scroll) {
+  Node *target = g_hash_table_lookup(scroll->host->nodes, GUINT_TO_POINTER(scroll->reveal_target));
+  scroll->reveal_target = 0;
+  if (!target || !gtk_widget_is_ancestor(target->widget, scroll->widget) ||
+      !gtk_widget_is_visible(target->widget) || target->frame.height <= 0)
+    return;
+  GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll->widget));
+  double page = gtk_adjustment_get_page_size(a);
+  if (page <= 0)
+    return;
+  double top = target->frame.y - scroll->frame.y;
+  double end = top + target->frame.height - page;
+  gtk_adjustment_set_value(a, CLAMP(gtk_adjustment_get_value(a), MIN(top, end), MAX(top, end)));
 }
 static void layout(EidosHost *h) {
   EidosFrames frames = {0};
@@ -295,11 +315,13 @@ static void layout(EidosHost *h) {
     native_place(n->widget, assigned->x, assigned->y, (int)r->width,
                  (int)r->height);
   }
+  gboolean reveal = FALSE;
   GHashTableIter it;
   gpointer item;
   g_hash_table_iter_init(&it, h->nodes);
   while (g_hash_table_iter_next(&it, NULL, &item)) {
     Node *n = item;
+    reveal |= n->reveal_target != 0;
     if (n->kind == EIDOS_UI_VIRTUAL_LIST)
       virtual_sync(n);
   }
@@ -307,6 +329,14 @@ static void layout(EidosHost *h) {
   if (h->tree)
     gtk_widget_allocate(h->tree->widget, (int)h->tree->frame.width,
                         (int)h->tree->frame.height, -1, NULL);
+  if (reveal) {
+    g_hash_table_iter_init(&it, h->nodes);
+    while (g_hash_table_iter_next(&it, NULL, &item)) {
+      Node *scroll = item;
+      if (scroll->reveal_target)
+        reveal_target(scroll);
+    }
+  }
   if (!h->settling)
     schedule(h);
 }
@@ -335,16 +365,28 @@ static void changed(GtkWidget *widget, gpointer context) {
                           checked));
   flush(h);
 }
+static void scrim_released(GtkGestureClick *gesture, int count, double x,
+                           double y, gpointer data) {
+  (void)count;
+  GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  if (gtk_widget_get_mapped(widget) && gtk_widget_is_sensitive(widget) &&
+      gtk_widget_contains(widget, x, y))
+    changed(widget, data);
+}
 static void switch_changed(GObject *object, GParamSpec *property, gpointer data) {
   (void)property;
   changed(GTK_WIDGET(object), data);
 }
+static uint32_t modifiers(GdkModifierType value);
 static void submitted(GtkWidget *widget, gpointer data) {
   Node *n = data;
   EidosHost *h = n->host;
   if (h->applying || !gtk_widget_is_sensitive(widget))
     return;
-  check(h, eidos_ui_event(h->app, n->id, EIDOS_SUBMIT, (EidosBytes){0}, 0));
+  GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(widget));
+  GdkDevice *keyboard = seat ? gdk_seat_get_keyboard(seat) : NULL;
+  uint8_t bits = keyboard ? modifiers(gdk_device_get_modifier_state(keyboard)) : 0;
+  check(h, eidos_ui_event(h->app, n->id, EIDOS_SUBMIT, (EidosBytes){0}, bits));
   flush(h);
 }
 static void canvas_draw(GtkDrawingArea *area, cairo_t *cr, int width,
@@ -459,18 +501,24 @@ static GtkWidget *action_button(Node *n, guint role, const char *value) {
   gtk_button_set_child(GTK_BUTTON(button), row);
   return button;
 }
-static void update_overshoot(GtkSettings *settings, GParamSpec *property,
-                             GtkCssProvider *provider) {
-  (void)property;
+static char *current_theme_name(GtkSettings *settings) {
   const char *theme = g_getenv("GTK_THEME");
   g_autofree char *name = NULL;
   if (!theme || !*theme) {
     g_object_get(settings, "gtk-theme-name", &name, NULL);
     theme = name ? name : "";
   }
-  g_autofree char *base = g_ascii_strdown(theme, -1);
-  gboolean contrast = strstr(base, "highcontrast") || strstr(base, "high-contrast") ||
-                      strstr(base, "-hc") || strstr(base, ":hc");
+  return g_ascii_strdown(theme, -1);
+}
+static gboolean high_contrast_theme(const char *base) {
+  return strstr(base, "highcontrast") || strstr(base, "high-contrast") ||
+         strstr(base, "-hc") || strstr(base, ":hc");
+}
+static void update_overshoot(GtkSettings *settings, GParamSpec *property,
+                             GtkCssProvider *provider) {
+  (void)property;
+  g_autofree char *base = current_theme_name(settings);
+  gboolean contrast = high_contrast_theme(base);
   base[strcspn(base, "-:")] = '\0';
   gboolean supported = !contrast && (g_str_equal(base, "yaru") ||
                                       g_str_equal(base, "adwaita") ||
@@ -548,9 +596,15 @@ static void create(EidosHost *h, const EidosCommand *c) {
     appearance(n, &(EidosAppearance){0});
     break;
   case EIDOS_UI_TEXT:
-    n->widget = gtk_label_new(value);
+    // GTK roles must be set before the accessibility context is realized.
+    n->widget = c->index >= 1 && c->index <= 6
+        ? g_object_new(GTK_TYPE_LABEL, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING,
+                       "label", value, NULL)
+        : gtk_label_new(value);
     gtk_label_set_xalign(GTK_LABEL(n->widget), 0.f);
     gtk_label_set_wrap(GTK_LABEL(n->widget), TRUE);
+    if (c->checked)
+      gtk_label_set_selectable(GTK_LABEL(n->widget), TRUE);
     break;
   case EIDOS_UI_ICON:
     n->widget = gtk_image_new_from_icon_name(symbolic_icon(value));
@@ -560,6 +614,15 @@ static void create(EidosHost *h, const EidosCommand *c) {
     else
       g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
     break;
+  case EIDOS_UI_SCRIM: {
+    n->widget = g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role",
+                             GTK_ACCESSIBLE_ROLE_NONE, NULL);
+    gtk_widget_set_focusable(n->widget, FALSE);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "released", G_CALLBACK(scrim_released), n);
+    gtk_widget_add_controller(n->widget, GTK_EVENT_CONTROLLER(click));
+    break;
+  }
   case EIDOS_UI_CONTENT_BUTTON:
     n->widget = gtk_button_new();
     n->document = native_fixed_new();
@@ -597,6 +660,8 @@ static void create(EidosHost *h, const EidosCommand *c) {
       gtk_entry_set_input_purpose(GTK_ENTRY(n->widget), c->index ? GTK_INPUT_PURPOSE_NUMBER : GTK_INPUT_PURPOSE_DIGITS);
     if (c->kind == EIDOS_UI_SEARCH_FIELD)
       g_object_set(n->widget, "placeholder-text", label, NULL);
+    if (c->kind == EIDOS_UI_INPUT)
+      g_object_set_data_full(G_OBJECT(n->widget), "eidos-input-label", g_strdup(label), g_free);
     gtk_editable_set_text(GTK_EDITABLE(n->widget), value);
     if (c->kind == EIDOS_UI_OTP_INPUT)
       gtk_editable_set_position(GTK_EDITABLE(n->widget), -1);
@@ -703,7 +768,8 @@ static void remove_node(EidosHost *h, uint32_t id) {
   shortcuts_remove_node(h->shortcuts, id);
   g_object_set_data(G_OBJECT(n->widget), "eidos-focus-owner", NULL);
   g_signal_handlers_disconnect_by_data(n->widget, n);
-  if (n->context_menu || n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
+  if (n->context_menu || n->kind == EIDOS_UI_SCRIM ||
+      n->kind == EIDOS_UI_CANVAS || n->kind == EIDOS_UI_VIRTUAL_LIST) {
     GListModel *controllers = gtk_widget_observe_controllers(n->widget);
     for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
       GObject *controller = g_list_model_get_item(controllers, i);
@@ -743,6 +809,58 @@ static void append_color(GString *css, const char *property, uint32_t rgba) {
                          (rgba >> 24) & 255, (rgba >> 16) & 255,
                          (rgba >> 8) & 255, alpha);
 }
+static void sync_placeholder(Node *n) {
+  const char *hint = n->secondary_placeholder || n->custom_placeholder
+      ? g_object_get_data(G_OBJECT(n->widget), "eidos-input-label") : NULL;
+  if (g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(n->widget)), hint))
+    gtk_entry_set_placeholder_text(GTK_ENTRY(n->widget), hint);
+}
+static void placeholder_theme(GtkSettings *settings, GParamSpec *property,
+                              GtkCssProvider *provider) {
+  (void)property;
+  g_autofree char *name = current_theme_name(settings);
+  GString *css = g_string_new("placeholder {opacity:1;");
+  if (high_contrast_theme(name))
+    g_string_append(css, "color:@theme_fg_color;");
+  else
+    append_color(css, "color", GPOINTER_TO_UINT(
+        g_object_get_data(G_OBJECT(provider), "eidos-rgba")));
+  g_string_append_c(css, '}');
+  gtk_css_provider_load_from_data(provider, css->str, css->len);
+  g_string_free(css, TRUE);
+}
+static void placeholder_color(Node *n, gboolean enabled, uint32_t rgba) {
+  n->custom_placeholder = enabled;
+  if (enabled) sync_placeholder(n);
+  // Scope the provider to GtkText's placeholder child. Leave the editor,
+  // its selection and all other entries on the display untouched.
+  GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(n->widget));
+  for (GtkWidget *child = delegate ? gtk_widget_get_first_child(GTK_WIDGET(delegate)) : NULL;
+       child; child = gtk_widget_get_next_sibling(child)) {
+    if (!g_str_equal(gtk_widget_get_css_name(child), "placeholder")) continue;
+    const char *key = "eidos-placeholder-css";
+    GtkCssProvider *provider = g_object_get_data(G_OBJECT(child), key);
+    GtkStyleContext *context = gtk_widget_get_style_context(child);
+    if (enabled) {
+      GtkSettings *settings = gtk_widget_get_settings(child);
+      if (!provider) {
+        provider = gtk_css_provider_new();
+        g_object_set_data_full(G_OBJECT(child), key, provider, g_object_unref);
+        gtk_style_context_add_provider(context, GTK_STYLE_PROVIDER(provider),
+                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_signal_connect_object(settings, "notify::gtk-theme-name",
+                                G_CALLBACK(placeholder_theme), provider, 0);
+      }
+      g_object_set_data(G_OBJECT(provider), "eidos-rgba", GUINT_TO_POINTER(rgba));
+      placeholder_theme(settings, NULL, provider);
+    } else if (provider) {
+      gtk_style_context_remove_provider(context, GTK_STYLE_PROVIDER(provider));
+      g_object_set_data(G_OBJECT(child), key, NULL);
+    }
+    break;
+  }
+  if (!enabled) sync_placeholder(n);
+}
 static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
   if (GTK_IS_LABEL(widget))
     gtk_label_set_attributes(GTK_LABEL(widget), attributes);
@@ -754,6 +872,20 @@ static void font_attributes(GtkWidget *widget, PangoAttrList *attributes) {
     for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
          child = gtk_widget_get_next_sibling(child))
       font_attributes(child, attributes);
+}
+static void plain_input(GtkWidget *entry, uint32_t insets) {
+  gtk_entry_set_has_frame(GTK_ENTRY(entry), FALSE);
+  // Install below explicit appearance so later style changes keep the insets.
+  GtkCssProvider *provider = gtk_css_provider_new();
+  char *css = g_strdup_printf(
+      "entry {background:none; border:none; outline:none; box-shadow:none;"
+      " min-height:0; padding:%upx %upx;}", insets >> 16, insets & 0xffffu);
+  gtk_css_provider_load_from_data(provider, css, -1);
+  gtk_style_context_add_provider(gtk_widget_get_style_context(entry),
+                                 GTK_STYLE_PROVIDER(provider),
+                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
+  g_free(css);
+  g_object_unref(provider);
 }
 static void appearance(Node *n, const EidosAppearance *a) {
   if (!n->css) {
@@ -775,14 +907,34 @@ static void appearance(Node *n, const EidosAppearance *a) {
   }
   if (a->mask & 2)
     append_color(css, "color", a->foreground_rgba);
+  if (n->kind == EIDOS_UI_INPUT) {
+    n->secondary_placeholder = (a->mask & (1u << 25)) != 0;
+    sync_placeholder(n);
+  }
+  gboolean inset_free = n->kind == EIDOS_UI_TEXT && (a->mask & (1u << 26));
   if (n->kind == EIDOS_UI_TEXT) {
+    GtkLabel *label = GTK_LABEL(n->widget);
+    gboolean ellipsis = !!(a->mask & (1u << 24));
+    if (inset_free)
+      g_string_append(css, "padding:0;");
+    gtk_label_set_wrap(label, !(ellipsis || inset_free));
+    gtk_label_set_single_line_mode(label, ellipsis || inset_free);
+    gtk_label_set_ellipsize(label, ellipsis ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
     if ((a->mask & (1u << 20)) && !(a->mask & 2))
       gtk_widget_add_css_class(n->widget, "error");
     else
       gtk_widget_remove_css_class(n->widget, "error");
+    if ((a->mask & (1u << 22)) && !(a->mask & (2 | (1u << 20))))
+      gtk_widget_add_css_class(n->widget, "dim-label");
+    else
+      gtk_widget_remove_css_class(n->widget, "dim-label");
   }
   if (a->mask & 4)
     append_color(css, "border-color", a->border_rgba);
+  else if ((a->mask & 16) && (n->kind == EIDOS_UI_COLUMN ||
+           n->kind == EIDOS_UI_ROW || n->kind == EIDOS_UI_STACK))
+    g_string_append(css, (a->mask & (1u << 23))
+        ? "border-color:@theme_selected_bg_color;" : "border-color:transparent;");
   if (a->mask & 8)
     append_number(css, "font-size", a->font_size, "px");
   char *family = a->mask & 1024
@@ -833,8 +985,11 @@ static void appearance(Node *n, const EidosAppearance *a) {
       n->kind == EIDOS_UI_SEARCH_FIELD || n->kind == EIDOS_UI_NUMBER_FIELD ||
       n->kind == EIDOS_UI_BADGE || n->kind == EIDOS_UI_SECURE_INPUT) {
     PangoAttrList *attributes = NULL;
-    if (a->mask & (8 | 1024 | 2048 | 4096))
+    gboolean tabular = n->kind == EIDOS_UI_TEXT && (a->mask & (1u << 21));
+    if (tabular || (a->mask & (8 | 1024 | 2048 | 4096)))
       attributes = pango_attr_list_new();
+    if (tabular)
+      pango_attr_list_insert(attributes, pango_attr_font_features_new("tnum=1"));
     if (family)
       pango_attr_list_insert(attributes, pango_attr_family_new(family));
     if (a->mask & 2048)
@@ -856,7 +1011,7 @@ static void appearance(Node *n, const EidosAppearance *a) {
   n->disabled = (a->mask & 128) && !a->enabled;
   gtk_widget_set_sensitive(n->widget, !n->disabled && !n->blocked);
   gtk_widget_set_overflow(n->widget,
-                          a->mask & 32 ? GTK_OVERFLOW_HIDDEN : n->overflow);
+                          (a->mask & 32) || inset_free ? GTK_OVERFLOW_HIDDEN : n->overflow);
 }
 static void node_free(gpointer pointer) {
   Node *n = pointer;
@@ -869,6 +1024,7 @@ static void node_free(gpointer pointer) {
     g_free(n->extension_context);
   }
   drawing_clear(&n->drawing);
+  g_free(n->spoken_label);
   g_clear_object(&n->css);
   g_free(n);
 }
@@ -958,6 +1114,11 @@ static void flush(EidosHost *h) {
         if (!h->shortcuts) h->shortcuts = shortcuts_create(h);
         shortcuts_command(h->shortcuts, c); continue;
       }
+      if (c->op == EIDOS_CANCEL_PENDING_FOCUS) {
+        if (h->focus && h->focus->request == c->id)
+          h->focus->request = 0;
+        continue;
+      }
       if (c->op == EIDOS_REQUEST_FOCUS || c->op == EIDOS_OBSERVE_FOCUS) {
         if (!h->focus) h->focus = focus_create(h);
         focus_command(h->focus, c);
@@ -980,9 +1141,45 @@ static void flush(EidosHost *h) {
         continue;
       }
       Node *n = lookup(h, c->id);
+      if (c->op == EIDOS_SCROLL_INTO_VIEW) {
+        Node *scroll = lookup(h, c->index);
+        if (scroll->kind == EIDOS_UI_SCROLL)
+          scroll->reveal_target = n->id;
+        continue;
+      }
+      if (c->op == EIDOS_SET_PLACEHOLDER_COLOR) {
+        placeholder_color(n, c->checked, c->index);
+        continue;
+      }
+      if (c->op == EIDOS_DECORATIVE_TEXT) {
+        gtk_widget_set_focusable(n->widget, FALSE);
+        gtk_widget_set_can_target(n->widget, FALSE);
+        g_signal_connect_after(n->widget, "map", G_CALLBACK(hide_decoration), NULL);
+        hide_decoration_idle(n->widget);
+        continue;
+      }
+      if (c->op == EIDOS_PLAIN_INPUT) {
+        plain_input(n->widget, c->index);
+        continue;
+      }
+      if (c->op == EIDOS_SET_TEXT_LABEL) {
+        g_free(n->spoken_label);
+        n->spoken_label = c->text.len ? text(c->text) : NULL;
+        gtk_accessible_update_property(
+            GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            n->spoken_label ? n->spoken_label : gtk_label_get_text(GTK_LABEL(n->widget)), -1);
+        continue;
+      }
+      if (c->op == EIDOS_SET_AUTOMATION_ID) {
+        char *identifier = text(c->text);
+        gtk_widget_set_name(n->widget, identifier);
+        g_free(identifier);
+        continue;
+      }
       if (c->op == EIDOS_PRESENT_OVERLAY) { overlay_present(n, c); continue; }
       if (c->op == EIDOS_BIND_CONTEXT_MENU) { overlay_bind(n); continue; }
       if (c->op == EIDOS_SET_VISIBLE) {
+        if (!c->checked) focus_hidden(h->focus, n->widget);
         gtk_widget_set_visible(n->widget, c->checked);
         continue;
       }
@@ -1040,6 +1237,32 @@ static void flush(EidosHost *h) {
         else
           gtk_widget_unset_state_flags(n->widget, GTK_STATE_FLAG_SELECTED);
         gtk_accessible_update_state(GTK_ACCESSIBLE(n->widget), GTK_ACCESSIBLE_STATE_SELECTED, !!c->checked, -1);
+        continue;
+      }
+      if (c->op == EIDOS_CENTER_TEXT) {
+        gtk_label_set_xalign(GTK_LABEL(n->widget), 0.5f);
+        gtk_label_set_justify(GTK_LABEL(n->widget), GTK_JUSTIFY_CENTER);
+        continue;
+      }
+      if (c->op == EIDOS_SET_HEADING) {
+        GtkAccessible *target = GTK_ACCESSIBLE(n->widget);
+        if (!gtk_widget_get_realized(n->widget) &&
+            gtk_accessible_get_accessible_role(target) != GTK_ACCESSIBLE_ROLE_HEADING)
+          g_object_set(n->widget, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING, NULL);
+        gtk_accessible_update_property(target, GTK_ACCESSIBLE_PROPERTY_LEVEL, (int)c->index, -1);
+        continue;
+      }
+      if (c->op == EIDOS_SET_BUTTON_HINT || c->op == EIDOS_SET_ACCESSIBLE_DETAILS) {
+        GtkAccessible *target = GTK_ACCESSIBLE(n->widget);
+        EidosBytes description = c->op == EIDOS_SET_ACCESSIBLE_DETAILS && c->label.len
+                                     ? c->label : c->text;
+        if (description.len) {
+          char *detail = text(description);
+          gtk_accessible_update_property(target, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, detail, -1);
+          g_free(detail);
+        } else {
+          gtk_accessible_reset_property(target, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+        }
         continue;
       }
       if (c->op == EIDOS_SET_TOOLTIP) {
@@ -1121,7 +1344,13 @@ static void flush(EidosHost *h) {
         switch (n->kind) {
         case EIDOS_UI_BADGE:
         case EIDOS_UI_TEXT:
-          gtk_label_set_text(GTK_LABEL(n->widget), value);
+          // Resetting a selectable label's text can clear its native selection.
+          if (!gtk_label_get_selectable(GTK_LABEL(n->widget)) ||
+              !g_str_equal(gtk_label_get_text(GTK_LABEL(n->widget)), value))
+            gtk_label_set_text(GTK_LABEL(n->widget), value);
+          if (n->spoken_label)
+            gtk_accessible_update_property(GTK_ACCESSIBLE(n->widget),
+                                           GTK_ACCESSIBLE_PROPERTY_LABEL, n->spoken_label, -1);
           break;
         case EIDOS_UI_BUTTON:
           if (n->caption) {
@@ -1498,6 +1727,14 @@ EidosUiSize eidos_host_size_that_fits(EidosHost *h, float width) {
   h->proposed_width = width;
   flush(h);
   return h->preferred;
+}
+EidosHorizontalOverflow eidos_host_horizontal_overflow(EidosHost *h) {
+  g_assert(h->owner == g_thread_self());
+  EidosHorizontalOverflow overflow;
+  if (h->closed || h->applying || h->settling ||
+      !eidos_ui_horizontal_overflow(h->app, &overflow))
+    return (EidosHorizontalOverflow){-1, -1};
+  return overflow;
 }
 void eidos_host_use_fixed_viewport(EidosHost *h) {
   g_assert(h->owner == g_thread_self());

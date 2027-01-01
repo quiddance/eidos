@@ -3,6 +3,8 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) selection: Option<u32>,
+    pub(super) composing: BTreeSet<u32>,
     current: [u32; 2],
     observers: BTreeMap<u32, Signal<bool>>,
     observing: bool,
@@ -10,6 +12,10 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn remove(&mut self, id: u32, changes: &mut Vec<Signal<bool>>) {
+        self.composing.remove(&id);
+        if self.selection == Some(id) {
+            self.selection = None;
+        }
         let focused = id != 0 && self.current.contains(&id);
         for owner in &mut self.current {
             if *owner == id {
@@ -58,16 +64,62 @@ impl Element {
             || self.id == 0
             || inner.blocked(self.id)
             || inner.nodes.get(&self.id).is_none_or(|node| {
-                node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+                node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE | SCRIM)
             })
         {
             return;
         }
+        inner.focus.selection = None;
         inner.pending.push(OwnedCommand {
             op: 13,
             id: self.id,
             ..Default::default()
         });
+    }
+
+    /// Cancels earlier pending focus and select-all requests for this element.
+    /// Current focus and text composition are unchanged. When a retained view
+    /// starts representing a different item, call this before requesting focus
+    /// for the replacement, even within the same batch.
+    pub fn cancel_pending_focus(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.focus.closed
+            || inner.dispatcher.is_closing()
+            || self.id == 0
+            || !inner.nodes.contains_key(&self.id)
+        {
+            return;
+        }
+        if inner.focus.selection == Some(self.id) {
+            inner.focus.selection = None;
+        }
+        inner.pending.push(OwnedCommand {
+            op: 65,
+            id: self.id,
+            ..Default::default()
+        });
+    }
+
+    /// Focus an input or search field and select its entire contents, even
+    /// when already focused. Requests during composition are ignored.
+    pub fn focus_and_select_all(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if !inner.focus.closed
+            && !inner.dispatcher.is_closing()
+            && inner.focus.composing.is_empty()
+            && inner
+                .nodes
+                .get(&self.id)
+                .is_some_and(|n| matches!(n.kind, 4 | 17))
+        {
+            inner.focus.selection = Some(self.id);
+        }
     }
 
     /// True when this control or its internal editor owns native input or
@@ -79,7 +131,7 @@ impl Element {
                 || inner.dispatcher.is_closing()
                 || self.id == 0
                 || inner.nodes.get(&self.id).is_none_or(|node| {
-                    node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE)
+                    node.decorative || matches!(node.kind, OTP_DISPLAY | ICON | BADGE | SCRIM)
                 })
             {
                 return None;
@@ -104,6 +156,50 @@ impl Element {
         });
         memo(move || observed.as_ref().is_some_and(Signal::get))
     }
+}
+
+// Resolve after reactive effects so a single snapshot can reveal and select a field.
+pub(super) fn flush_selection(inner: &mut Inner) {
+    if let Some(id) = inner.focus.selection.take() {
+        if !inner.focus.closed
+            && !inner.dispatcher.is_closing()
+            && inner.focus.composing.is_empty()
+            && interactions::enabled(inner, id)
+        {
+            inner.pending.push(OwnedCommand {
+                op: 13,
+                id,
+                index: 1,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+pub(super) fn cancel_hidden_input(inner: &mut Inner) {
+    if inner.focus.selection.is_some_and(|id| inner.hidden(id)) {
+        inner.focus.selection = None;
+    }
+    // Losing native focus can end composition during a borrowed batch.
+    // Retire that session without synthesizing a committed edit.
+    let mut composing = std::mem::take(&mut inner.focus.composing);
+    composing.retain(|owner| {
+        if !inner.hidden(*owner) {
+            return true;
+        }
+        if let Some(ControlBinding::Input {
+            committed: Some(edit),
+            ..
+        }) = inner
+            .nodes
+            .get(owner)
+            .and_then(|node| node.binding.as_ref())
+        {
+            edit.borrow_mut().before = None;
+        }
+        false
+    });
+    inner.focus.composing = composing;
 }
 
 pub(super) fn clear_hidden(inner: &mut Inner) -> Vec<(Signal<bool>, bool)> {
@@ -204,6 +300,323 @@ mod tests {
             inner: Rc::downgrade(&ui.inner),
             id,
         }
+    }
+
+    fn drain(ui: &mut Ui) -> Vec<(u32, u32, u32)> {
+        let mut out = Commands::default();
+        assert_eq!(unsafe { eidos_ui_updates(ui, &mut out) }, 1);
+        ui.inner
+            .borrow()
+            .outgoing
+            .iter()
+            .map(|c| (c.op, c.id, c.index))
+            .collect()
+    }
+
+    #[test]
+    fn cancel_pending_focus_preserves_replacement_order_on_retained_extension() {
+        struct Keyed;
+        impl NativeExtension for Keyed {
+            const NAME: &'static str = "dev.eidos.keyed";
+            const VERSION: u32 = 1;
+            type Properties = u8;
+            type Event = ();
+            fn encode(key: &u8) -> Vec<u8> {
+                vec![*key]
+            }
+            fn decode_event(_: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let mut ui = app();
+        let key = signal(1u8);
+        let read = key.clone();
+        let item = ui.native::<Keyed>("Item", move || read.get(), |_| {});
+        let id = item.id;
+        drain(&mut ui);
+        item.request_focus();
+        key.set(2);
+        item.cancel_pending_focus();
+        item.request_focus();
+        assert_eq!(
+            drain(&mut ui),
+            [(13, id, 0), (8, id, 0), (65, id, 0), (13, id, 0)]
+        );
+        batch(|| {
+            item.cancel_pending_focus();
+            key.set(3);
+            item.request_focus();
+        });
+        // The property effect runs at batch end, before native focus is applied.
+        assert_eq!(drain(&mut ui), [(65, id, 0), (13, id, 0), (8, id, 0)]);
+        assert!(drain(&mut ui).is_empty());
+    }
+
+    #[test]
+    fn cancel_pending_focus_is_scoped_and_leaves_active_editing_intact() {
+        let mut ui = app();
+        let field = ui.input("Title", signal(String::new()));
+        let peer = ui.input("Peer", signal(String::new()));
+        let focused = field.focused();
+        drain(&mut ui);
+        field.focus_and_select_all();
+        field.cancel_pending_focus();
+        assert_eq!(drain(&mut ui), [(65, field.id, 0)]);
+        peer.focus_and_select_all();
+        field.cancel_pending_focus();
+        assert_eq!(drain(&mut ui), [(65, field.id, 0), (13, peer.id, 1)]);
+        assert_eq!(send(&mut ui, field.id, 0), 1);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("語"), 1) },
+            1
+        );
+        field.cancel_pending_focus();
+        assert!(focused.get());
+        assert!(ui.inner.borrow().focus.composing.contains(&field.id));
+    }
+
+    #[test]
+    fn cancel_pending_focus_ignores_retired_and_closing_targets() {
+        let mut ui = app();
+        let mounted = signal(true);
+        let show = mounted.clone();
+        ui.show_when(
+            move || show.get(),
+            |ui| {
+                ui.button("Item", || {});
+            },
+        );
+        let item = from_id(
+            &ui,
+            ui.inspect()
+                .iter()
+                .find(|node| node.text == "Item")
+                .unwrap()
+                .id,
+        );
+        let peer = ui.input("Peer", signal(String::new()));
+        mounted.set(false);
+        drain(&mut ui);
+        item.cancel_pending_focus();
+        assert!(drain(&mut ui).is_empty());
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        peer.cancel_pending_focus();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 65));
+        drop(ui);
+        peer.cancel_pending_focus();
+    }
+
+    #[test]
+    fn scroll_into_view_coalesces_by_nearest_scroll_without_focus() {
+        let mut ui = app();
+        let outer = ui.scroll(Style::default(), |ui| {
+            ui.button("First", || {}).scroll_into_view();
+            let last = ui.button("Last", || {});
+            last.style(|| style! { enabled: false });
+            last.scroll_into_view();
+            ui.scroll(Style::default(), |ui| {
+                ui.text(|| "Nested".into()).scroll_into_view();
+            });
+            ui.virtual_list(
+                Style::default(),
+                VirtualOptions::default(),
+                VirtualSource::signal(signal(vec![1usize]), |value| *value),
+                |ui, _| {
+                    ui.button("Virtual", || {}).scroll_into_view();
+                },
+            );
+        });
+        ui.button("Outside", || {}).scroll_into_view();
+        let nodes = ui.inspect();
+        let id = |name| nodes.iter().find(|n| n.text == name).unwrap().id;
+        let nested = nodes
+            .iter()
+            .find(|n| n.kind == 6 && n.id != outer.id)
+            .unwrap()
+            .id;
+        let requests = drain(&mut ui)
+            .into_iter()
+            .filter(|c| matches!(c.0, 13 | 64))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            requests,
+            [(64, id("Last"), outer.id), (64, id("Nested"), nested)]
+        );
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+    }
+
+    #[test]
+    fn scroll_into_view_expires_on_hide_removal_or_close() {
+        let mut ui = app();
+        let mounted = signal(true);
+        let shown = signal(true);
+        let read = mounted.clone();
+        let visible = shown.clone();
+        ui.scroll(Style::default(), |ui| {
+            let group = ui.show_when(
+                move || read.get(),
+                |ui| {
+                    ui.button("Row", || {});
+                },
+            );
+            group.visible(move || visible.get());
+        });
+        let row = |ui: &Ui| {
+            from_id(
+                ui,
+                ui.inspect().iter().find(|n| n.text == "Row").unwrap().id,
+            )
+        };
+        let original = row(&ui);
+        drain(&mut ui);
+        original.scroll_into_view();
+        shown.set(false);
+        original.scroll_into_view();
+        shown.set(true);
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+        original.scroll_into_view();
+        mounted.set(false);
+        mounted.set(true);
+        original.scroll_into_view();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+        let replacement = row(&ui);
+        replacement.scroll_into_view();
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        replacement.scroll_into_view();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 64));
+    }
+
+    #[test]
+    fn selection_expires_on_hide_unmount_or_close() {
+        let mut ui = app();
+        let mounted = signal(true);
+        let shown = signal(true);
+        let read = mounted.clone();
+        let visible = shown.clone();
+        ui.show_when(
+            move || read.get(),
+            move |ui| {
+                let field = ui.input("Name", signal(String::new()));
+                let visible = visible.clone();
+                field.visible(move || visible.get());
+            },
+        );
+        let field = from_id(
+            &ui,
+            ui.inspect()
+                .into_iter()
+                .find(|n| n.label == "Name")
+                .unwrap()
+                .id,
+        );
+        drain(&mut ui);
+        field.focus_and_select_all();
+        shown.set(false);
+        shown.set(true);
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 13));
+        field.focus_and_select_all();
+        mounted.set(false);
+        mounted.set(true);
+        field.focus_and_select_all();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 13));
+        let replacement = from_id(
+            &ui,
+            ui.inspect()
+                .into_iter()
+                .find(|n| n.label == "Name")
+                .unwrap()
+                .id,
+        );
+        replacement.focus_and_select_all();
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        replacement.focus_and_select_all();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 13));
+    }
+
+    #[test]
+    fn reveal_and_reselect_resolves_after_snapshot_and_stays_local() {
+        let mut ui = app();
+        let mut other = app();
+        let shown = signal(false);
+        let field = ui.search_field("Search", signal("日本語".to_owned()));
+        let id = field.id;
+        let show = shown.clone();
+        field.visible(move || show.get());
+        let focused = field.focused();
+        ui.on_snapshot(move |_| {
+            shown.set(true);
+            field.focus_and_select_all();
+            Ok(())
+        });
+        let peer = other.input("Other", signal(String::new()));
+        drain(&mut other);
+        drain(&mut ui);
+        let reveal = |ui: &mut Ui| {
+            assert_eq!(unsafe { eidos_ui_snapshot(ui, Bytes::of("open")) }, 1);
+            drain(ui)
+        };
+        assert_eq!(reveal(&mut ui), [(36, id, 3), (13, id, 1)]);
+        assert_eq!(send(&mut ui, id, 0), 1);
+        assert!(focused.get());
+        assert_eq!(reveal(&mut ui), [(13, id, 1)]);
+        assert!(drain(&mut other).is_empty());
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, id, 1, Bytes::of("未"), 1) },
+            1
+        );
+        assert!(!reveal(&mut ui).iter().any(|c| c.0 == 13));
+        peer.focus_and_select_all();
+        assert_eq!(drain(&mut other), [(13, peer.id, 1)]);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, id, 1, Bytes::of("未完"), 0) },
+            1
+        );
+        assert!(reveal(&mut ui).contains(&(13, id, 1)));
+    }
+
+    #[test]
+    fn retained_parent_clears_focus_and_preedit_and_rejects_stale_input() {
+        let mut ui = app();
+        let shown = signal(true);
+        let mut input = None;
+        let parent = ui.column(Style::default(), |ui| {
+            input = Some(ui.input("Title", signal(String::new())));
+        });
+        let read = shown.clone();
+        parent.visible(move || read.get());
+        let field = input.unwrap();
+        let focused = field.focused();
+        field.on_committed_edit(|_| panic!("hidden edit"));
+        let submitted = signal(false);
+        let done = submitted.clone();
+        field.on_submit(move || done.set(true));
+        drain(&mut ui);
+        assert_eq!(send(&mut ui, field.id, 0), 1);
+        assert!(focused.get());
+        let edit = |ui: &mut Ui, phase| {
+            assert_eq!(
+                unsafe { eidos_ui_event(ui, field.id, 1, Bytes::of("あ"), phase) },
+                1
+            )
+        };
+        edit(&mut ui, 1);
+        drain(&mut ui);
+        shown.set(false);
+        edit(&mut ui, 0);
+        field.focus_and_select_all();
+        assert!(!focused.get());
+        assert_eq!(drain(&mut ui), [(36, parent.id, 3)]);
+        shown.set(true);
+        field.focus_and_select_all();
+        assert_eq!(drain(&mut ui), [(36, parent.id, 3), (13, field.id, 1)]);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::of(""), 0) },
+            1
+        );
+        assert!(submitted.get());
+        parent.style(|| style! { enabled:false });
+        field.focus_and_select_all();
+        assert!(!drain(&mut ui).iter().any(|c| c.0 == 13));
     }
 
     #[test]

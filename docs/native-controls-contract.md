@@ -14,6 +14,7 @@ All integers and IEEE-754 doubles use little-endian encoding, without alignment 
 | --- | --- | --- |
 | `dev.eidos.slider` | `u64 revision; f64 min, max, value, step` (40 bytes) | `u64 revision; f64 value` (16 bytes) |
 | `dev.eidos.progress` | `u32 mode; f64 fraction` (12 bytes) | No events |
+| `dev.eidos.progress-options` | `u32 mode; f64 fraction` (12 bytes) | No events |
 | `dev.eidos.choice` | `u64 revision; u32 count, selectedIndex`, then `count` items | `u64 revision; u32 index` (12 bytes) |
 
 ### Choice
@@ -28,7 +29,17 @@ User edits snap to `min + n * step` or the exact maximum. There are at most 1,04
 
 ### Progress
 
-Progress mode 0 is determinate with a finite fraction in `[0, 1]`. Mode 1 is indeterminate with fraction exactly zero. Other modes are invalid.
+The original `dev.eidos.progress` factory accepts only modes 0 and 1. Register `dev.eidos.progress-options` separately to support all five modes.
+
+| Mode | Presentation | Accessibility |
+| --- | --- | --- |
+| 0 | Measured fraction | Expose the value |
+| 1 | Indeterminate activity | Expose the activity |
+| 2 | Measured fraction | Decorative |
+| 3 | Indeterminate activity | Decorative |
+| 4 | Inactive indeterminate indicator | Decorative |
+
+Modes 0 and 2 require a finite fraction in `[0, 1]`. In the other modes the fraction field must be zero and carries no measurement. Reject all other modes. Keep mode 4 stopped across reattachment and resume. Restore the native accessible control when switching back to mode 0 or 1.
 
 ## Revision and event delivery
 

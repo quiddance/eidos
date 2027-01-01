@@ -25,6 +25,32 @@ final class NativeEnvironment implements ComponentCallbacks {
   private boolean dirty, queued, observing;
   private int[] last;
   private Api33 scaleListener;
+  private Api34 contrast;
+  private static final class Api34 implements android.app.UiModeManager.ContrastChangeListener {
+    final android.app.UiModeManager manager;
+    final WeakReference<EidosViewHost> host;
+    boolean increased;
+    Api34(Context context, WeakReference<EidosViewHost> host) {
+      this.host = host;
+      manager = context.getSystemService(android.app.UiModeManager.class);
+      if (manager != null) {
+        manager.addContrastChangeListener(context.getMainExecutor(), this);
+        increased = manager.getContrast() > 0;
+      }
+    }
+    @Override public void onContrastChanged(float value) {
+      if (increased == (value > 0)) return;
+      increased = value > 0;
+      EidosViewHost owner = host.get();
+      if (owner != null) owner.refreshSemanticColors();
+    }
+    void close() { if (manager != null) manager.removeContrastChangeListener(this); }
+  }
+  boolean increasedContrast() {
+    if (Build.VERSION.SDK_INT < 34 || context == null) return false;
+    if (contrast == null) contrast = new Api34(context, host);
+    return contrast.increased;
+  }
   private final BroadcastReceiver power = new BroadcastReceiver() {
     @Override public void onReceive(Context context, Intent intent) { refresh(); }
   };
@@ -104,6 +130,7 @@ final class NativeEnvironment implements ComponentCallbacks {
     handler.removeCallbacksAndMessages(null);
     if (previous != null) {
       previous.unregisterComponentCallbacks(this);
+      if (contrast != null) { contrast.close(); contrast = null; }
       if (Build.VERSION.SDK_INT >= 33) {
         if (scaleListener != null) ValueAnimator.unregisterDurationScaleChangeListener(scaleListener);
         scaleListener = null;

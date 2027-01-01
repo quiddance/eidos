@@ -1,5 +1,6 @@
 #pragma once
 #include "host.h"
+#include "scrim.h"
 #include <cmath>
 #include <deque>
 #include <functional>
@@ -9,6 +10,7 @@
 #include <vector>
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.h>
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace controls = xaml::Controls;
@@ -16,6 +18,7 @@ struct EidosInput;
 struct EidosServices;
 struct NativeDrawing;
 struct Environment;
+namespace eidos_suggestions { struct Binding; }
 namespace eidos_otp {
 struct Code;
 }
@@ -32,7 +35,11 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     int32_t parent = -1;
     xaml::FrameworkElement view{nullptr};
     controls::Grid decoration{nullptr};
+    xaml::ResourceDictionary placeholderResources{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
+    bool selectableText = false;
+    bool plainInput = false, decorativeText = false, placeholderOverride = false;
+    bool plainTabEnabled = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
     uint32_t overlayKind{};
@@ -45,8 +52,17 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     controls::FontIcon disclosure{nullptr};
     controls::TextBlock caption{nullptr};
     bool buttonObserved = false, buttonPending = false, buttonContent = false;
+    bool buttonFeedback = false;
+    xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
+    std::shared_ptr<ScrimPress> scrim;
+    void cancelScrim() {
+      if (!scrim) return;
+      scrim->reset();
+      view.ReleasePointerCaptures();
+    }
     std::shared_ptr<eidos_otp::Code> otp;
+    std::shared_ptr<eidos_suggestions::Binding> suggestions;
     xaml::FrameworkElement mounted() const {
       if (decoration)
         return decoration;
@@ -74,14 +90,20 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   std::vector<uint32_t> overlays;
   uint32_t modal{};
   void overlayEvent(uint32_t, uint32_t);
+  bool dispatchingTab = false;
   bool stopped = false, applying = false, pumping = false;
   bool intrinsic = false, sizePending = false, servicePending = false;
   controls::Canvas root;
+  xaml::Style secondaryTextStyle{nullptr}, focusBorderStyle{nullptr};
   controls::MenuBar bar{nullptr};
   xaml::Window window{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueue queue =
       root.DispatcherQueue();
   std::unordered_map<uint32_t, Node> nodes;
+  std::unordered_map<uint32_t, uint32_t> reveals;
+  bool revealPosted = false;
+  void cancelReveals(uint32_t);
+  void scheduleReveals();
   EidosNativeRegistry registry;
   std::shared_ptr<EidosInput> input;
   std::shared_ptr<Environment> environment;

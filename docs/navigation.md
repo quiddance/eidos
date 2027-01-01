@@ -46,6 +46,52 @@ fn message(ui: &mut Ui, open: impl FnMut() + 'static, remove: impl FnMut() + 'st
 
 The optional numeric tokens `sidebar/inset` and `sidebar/gap` control the space around and between sections. Use `sidebar/heading` to set the section title color. Rows read `list-item/gap` between children, `list-item/inset` on each side and `list-item/padding` above and below. Leave foreground and background unset for platform selection colors. For thousands of records, put rows in a [virtual list](../crates/eidos/README.md#variable-height-virtual-lists).
 
+### Keep a selected row disabled
+
+Use `selectable_row` when you need to control a row’s enabled state or layout. It gives you the same selection behavior as `list_item_content` and leaves the style binding to you. Read the list defaults and your enabled signal in the same closure. A theme change then refreshes both together.
+
+```rust
+use eidos::{Signal, Ui};
+
+fn result(ui: &mut Ui, name: Signal<String>, selected: Signal<bool>,
+          enabled: Signal<bool>, open: impl FnMut() + 'static) {
+    let title = name.clone();
+    let row = ui.selectable_row(name.get(), move || selected.get(), open, |ui| {
+        ui.text(move || title.get());
+    });
+    row.button_accessible_label(move || name.get());
+    let tokens = ui.tokens();
+    row.style(move || {
+        let mut style = tokens.list_item_style();
+        style.enabled = Some(enabled.get());
+        style
+    });
+}
+```
+
+Keep the name nonblank. Selection and availability are independent, so disabling the row leaves the selection intact. If you supply your own layout, return your complete style from the same closure. Each style binding writes a complete snapshot. Adding another binding to `list_item_content` lets a later token refresh replace your custom values.
+
+## Reveal an element in a scroll view
+
+Call `scroll_into_view()` on a mounted element to bring it into view without moving keyboard focus. For example, a button can reveal a heading while the user keeps typing in a search field.
+
+```rust
+use eidos::{style, Ui};
+
+fn sections(ui: &mut Ui) {
+    ui.scroll(style! { height: 240 }, |ui| {
+        let heading = ui.text(|| "Preferences".into());
+        heading.accessibility_heading(2);
+        // Build the rest of the section here.
+        ui.button("Back to preferences", move || heading.scroll_into_view());
+    });
+}
+```
+
+The nearest ordinary scroll view moves vertically after layout, just enough to show the target. If the target is taller than the viewport, scrolling stops when the target fills it. An outer scroll view stays in place. Only the last request for each scroll view in a batch applies.
+
+Request the reveal when the target is mounted and visible in the UI tree. For a newly built section, issue the request from its builder after creating the heading. A hidden or removed target cannot trigger a later scroll. The request runs once, so subsequent updates leave the user’s scroll position alone. For a virtual list, use `VirtualList::reveal(index)` instead.
+
 ## Tabs
 
 `tab_view` mounts a page for each key. Changing the label or moving the tab keeps its editor. Removing the key disposes its page. Change the selected key in the same signal update when you remove the selected item. With no selection, the first tab is displayed. An empty list has no page.

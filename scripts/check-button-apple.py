@@ -35,13 +35,44 @@ fn app() -> Ui {
         apple::glass: mode.get() == 0,
         enabled: mode.get() < 3
     });
+    let warning = count.clone();
+    button.button_accessible_hint(move || ["Review first", "Review again", "", ""][warning.get() as usize].into());
+    let tip = count.clone();
+    button.tooltip(move || ["Add", "Create", "Create", ""][tip.get() as usize].into());
+    let name = count.clone();
+    button.button_accessible_label(move || if name.get() == 1 { "New task" } else { "Add task" }.into());
+    let details = count.clone();
     let state = button.button_state();
-    ui.text(move || {
+    let label = ui.text(move || {
         let s = state.get();
         format!("count={} pressed={} disabled={}", count.get(), s.pressed, s.disabled)
     });
-    ui.labeled_icon(Icon::Search, "Search");
-    ui.button("Standard", || {});
+    label.accessibility_heading(2);
+    #[cfg(target_os = "macos")]
+    {
+        label.macos_swiftui_text();
+        label.center_text();
+        label.style(|| style! {inset_free_text:true, tabular_digits:true});
+    }
+    let name = details.clone();
+    label.text_accessible_label(move || format!("Status {}", name.get()));
+    label.accessible_details(|| ("Available".into(), String::new()));
+    let source = details.clone();
+    let selectable = ui.selectable_text(move || format!("Line {}\n第二 🪴", source.get()));
+    selectable.text_accessible_label(|| "Source".into());
+    selectable.style(|| style! {font_size: 15.});
+    let search = ui.labeled_icon(Icon::Search, "Search");
+    let standard = ui.button("Standard", || {});
+    for item in [&search, &standard] {
+        let detail = details.clone();
+        item.accessible_details(move || match detail.get() {
+            0 => ("Ready".into(), "More".into()),
+            1 => ("Busy".into(), String::new()),
+            _ => (String::new(), String::new()),
+        });
+        let tip = details.clone();
+        item.tooltip(move || format!("Pointer {}", tip.get()));
+    }
     ui
 }
 eidos::app!(app);

@@ -118,6 +118,30 @@ int main(void) {
   component.dispose(component.context); g_assert_true(g_source_is_destroyed(source)); g_source_unref(source);
   gtk_window_destroy(GTK_WINDOW(progressWindow));
 
+  EidosNativeFactory progress_options = builtin_control_factory("dev.eidos.progress-options", 1);
+  g_assert_nonnull(progress_options);
+  g_assert_null(builtin_control_factory("dev.eidos.progress-options", 2));
+  progress[0] = 3;
+  component = progress_options("Progress", (EidosBytes){progress, 12}, capture, invalidate, NULL);
+  activity = component.context;
+  progressWindow = gtk_window_new();
+  gtk_window_set_child(GTK_WINDOW(progressWindow), component.widget);
+  gtk_widget_set_visible(progressWindow, TRUE);
+  g_assert_nonnull(activity->pulse);
+  progress[0] = 4; component.update(component.context, (EidosBytes){progress, 12});
+  g_assert_null(activity->pulse);
+  gtk_widget_set_visible(progressWindow, FALSE);
+  gtk_widget_set_visible(progressWindow, TRUE);
+  while (activity->hide_progress) g_main_context_iteration(NULL, TRUE);
+  g_assert_null(activity->pulse);
+  gtk_test_accessible_assert_state(component.widget, GTK_ACCESSIBLE_STATE_HIDDEN, TRUE);
+  progress[0] = 2; control_put(progress + 4, UINT64_C(0x3fe0000000000000), 8);
+  component.update(component.context, (EidosBytes){progress, 12});
+  g_assert_cmpfloat(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(component.widget)), ==, .5);
+  progress[0] = 0; component.update(component.context, (EidosBytes){progress, 12});
+  g_assert_false(activity->decorative);
+  component.dispose(component.context); gtk_window_destroy(GTK_WINDOW(progressWindow));
+
   g_assert_true(eidos_host_destroy(host)); gtk_window_destroy(GTK_WINDOW(window));
   registry = eidos_native_registry_create();
   eidos_native_registry_register(registry, "dev.eidos.slider", 1, override_slider);

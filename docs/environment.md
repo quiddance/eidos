@@ -29,6 +29,32 @@ Choose a fallback for unknown values. For example, use a neutral custom palette 
 
 For custom drawing and styles, read `ui.color_scheme().get()` inside a reactive closure. It returns the [theme's explicit scheme](design-systems.md#switch-between-light-and-dark) when set and the host preference otherwise. The environment snapshot still reports what the platform supplies. Neither API changes system settings.
 
+### Windows contrast themes
+
+Use `ui.windows_palette()` when custom colors need to follow Windows contrast themes. The memo returns `None` before the first WinUI report and on other platforms. Both standalone windows and embedded surfaces receive updates. A user can change system colors without switching between light and dark.
+
+```rust
+use eidos::{Color, Style, Ui};
+
+fn status(ui: &mut Ui) {
+    let palette = ui.windows_palette();
+    ui.text(|| "Ready".into()).style(move || {
+        let mut style = Style::default();
+        style.foreground = Some(Color::rgb(0x184477));
+        style.background = Some(Color::rgb(0xf1f6ff));
+        if let Some(colors) = palette.get().filter(|p| p.high_contrast) {
+            style.foreground = Some(colors.foreground);
+            style.background = Some(colors.background);
+        }
+        style
+    });
+}
+```
+
+`WindowsPalette` reports the system foreground and background as packed RGBA colors, alongside the `high_contrast` flag. These values follow Windows even if the app overrides its XAML theme. Keep the app’s regular palette when high contrast is off. For a custom button, bind the foreground on the button so its glyph can inherit the native disabled appearance. Read the same memo in `button_feedback` and focus border bindings if your app supplies those colors. WinUI continues to resolve native theme resources, including high-contrast placeholder brushes.
+
+If Windows reports that a contrast or color notification is unavailable during registration, Eidos still reads the palette at startup and on load, lifecycle and other environment events. A change that only triggers the unavailable notification may reach the view on the next refresh.
+
 ### Platform behavior
 
 Apple reports the effective appearance of the host view, including overrides supplied by an embedding app. Android reports configuration night mode. Windows reports the effective XAML theme and the system animation preference. GTK reports color preference on version 4.20 or later. Older supported GTK versions return `None`.

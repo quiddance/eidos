@@ -113,6 +113,10 @@ final class NativeShortcuts {
     return (origin.view, origin.owner, keyboard, path)
   }
   private func winner(_ chord: Chord, _ context: (NativeView, UInt32, EidosKeyboardState, [UInt32])) -> Registration? {
+    #if !os(macOS)
+    if context.0 is NativeSelectableText, chord.kind == 0, chord.modifiers == 1,
+       let key = UnicodeScalar(chord.key), "acvx".unicodeScalars.contains(key) { return nil }
+    #endif
     for parent in context.3 {
       for id in chords[chord] ?? [] {
         if let item = registrations[id], item.parent == parent, item.enabled,

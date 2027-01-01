@@ -211,6 +211,49 @@ import UIKit
   #if !os(macOS)
   require(progress.spinner.isAnimating)
   #endif
+  func progressBytes(_ mode: UInt32, _ fraction: Double = 0) -> Data {
+    var bytes = withUnsafeBytes(of: mode.littleEndian) { Data($0) }
+    bytes.append(withUnsafeBytes(of: fraction.bitPattern.littleEndian) { Data($0) })
+    return bytes
+  }
+  let factory = EidosNativeRegistry().factory("dev.eidos.progress-options", 1)
+  let component = factory("Progress", progressBytes(2, 0.625), { _ in }, {})
+  let indicator = component.view as! BuiltinProgress
+  require(!indicator.spinning)
+  #if os(macOS)
+  require(!indicator.isAccessibilityElement() && !indicator.isIndeterminate && indicator.doubleValue == 0.625)
+  #else
+  require(indicator.accessibilityElementsHidden && !indicator.bar.isAccessibilityElement && indicator.bar.progress == 0.625)
+  #endif
+  component.update(progressBytes(3))
+  require(indicator.spinning)
+  component.update(progressBytes(4))
+  indicator.suspended = true
+  indicator.refresh()
+  progress.superview!.addSubview(indicator)
+  indicator.suspended = false
+  indicator.refresh()
+  await settle()
+  require(!indicator.suspended && !indicator.spinning)
+  #if os(macOS)
+  require(indicator.isIndeterminate && !indicator.isAccessibilityElement())
+  #else
+  require(indicator.bar.isHidden && !indicator.spinner.isHidden && !indicator.spinner.isAnimating)
+  require(indicator.accessibilityElementsHidden && !indicator.spinner.isAccessibilityElement && !indicator.bar.isAccessibilityElement)
+  #endif
+  component.update(progressBytes(0, 0.25))
+  #if os(macOS)
+  require(indicator.isAccessibilityElement() && !indicator.isIndeterminate && indicator.doubleValue == 0.25)
+  #else
+  require(!indicator.accessibilityElementsHidden && indicator.bar.isAccessibilityElement && indicator.bar.progress == 0.25)
+  #endif
+  component.update(progressBytes(1))
+  require(indicator.spinning)
+  #if !os(macOS)
+  require(indicator.spinner.isAnimating && indicator.spinner.isAccessibilityElement)
+  #endif
+  indicator.removeFromSuperview()
+  component.dispose()
   click("Mount controls"); await settle(); require(!host.components.values.contains { $0.view === slider })
   let owned = BuiltinSlider(label: "Owned semantic test")
   var events = [Data](); owned.emit = { events.append($0) }

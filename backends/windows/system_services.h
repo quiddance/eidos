@@ -1,4 +1,5 @@
 #pragma once
+#include "select_copy.h"
 #include <shellapi.h>
 #include <array>
 #include <unordered_set>
@@ -21,7 +22,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     std::string output, file_name;
     std::vector<uint8_t> file_bytes;
     std::wstring file_path;
-    uint32_t maximum = 0;
+    uint32_t maximum = 0, target = 0;
     std::atomic<bool> cancelled{false};
     bool valid = true, replace_existing = false, file_dispatched = false;
     std::shared_ptr<void> cancel_event;
@@ -44,6 +45,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   bool started = false;
   HWND window;
   std::function<void()> notify;
+  std::function<bool(Request const &)> selectCopy;
   std::wstring registryPath;
 
   IFileDialog *active_dialog = nullptr;
@@ -157,7 +159,10 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
     auto request = std::make_shared<Request>();
     request->id = command.id;
     request->kind = command.kind;
-    if (command.kind == EIDOS_SERVICE_ALERT || command.kind == EIDOS_SERVICE_CONFIRM) {
+    if (command.kind == EIDOS_SERVICE_WINDOWS_SELECT_ALL_AND_COPY) {
+      request->valid = eidos_select_copy::decode(command.text.data, command.text.len,
+                                                 command.label.len, request->target);
+    } else if (command.kind == EIDOS_SERVICE_ALERT || command.kind == EIDOS_SERVICE_CONFIRM) {
       request->valid = command.label.len == 0 && prompt_decode(*request, command.text);
     } else if (command.kind == EIDOS_SERVICE_OPEN_FILE || command.kind == EIDOS_SERVICE_EXPORT_FILE) {
       request->valid = command.label.len == 0 && file_decode(*request, command.text);
@@ -219,6 +224,15 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
   }
   void execute(Request &r) {
     if (!r.valid) { error(r, EIDOS_SERVICE_INVALID_INPUT, "Invalid service input"); return; }
+    if (r.kind == EIDOS_SERVICE_WINDOWS_SELECT_ALL_AND_COPY) {
+      try {
+        if (!selectCopy || !selectCopy(r))
+          error(r, EIDOS_SERVICE_UNAVAILABLE, "Selectable text unavailable");
+      } catch (...) {
+        error(r, EIDOS_SERVICE_FAILED, "Cannot copy selection");
+      }
+      return;
+    }
     if (r.kind == EIDOS_SERVICE_CAPABILITIES) { r.output.assign(8, '\0'); r.output[0] = (char)254; r.output[1] = 7; return; }
     if (r.kind == EIDOS_SERVICE_READ_CLIPBOARD_TEXT || r.kind == EIDOS_SERVICE_WRITE_CLIPBOARD_TEXT) {
       if (!OpenClipboard(window)) { error(r, EIDOS_SERVICE_UNAVAILABLE, "Clipboard unavailable"); return; }
@@ -300,6 +314,7 @@ struct EidosServices : std::enable_shared_from_this<EidosServices> {
         }
       } else {
         execute(*r);
+        if (closing) return;
         std::lock_guard<std::mutex> lock(mutex);
         completed.push_back(r);
       }

@@ -250,7 +250,12 @@ final class NativeImages {
       let description = input.text(count); input.end()
       view.setFit(fit)
       #if os(macOS)
-      view.setAccessibilityElement(flags == 0); view.setAccessibilityLabel(flags == 0 ? description : nil)
+      let visible = flags == 0 && !view.buttonDecoration
+      view.setAccessibilityElement(visible)
+      view.cell?.setAccessibilityElement(visible)
+      view.setAccessibilityLabel(visible ? description : nil)
+      view.cell?.setAccessibilityLabel(visible ? description : nil)
+      view.refusesFirstResponder = true
       #else
       view.isAccessibilityElement = flags == 0; view.accessibilityLabel = flags == 0 ? description : nil
       view.accessibilityTraits = .image
@@ -283,7 +288,8 @@ final class NativeImages {
 }
 
 #if os(macOS)
-final class NativeImageView: NSImageView {
+final class NativeImageView: NativeSymbol {
+  var buttonDecoration = false
   var fit: UInt32 = 0
   override init(frame: NSRect) { super.init(frame: frame); setAccessibilityRole(.image) }
   required init?(coder: NSCoder) { fatalError("init(coder:)") }

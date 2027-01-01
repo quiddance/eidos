@@ -620,7 +620,7 @@ fn error_code(value: u32) -> Result<TransferError, String> {
         _ => return Err("invalid transfer error".into()),
     })
 }
-fn enabled(inner: &Inner, id: u32) -> bool {
+pub(super) fn enabled(inner: &Inner, id: u32) -> bool {
     if inner.covered(id) {
         return false;
     }

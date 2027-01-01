@@ -108,6 +108,8 @@ static uint32_t shortcuts_keyboard(EidosShortcuts *s, GtkWidget *origin, Node *n
     if (composing || editor->state == 2) return EIDOS_KEYBOARD_COMPOSING;
     return editor->state == 1 ? EIDOS_KEYBOARD_TEXT_INPUT : EIDOS_KEYBOARD_UNKNOWN;
   }
+  if (GTK_IS_LABEL(origin) && gtk_label_get_selectable(GTK_LABEL(origin)))
+    return EIDOS_KEYBOARD_TEXT_INPUT;
   if (GTK_IS_EDITABLE(origin)) return EIDOS_KEYBOARD_UNKNOWN;
   if (node->kind == EIDOS_UI_EXTENSION) {
     if (node->extension.keyboard_state) return node->extension.keyboard_state(node->extension.context);

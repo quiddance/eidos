@@ -79,6 +79,22 @@ The measurement commits child frames, so repeat it at the final width if the par
 
 A preferred-size callback reports the latest changed size on the UI loop, including changes from updated text, conditional rows and font metrics. Each host coalesces changes independently.
 
+### Check whether a row fits
+
+A row of fixed-width controls can extend past the proposed width. After layout, read the extra space required at the left and right edges. The host reports logical units and includes the space needed to preserve container padding.
+
+```swift
+let size = host.sizeThatFits(width: proposedWidth)
+let overflow = host.horizontalOverflow
+let expandedWidth = size.width + overflow.left + overflow.right
+```
+
+If the parent can expand, measure again at the chosen width before setting the root frame. A responsive view may change its layout at that width. The result describes the current layout and cannot predict a minimum width across breakpoints.
+
+You can also read `horizontalOverflow` after `resize(_:)`. Reading it does not resize the surface, measure native controls or deliver pending snapshots. Read it after applying a content change even when the preferred height stays the same. Hidden rows, floating overlays and the contents of scrolling views do not enlarge the result. The measurement uses layout boxes and excludes ink, shadows and native drawing outside those boxes.
+
+On WinUI, call `eidos_windows_host_horizontal_overflow(host, &overflow)` with an `EidosHorizontalOverflow`. GTK returns the same structure from `eidos_host_horizontal_overflow(host)`. Android exposes `host.horizontalOverflow()` with `left` and `right` in dp.
+
 ### Mount a Swift surface
 
 The Apple host is written in Swift. It keeps an AppKit view on macOS or a UIKit view on iOS and iPadOS for each mounted control. Rust signals determine which properties change. Taffy uses the host's measurements to place each view. For example, changing a label can resize its row while a text field in that row keeps its selection.
@@ -227,6 +243,26 @@ Register factories in each host's registry before creating its views. Registries
 
 Use `ui.style(|| style! {grow: 1})` inside a conditional branch, keyed row, or composition function to style its current container. This lets an embedded native view fill that container without exposing node identifiers. Style the outer conditional element with `grow: 1` as well when it should take the remaining parent space. Conditional containers otherwise keep their content-based size.
 
+### Cancel a pending focus request
+
+A native view can stay mounted while its contents change. If the view starts showing a different document, cancel any queued focus request for the previous document in the same update.
+
+```rust
+fn replace(slot: &eidos::Element, key: &eidos::Signal<u64>, next: u64, focus: bool) {
+    if key.get() != next {
+        slot.cancel_pending_focus();
+        key.set(next);
+    }
+    if focus {
+        slot.request_focus();
+    }
+}
+```
+
+Cancellation also clears a pending select-all request for this element. It leaves current focus, marked text and requests for other elements alone. If your native focus callback schedules more work, check the document generation again when that work runs. Eidos can only cancel requests it still holds.
+
+Build the Rust crate and native host from the same revision so both understand the cancellation command.
+
 ## Package native source
 
 Declare package-relative directories and a registration function in `Cargo.toml`.
@@ -273,6 +309,35 @@ Implement the keyboard state hook to report what the focused editor is doing.
 | GTK | `EidosNativeComponent.keyboard_state`, a `uint32_t (*)(void *)` callback | The same `EIDOS_KEYBOARD_*` constants |
 
 The host queries this hook on the UI thread. Report the editor's actual current state. The default is unknown, which blocks shortcuts. Leave focus and input handling to the native editor. See [keyboard shortcuts](shortcuts.md) for scope and editing-policy rules.
+
+## Block pointer input behind a panel
+
+Place a scrim between the page and panel in the same stack. Keep the panel sized to its visible bounds and give it a background so WinUI hit tests the gaps between controls. Bind visibility on both siblings to keep the editor mounted.
+
+```rust
+let open = signal(true);
+let query = signal(String::new());
+ui.stack(style! { grow: 1 }, |ui| {
+    ui.text(|| "Page".into());
+    let dismiss = open.clone();
+    let shield = ui.scrim(move || dismiss.set(false));
+    let shown = open.clone();
+    shield.visible(move || shown.get());
+
+    let panel = ui.column(style! {
+        align_self: Align::Start, padding: 12, background: 0xffffffffu32
+    }, |ui| {
+        ui.input("Search", query.clone());
+        let close_panel = open.clone();
+        ui.button("Close", move || close_panel.set(false));
+    });
+    panel.visible(move || open.get());
+});
+```
+
+The scrim starts transparent. Set its background to dim the page. WinUI consumes the press and asks for dismissal when the same captured pointer is released. Cancellation, lost capture or hiding the scrim ends the gesture without dismissal. AppKit waits for a primary click that ends on the scrim and cancels on drag. The scrim takes no keyboard focus and adds no accessible action. Keep an accessible close button in the panel and handle focus restoration in the owner.
+
+This shield covers siblings in the same native view tree. The host still controls separate windows and child HWNDs. It also owns keyboard routing, animation and any modal restrictions on the rest of the accessibility tree.
 
 ## Presentation and window ownership
 

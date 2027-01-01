@@ -550,7 +550,7 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
   std::shared_ptr<eidos_menus::Coordinator> menus;
   std::shared_ptr<eidos_interactions::Coordinator> interactions;
   std::shared_ptr<eidos_transfers::Coordinator> transfers;
-  winrt::event_token got{}, lost{}, key{}, loaded{};
+  winrt::event_token got{}, lost{}, key{}, keyUp{}, loaded{};
   explicit EidosInput(EidosHost *h)
       : host(h), focus(std::make_shared<eidos_focus::Observation>(h)),
         shortcuts(std::make_shared<eidos_shortcuts::Coordinator>(h, focus)),
@@ -567,6 +567,11 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
     got = h->root.GotFocus(changed);
     lost = h->root.LostFocus(changed);
     loaded = h->root.Loaded(changed);
+    keyUp = h->root.PreviewKeyUp(
+        [weak = std::weak_ptr(shortcuts)](auto const &, auto const &args) {
+          if (uint32_t(args.Key()) == VK_RETURN)
+            if (auto k = weak.lock()) k->composition.releaseReturn();
+        });
     key = h->root.PreviewKeyDown(
         [weak = std::weak_ptr(shortcuts)](
             auto const &, xaml::Input::KeyRoutedEventArgs const &args) {
@@ -591,11 +596,12 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
     auto node = host->nodes.find(id);
     if (node != host->nodes.end())
       focus->owners.erase(node->second.view);
-    if (focus->request == id)
-      focus->request = 0;
+    focus->cancelPending(id);
   }
   void command(EidosCommand const &c) {
-    if (c.op == 13 || c.op == 14)
+    if (c.op == EIDOS_CANCEL_PENDING_FOCUS)
+      focus->cancelPending(c.id);
+    else if (c.op == 13 || c.op == 14)
       focus->capture(c);
     else if (c.op == 15 || c.op == 16)
       shortcuts->capture(c);
@@ -619,6 +625,7 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
   }
   void background() {
     ++shortcuts->epoch;
+    shortcuts->composition.releaseReturn();
     for (auto &[id, c] : interactions->canvases)
       interactions->cancel(*c);
     if (menus->tracking)
@@ -631,6 +638,7 @@ struct EidosInput : std::enable_shared_from_this<EidosInput> {
     host->root.LostFocus(lost);
     host->root.Loaded(loaded);
     host->root.PreviewKeyDown(key);
+    host->root.PreviewKeyUp(keyUp);
     host = nullptr;
     focus->host = nullptr;
     focus->owners.clear();

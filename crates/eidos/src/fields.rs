@@ -176,12 +176,275 @@ impl Ui {
 }
 
 impl Element {
+    /// Configure a [Ui::input] when building it. Supply horizontal and vertical
+    /// text insets per edge in logical units. Draw a focus indicator in the
+    /// surrounding view using [Element::focused].
+    pub fn plain_input(&self, horizontal: u16, vertical: u16) {
+        self.configure_plain_input(horizontal, vertical, false);
+    }
+
+    /// Align the text of a plain [Ui::input] with its layout bounds, plus the
+    /// supplied insets. On macOS the native field extends past the horizontal
+    /// edges to accommodate AppKit's editor padding. Other platforms use
+    /// [Element::plain_input]. Call that method to restore native padding.
+    pub fn plain_input_content_bounds(&self, horizontal: u16, vertical: u16) {
+        self.configure_plain_input(horizontal, vertical, true);
+    }
+
+    fn configure_plain_input(&self, horizontal: u16, vertical: u16, content_bounds: bool) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 4, "plain_input requires ui.input");
+        let layout = node.layout;
+        inner.tree.mark_dirty(layout).unwrap();
+        inner.pending.push(OwnedCommand {
+            op: 46,
+            id: self.id,
+            kind: 4,
+            checked: content_bounds,
+            index: u32::from(horizontal) | (u32::from(vertical) << 16),
+            ..Default::default()
+        });
+    }
+
+    /// Mark standalone [Ui::text] as a heading at level 1 through 6.
+    pub fn accessibility_heading(&self, level: u8) {
+        assert!(
+            (1..=6).contains(&level),
+            "heading level must be 1 through 6"
+        );
+        self.configure_text(54, u32::from(level), false);
+    }
+
+    /// Use SwiftUI to draw a standalone, inset-free, single-line [Ui::text]
+    /// label on macOS. Set `inset_free_text: true` in the label's style.
+    /// Other platforms keep their native label.
+    ///
+    /// # Panics
+    /// On macOS the label must be nondecorative and nonselectable. Call this
+    /// method while building the label, before the first native update.
+    #[track_caller]
+    pub fn macos_swiftui_text(&self) {
+        if cfg!(not(any(target_os = "macos", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert!(
+            node.kind == 2 && !node.decorative && !node.checked,
+            "expected standalone nonselectable ui.text"
+        );
+        let create = inner
+            .pending
+            .iter()
+            .rposition(|c| c.id == self.id && c.op == 0)
+            .expect("macos_swiftui_text must be set at creation");
+        if inner
+            .pending
+            .get(create + 1)
+            .is_some_and(|c| c.id == self.id && c.op == 60)
+        {
+            return;
+        }
+        inner.pending.insert(
+            create + 1,
+            OwnedCommand {
+                op: 60,
+                id: self.id,
+                kind: 2,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Center each line horizontally within a standalone [Ui::text] or
+    /// [Ui::selectable_text] label. Call this when creating the label.
+    pub fn center_text(&self) {
+        self.configure_text(61, 0, false);
+    }
+
+    /// Opt out of Windows text scaling for [Ui::text] or [Ui::decorative_text].
+    pub fn windows_disable_text_scaling(&self) {
+        self.configure_text(55, 0, true);
+    }
+
+    fn configure_text(&self, op: u32, index: u32, allow_decorative: bool) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 2, "expected ui.text");
+        assert!(
+            allow_decorative || !node.decorative,
+            "expected standalone ui.text"
+        );
+        if op == 55 {
+            let layout = node.layout;
+            inner.tree.mark_dirty(layout).unwrap();
+        } else if op == 54 {
+            if let Some(create) = inner
+                .pending
+                .iter_mut()
+                .rev()
+                .find(|c| c.id == self.id && c.op == 0)
+            {
+                // GTK needs the role before attaching the label to a realized tree.
+                create.index = index;
+            }
+        }
+        inner.pending.push(OwnedCommand {
+            op,
+            id: self.id,
+            kind: 2,
+            index,
+            ..Default::default()
+        });
+    }
+
+    /// Mark a standalone label as a polite Windows UI Automation live region.
+    /// Call once when creating each label. Text updates retain the setting.
+    /// This sets metadata only. It neither moves focus nor sends a notification.
+    /// Other hosts ignore this call.
+    ///
+    /// # Panics
+    /// On Windows, the target must be a nondecorative text label.
+    #[track_caller]
+    pub fn windows_live_polite(&self) {
+        if cfg!(any(target_os = "windows", test)) {
+            self.configure_text(66, 0, false);
+        }
+    }
+
+    /// Request a Windows UI Automation notification from a button or standalone
+    /// label. The message leaves the accessible name unchanged. Other hosts
+    /// ignore this call. Empty messages are ignored.
+    ///
+    /// # Panics
+    /// On Windows, a live target must be a button or nondecorative label.
+    /// Messages must fit in 4096 UTF-8 bytes and contain no NUL.
+    #[track_caller]
+    pub fn windows_announce_polite(&self, message: impl Into<String>) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let message = message.into();
+        if message.is_empty() {
+            return;
+        }
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() {
+            return;
+        }
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        let kind = node.kind;
+        assert!(
+            matches!(kind, 3 | CONTENT_BUTTON) || (kind == 2 && !node.decorative),
+            "expected a button or standalone text"
+        );
+        assert!(
+            message.len() <= 4096 && !message.contains('\0'),
+            "invalid announcement"
+        );
+        inner.pending.push(OwnedCommand {
+            op: 59,
+            id: self.id,
+            kind,
+            text: message.into_bytes(),
+            ..Default::default()
+        });
+    }
+
+    /// Bind a spoken name to [Ui::text] independently of its visible text.
+    /// Return an empty string to restore the platform default.
+    pub fn text_accessible_label(&self, read: impl Fn() -> String + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(
+                node.kind == 2 && !node.decorative,
+                "expected standalone ui.text"
+            );
+        }
+        self.describe(47, String::new(), move || (read(), false, false));
+    }
+
     /// Binds the platform tooltip to this element. An empty string clears it.
     pub fn tooltip(&self, read: impl Fn() -> String + 'static) {
         self.describe(33, String::new(), move || (read(), false, false));
     }
 
+    /// Binds a button's accessibility hint independently of its name and tooltip.
+    /// An empty string clears the hint.
+    pub fn button_accessible_hint(&self, read: impl Fn() -> String + 'static) {
+        if let Some(inner) = self.inner.upgrade() {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(matches!(node.kind, 3 | CONTENT_BUTTON), "expected a button");
+        }
+        self.describe(52, String::new(), move || (read(), false, false));
+    }
+
+    /// Binds the accessibility value and hint for a button, standalone text, labeled icon or image.
+    /// An empty string clears the corresponding property.
+    pub fn accessible_details(&self, read: impl Fn() -> (String, String) + 'static) {
+        if let Some(inner) = self.inner.upgrade() {
+            let inner = inner.borrow();
+            let Some(node) = inner.nodes.get(&self.id) else {
+                return;
+            };
+            assert!(
+                matches!(node.kind, 3 | CONTENT_BUTTON)
+                    || (node.kind == 2 && !node.decorative)
+                    || (node.kind == ICON && !node.decorative && !node.label.is_empty())
+                    || node.image.is_some(),
+                "expected a button, standalone text, labeled icon or image"
+            );
+        }
+        self.describe_pair(53, move || {
+            let (value, hint) = read();
+            (value, hint, false, false)
+        });
+    }
+
+    /// Sets the shortcut description exposed to Windows UI Automation.
+    /// An empty string clears it. This does not register a keyboard shortcut.
+    pub fn windows_accelerator_key(&self, read: impl Fn() -> String + 'static) {
+        self.describe(51, String::new(), move || (read(), false, false));
+    }
+
     fn describe(&self, op: u32, label: String, read: impl Fn() -> (String, bool, bool) + 'static) {
+        self.describe_pair(op, move || {
+            let (text, checked, indexed) = read();
+            (text, label.clone(), checked, indexed)
+        });
+    }
+
+    fn describe_pair(&self, op: u32, read: impl Fn() -> (String, String, bool, bool) + 'static) {
         let weak = self.inner.clone();
         let id = self.id;
         let mut last = None;
@@ -191,7 +454,7 @@ impl Element {
                 return;
             }
             assert!(
-                !next.0.contains('\0'),
+                !next.0.contains('\0') && !next.1.contains('\0'),
                 "native help text cannot contain NUL"
             );
             let Some(inner) = weak.upgrade() else { return };
@@ -205,9 +468,9 @@ impl Element {
                 id,
                 kind,
                 text: next.0.as_bytes().to_vec(),
-                label: label.clone(),
-                checked: next.1,
-                index: u32::from(next.2),
+                label: next.1.clone(),
+                checked: next.2,
+                index: u32::from(next.3),
                 ..Default::default()
             });
             last = Some(next);
@@ -218,6 +481,387 @@ impl Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_swiftui_text_retains_heading_and_reactive_label() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.text(|| "Body".into());
+        let value = signal("1");
+        let read = value.clone();
+        let label = ui.text(move || read.get().into());
+        label.style(|| style! {inset_free_text:true,tabular_digits:true});
+        label.accessibility_heading(2);
+        label.macos_swiftui_text();
+        label.center_text();
+        label.macos_swiftui_text();
+        let name = signal("One");
+        let read = name.clone();
+        label.text_accessible_label(move || read.get().into());
+        value.set("2");
+        name.set("Two");
+        let inner = ui.inner.borrow();
+        assert!(!inner.pending.iter().any(|c| c.id == plain.id && c.op == 60));
+        let commands: Vec<_> = inner.pending.iter().filter(|c| c.id == label.id).collect();
+        assert_eq!((commands[0].op, commands[0].index), (0, 2));
+        assert_eq!((commands[1].op, commands[1].kind), (60, 2));
+        assert_eq!(commands.iter().filter(|c| c.op == 61).count(), 1);
+        let updates = |op| {
+            commands
+                .iter()
+                .filter(|c| c.op == op)
+                .map(|c| c.text.as_slice())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(updates(0).len(), 1);
+        assert_eq!(updates(60).len(), 1);
+        assert_eq!(updates(2), [b"1", b"2"]);
+        assert_eq!(updates(47), [b"One", b"Two"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "standalone nonselectable ui.text")]
+    fn macos_swiftui_text_rejects_decorations() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).macos_swiftui_text();
+    }
+
+    #[test]
+    #[should_panic(expected = "standalone nonselectable ui.text")]
+    fn macos_swiftui_text_rejects_selection() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.selectable_text(|| "Body".into()).macos_swiftui_text();
+    }
+
+    #[test]
+    #[should_panic(expected = "must be set at creation")]
+    fn macos_swiftui_text_rejects_late_opt_in() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let label = ui.text(|| "Body".into());
+        ui.inner.borrow_mut().pending.clear();
+        label.macos_swiftui_text();
+    }
+
+    #[test]
+    #[should_panic(expected = "expected standalone ui.text")]
+    fn center_text_rejects_decorative_labels() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).center_text();
+    }
+
+    #[test]
+    fn selectable_text_keeps_multiline_updates_style_and_name_on_one_label() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.text(|| "Body".into());
+        let decorative = ui.decorative_text(|| "★".into());
+        let value = signal("First\n第二");
+        let read = value.clone();
+        let label = ui.selectable_text(move || read.get().into());
+        label.accessibility_heading(2);
+        plain.center_text();
+        label.center_text();
+        let title = signal("Summary");
+        let read = title.clone();
+        label.text_accessible_label(move || read.get().into());
+        let size = signal(12.);
+        let read = size.clone();
+        label.style(move || style! {font_size: read.get()});
+        value.set("Next\n🪴");
+        title.set("Details");
+        size.set(16.);
+        let inner = ui.inner.borrow();
+        let centered = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 61)
+            .map(|c| (c.id, c.kind))
+            .collect::<Vec<_>>();
+        assert_eq!(centered, [(plain.id, 2), (label.id, 2)]);
+        for id in [plain.id, decorative.id, label.id] {
+            let mut creates = inner.pending.iter().filter(|c| c.id == id && c.op == 0);
+            let cmd = creates.next().unwrap().view();
+            assert_eq!((cmd.kind, cmd.checked), (2, u8::from(id == label.id)));
+            assert_eq!(cmd.index, if id == label.id { 2 } else { 0 });
+            assert!(creates.next().is_none());
+        }
+        let updates = |op| {
+            inner
+                .pending
+                .iter()
+                .filter(move |c| c.id == label.id && c.op == op)
+                .map(|c| c.text.as_slice())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            updates(2),
+            ["First\n第二".as_bytes(), "Next\n🪴".as_bytes()]
+        );
+        assert_eq!(updates(47), [b"Summary", b"Details"]);
+        assert_eq!(updates(5).len(), 2);
+        assert!(inner.nodes[&label.id].binding.is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "button content cannot contain selectable text")]
+    fn content_button_owns_its_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.button_content(
+            "Copy",
+            || {},
+            |ui| {
+                ui.column(Style::default(), |ui| {
+                    ui.selectable_text(|| "Nested".into());
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn polite_live_text_configures_each_mount_once_without_focus_or_notifications() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.text(|| "Ordinary".into());
+        let status = signal("Ready");
+        let value = status.clone();
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let handle = Rc::new(RefCell::new(None));
+        let slot = handle.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let read = value.clone();
+                let label = ui.text(move || read.get().into());
+                label.windows_live_polite();
+                slot.replace(Some(label));
+            },
+        );
+        let first = handle.take().unwrap();
+        status.set("Checking");
+        assert_eq!(ui.inner.borrow().nodes[&first.id].text, "Checking");
+        mounted.set(false);
+        first.windows_live_polite();
+        mounted.set(true);
+        let second = handle.take().unwrap();
+        assert_ne!(first.id, second.id);
+        status.set("Done");
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&second.id].text, "Done");
+        let settings = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 66)
+            .map(|c| (c.id, c.kind, c.index))
+            .collect::<Vec<_>>();
+        assert_eq!(settings, [(first.id, 2, 0), (second.id, 2, 0)]);
+        assert!(!inner.pending.iter().any(|c| matches!(c.op, 13 | 59)));
+    }
+
+    #[test]
+    #[should_panic(expected = "expected standalone ui.text")]
+    fn polite_live_text_rejects_decorative_labels() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.decorative_text(|| "★".into()).windows_live_polite();
+    }
+
+    #[test]
+    fn announcements_repeat_without_mutating_the_source_and_stop_after_removal_or_close() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let button = ui.button("Copy", || {});
+        let content = ui.button_content("Share", || {}, |_| {});
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let handle = Rc::new(RefCell::new(None));
+        let slot = handle.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                slot.replace(Some(ui.selectable_text(|| "Source".into())));
+            },
+        );
+        let text = handle.take().unwrap();
+        for target in [&button, &content, &text] {
+            target.windows_announce_polite("");
+            target.windows_announce_polite("Copié");
+            target.windows_announce_polite("Copié");
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&target.id];
+            let messages = inner
+                .pending
+                .iter()
+                .filter(|c| c.id == target.id && c.op == 59)
+                .map(|c| (c.kind, c.text.as_slice()))
+                .collect::<Vec<_>>();
+            assert_eq!(messages, [(node.kind, "Copié".as_bytes()); 2]);
+        }
+        assert_eq!(ui.inner.borrow().nodes[&text.id].text, "Source");
+        mounted.set(false);
+        let before = ui.inner.borrow().pending.len();
+        text.windows_announce_polite("Removed");
+        assert_eq!(ui.inner.borrow().pending.len(), before);
+        assert_eq!(unsafe { eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        let before = ui.inner.borrow().pending.len();
+        button.windows_announce_polite("Late");
+        text.windows_announce_polite("Late");
+        assert_eq!(ui.inner.borrow().pending.len(), before);
+    }
+
+    #[test]
+    fn announcements_validate_message_bytes_and_ownership() {
+        for message in ["NUL\0", &"é".repeat(2049)] {
+            assert!(std::panic::catch_unwind(|| {
+                let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+                ui.text(|| "Body".into()).windows_announce_polite(message);
+            })
+            .is_err());
+        }
+        assert!(std::panic::catch_unwind(|| {
+            let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+            ui.decorative_text(|| "★".into())
+                .windows_announce_polite("Invalid");
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn placeholder_tint_preserves_alpha_and_resets_independently_of_text() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let query = signal(String::from("draft"));
+        let input = ui.input("Search", query.clone());
+        let tint = signal(None::<Color>);
+        let read = tint.clone();
+        input.style(move || Style {
+            secondary_placeholder: true,
+            placeholder_color: read.get(),
+            ..Default::default()
+        });
+        let mut drain = || {
+            assert_eq!(
+                unsafe { eidos_ui_updates(&mut ui, &mut Commands::default()) },
+                1
+            );
+            ui.inner
+                .borrow()
+                .outgoing
+                .iter()
+                .filter(|c| c.op == 49)
+                .map(|c| {
+                    assert_eq!((c.id, c.kind), (input.id, 4));
+                    assert!(c.text.is_empty());
+                    (c.checked, c.index)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(drain().is_empty());
+        for rgba in [0x90abcdef, 0x122334b8, 0] {
+            tint.set(Some(Color(rgba)));
+            assert_eq!(drain(), [(true, rgba)]);
+            tint.set(Some(Color(rgba)));
+            assert!(drain().is_empty());
+        }
+        tint.set(None);
+        assert_eq!(drain(), [(false, 0)]);
+        assert_eq!(query.get(), "draft");
+        assert_eq!(ui.inner.borrow().nodes[&input.id].appearance.mask, 1 << 25);
+    }
+
+    #[test]
+    fn placeholder_tint_is_scoped_to_ordinary_inputs() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let ordinary = ui.input("Search", signal(String::new()));
+        for element in [
+            &ordinary,
+            &ui.secure_input("Private", signal(String::new())),
+            &ui.text(|| "Label".into()),
+        ] {
+            element.style(|| style! {placeholder_color:0xfedcba98u32});
+        }
+        let inner = ui.inner.borrow();
+        let ids: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 49)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, [ordinary.id]);
+    }
+
+    #[test]
+    fn presentation_preserves_values_and_automation_identity() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let query = signal(String::from("東京"));
+        let input = ui.input("Search", query.clone());
+        let count = ui.text(|| "1 / 9".into());
+        assert!(ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .all(|c| !matches!(c.op, 46 | 47)));
+        input.plain_input(8, 4);
+        count.automation_id("count");
+        count.style(|| style! {font_size:12,font_weight:500,tabular_digits:true});
+        let label = signal(String::from("First of nine"));
+        let read = label.clone();
+        count.text_accessible_label(move || read.get());
+        label.set("1 sur 9".into());
+        label.set(String::new());
+        let inner = ui.inner.borrow();
+        let plain = inner.pending.iter().find(|c| c.op == 46).unwrap();
+        assert_eq!((plain.id, plain.index), (input.id, 0x40008));
+        assert_eq!(query.get(), "東京");
+        assert_eq!(inner.nodes[&count.id].text, "1 / 9");
+        assert_ne!(inner.nodes[&count.id].appearance.mask & (1 << 21), 0);
+        let names: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.id == count.id && matches!(c.op, 45 | 47))
+            .map(|c| (c.op, c.text.as_slice()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (45, b"count".as_slice()),
+                (47, b"First of nine"),
+                (47, b"1 sur 9"),
+                (47, b"")
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "plain_input requires ui.input")]
+    fn plain_input_never_converts_a_secure_editor() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.secure_input("Password", signal(String::new()))
+            .plain_input(0, 0);
+    }
+
+    #[test]
+    fn plain_input_content_bounds_is_opt_in_and_preserves_insets() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let input = ui.input("Search", signal(String::new()));
+        input.plain_input(8, 4);
+        input.plain_input_content_bounds(8, 4);
+        input.plain_input(8, 4);
+        let inner = ui.inner.borrow();
+        let commands: Vec<_> = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 46 && c.id == input.id)
+            .map(|c| (c.checked, c.index))
+            .collect();
+        assert_eq!(
+            commands,
+            [(false, 0x40008), (true, 0x40008), (false, 0x40008)]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "plain_input requires ui.input")]
+    fn plain_input_content_bounds_rejects_secure_editors() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.secure_input("Password", signal(String::new()))
+            .plain_input_content_bounds(0, 0);
+    }
 
     #[test]
     fn field_keeps_editor_and_replaces_help_while_invalid() {
@@ -253,6 +897,162 @@ mod tests {
         message.set(None);
         check(false, false, "Full name");
         assert!(!ui.inspect().iter().any(|n| n.text == "Name *"));
+    }
+
+    #[test]
+    fn button_accessible_hints_update_and_clear_independently_of_names() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.button("Open", || {});
+        let content = ui.button_content("Details", || {}, |_| {});
+        let name = signal("Details");
+        let read = name.clone();
+        content.button_accessible_label(move || read.get().into());
+        let hint = signal("Review first");
+        for button in [&plain, &content] {
+            let read = hint.clone();
+            button.button_accessible_hint(move || read.get().into());
+            button.tooltip(|| "Show details".into());
+        }
+        name.set("More details");
+        hint.set("Review changes");
+        hint.set("Review changes");
+        hint.set("");
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&plain.id].text, "Open");
+        for (id, kind, label) in [
+            (plain.id, 3, ""),
+            (content.id, CONTENT_BUTTON, "More details"),
+        ] {
+            assert_eq!(inner.nodes[&id].label, label);
+            let commands = inner.pending.iter().filter(|c| c.id == id);
+            assert_eq!(commands.clone().filter(|c| c.op == 33).count(), 1);
+            let hints = commands
+                .filter(|c| c.op == 52)
+                .map(|c| {
+                    assert_eq!(c.kind, kind);
+                    c.text.as_slice()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                hints,
+                ["Review first".as_bytes(), "Review changes".as_bytes(), b""]
+            );
+        }
+    }
+
+    #[test]
+    fn accessible_details_retain_names_and_send_each_distinct_pair() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let plain = ui.button("Open", || {});
+        let content = ui.button_content("Details", || {}, |_| {});
+        let icon = ui.labeled_template_icon("status", Icon::Check, "Status");
+        let image = ui.image(
+            || Image {
+                source: ImageSource::from_static(&[0xff, 0xd8, 0xff]).unwrap(),
+                fit: ImageFit::Contain,
+                description: Some("Image".into()),
+            },
+            |_| {},
+        );
+        let details = signal(("Ready", "Open details"));
+        let text = ui.text(|| "OK".into());
+        text.text_accessible_label(|| "Connection".into());
+        let elements = [&plain, &content, &icon, &image, &text];
+        for element in elements {
+            let read = details.clone();
+            element.accessible_details(move || {
+                let (value, hint) = read.get();
+                (value.into(), hint.into())
+            });
+        }
+        details.set(("Résumé", "Open details"));
+        details.set(("Résumé", "Review"));
+        details.set(("Résumé", "Review"));
+        details.set(("Résumé", ""));
+        details.set(("", ""));
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes[&icon.id].label, "Status");
+        assert!(inner.pending.iter().any(|command| command.id == text.id
+            && command.op == 47
+            && command.text == b"Connection"));
+        assert_eq!(inner.nodes[&content.id].label, "Details");
+        assert_eq!(inner.nodes[&plain.id].text, "Open");
+        for element in elements {
+            let updates = inner
+                .pending
+                .iter()
+                .filter(|cmd| cmd.op == 53 && cmd.id == element.id)
+                .map(|cmd| {
+                    let view = cmd.view();
+                    assert_eq!(view.kind, inner.nodes[&element.id].kind);
+                    // The pending commands own both buffers for this entire iteration.
+                    unsafe {
+                        (
+                            std::slice::from_raw_parts(view.text.data, view.text.len),
+                            std::slice::from_raw_parts(view.label.data, view.label.len),
+                        )
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                updates,
+                [
+                    ("Ready", "Open details"),
+                    ("Résumé", "Open details"),
+                    ("Résumé", "Review"),
+                    ("Résumé", ""),
+                    ("", "")
+                ]
+                .map(|(v, h)| (v.as_bytes(), h.as_bytes()))
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "native help text cannot contain NUL")]
+    fn accessible_details_reject_invalid_hint() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.button("Open", || {})
+            .accessible_details(|| ("Ready".into(), "Bad\0hint".into()));
+    }
+
+    #[test]
+    fn windows_accelerator_keys_follow_remaps_and_clear_independently_of_tooltips() {
+        let mut ui = Ui::new("Search", "org.test.search", 360., 400.);
+        let input = ui.input("Query", signal(String::from("draft")));
+        let button = ui.button_content("Search", || {}, |_| {});
+        let key = signal(String::from("Ctrl+F"));
+        for element in [&input, &button] {
+            let read = key.clone();
+            element.windows_accelerator_key(move || read.get());
+            element.tooltip(|| "Search".into());
+        }
+        key.set(String::from("Ctrl+⇧+F"));
+        key.set(String::from("Ctrl+⇧+F"));
+        key.set(String::new());
+        let inner = ui.inner.borrow();
+        for (id, kind) in [(input.id, 4), (button.id, CONTENT_BUTTON)] {
+            let updates = inner
+                .pending
+                .iter()
+                .filter(|c| c.id == id && c.op == 51)
+                .map(|c| {
+                    assert_eq!(c.kind, kind);
+                    c.text.as_slice()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(updates, ["Ctrl+F".as_bytes(), "Ctrl+⇧+F".as_bytes(), b""]);
+            assert_eq!(
+                inner
+                    .pending
+                    .iter()
+                    .filter(|c| c.id == id && c.op == 33)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(inner.nodes[&input.id].text, "draft");
+        assert_eq!(inner.nodes[&button.id].label, "Search");
     }
 
     #[test]

@@ -31,7 +31,7 @@ static char *control_text(ControlReader *r, size_t length, size_t maximum, gbool
 static void control_put(uint8_t *bytes, uint64_t value, size_t count) {
   for (size_t i = 0; i < count; i++) bytes[i] = (uint8_t)(value >> (i * 8));
 }
-typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE, CONTROL_SEGMENTED, CONTROL_TABS, CONTROL_TOOLBAR } ControlKind;
+typedef enum { CONTROL_SLIDER, CONTROL_PROGRESS, CONTROL_CHOICE, CONTROL_SEGMENTED, CONTROL_TABS, CONTROL_TOOLBAR, CONTROL_PROGRESS_OPTIONS } ControlKind;
 typedef struct {
   GtkWidget *view;
   GtkWidget *choice;
@@ -44,8 +44,8 @@ typedef struct {
   void *event_context;
   uint64_t revision;
   double min, max, value, step;
-  gboolean updating, indeterminate;
-  GSource *pulse;
+  gboolean updating, indeterminate, decorative;
+  GSource *pulse, *hide_progress;
   gint64 last_pulse;
   guint count;
   GBytes *choice_domain;
@@ -233,8 +233,22 @@ static void control_sync_pulse(BuiltinControl *c) {
     gtk_progress_bar_pulse(GTK_PROGRESS_BAR(c->view));
   }
 }
+static gboolean control_hide_progress(gpointer context) {
+  BuiltinControl *c = context;
+  g_clear_pointer(&c->hide_progress, g_source_unref);
+  if (c->decorative && gtk_widget_get_mapped(c->view))
+    gtk_accessible_update_state(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+  return G_SOURCE_REMOVE;
+}
 static void control_mapped(GtkWidget *widget, gpointer context) {
-  (void)widget; control_sync_pulse(context);
+  BuiltinControl *c = context;
+  control_sync_pulse(c);
+  // GTK updates HIDDEN after map. Reapply only if still decorative at idle.
+  if (c->decorative && gtk_widget_get_mapped(widget) && !c->hide_progress) {
+    c->hide_progress = g_idle_source_new();
+    g_source_set_callback(c->hide_progress, control_hide_progress, c, NULL);
+    g_source_attach(c->hide_progress, g_main_context_get_thread_default());
+  }
 }
 static void control_update(void *context, EidosBytes bytes) {
   BuiltinControl *c = context;
@@ -250,11 +264,21 @@ static void control_update(void *context, EidosBytes bytes) {
     gtk_range_set_increments(GTK_RANGE(c->view), control_increment(min, max, step, FALSE), control_increment(min, max, step, TRUE));
     gtk_range_set_value(GTK_RANGE(c->view), value);
     c->updating = FALSE;
-  } else if (c->kind == CONTROL_PROGRESS) {
+  } else if (c->kind == CONTROL_PROGRESS || c->kind == CONTROL_PROGRESS_OPTIONS) {
     uint32_t mode = (uint32_t)control_integer(&r, 4); double fraction = control_double(&r);
-    if (!r.valid || r.offset != r.size || mode > 1 || !isfinite(fraction) || fraction < 0 || fraction > 1 || (mode == 1 && fraction != 0))
+    if (!r.valid || r.offset != r.size || mode > (c->kind == CONTROL_PROGRESS_OPTIONS ? 4u : 1u) || !isfinite(fraction) || fraction < 0 ||
+        fraction > 1 || ((mode != 0 && mode != 2) && fraction != 0))
       g_error("Invalid builtin progress properties");
-    c->indeterminate = mode == 1;
+    gboolean decorative = mode >= 2;
+    if (decorative != c->decorative) {
+      c->decorative = decorative;
+      if (decorative)
+        gtk_accessible_update_state(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+      else if (gtk_widget_get_mapped(c->view))
+        gtk_accessible_reset_state(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_STATE_HIDDEN);
+    }
+    // Setting a zero fraction exits GTK activity mode for inactive indicators.
+    c->indeterminate = mode == 1 || mode == 3;
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->view), fraction);
     control_sync_pulse(c);
   } else {
@@ -323,6 +347,10 @@ static EidosUiSize control_measure(void *context, float width, float height) {
 static void control_dispose(void *context) {
   BuiltinControl *c = context;
   c->indeterminate = FALSE; control_sync_pulse(c);
+  if (c->hide_progress) {
+    g_source_destroy(c->hide_progress);
+    g_source_unref(c->hide_progress);
+  }
   g_signal_handlers_disconnect_by_data(c->view, c);
   if (c->kind == CONTROL_SEGMENTED || c->kind == CONTROL_TABS) disconnect_segments(c);
   if (c->activate) {
@@ -342,7 +370,7 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
     c->view = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, .01);
     gtk_scale_set_draw_value(GTK_SCALE(c->view), FALSE);
     gtk_range_set_round_digits(GTK_RANGE(c->view), -1);
-  } else if (kind == CONTROL_PROGRESS) c->view = gtk_progress_bar_new();
+  } else if (kind == CONTROL_PROGRESS || kind == CONTROL_PROGRESS_OPTIONS) c->view = gtk_progress_bar_new();
   else if (kind == CONTROL_TABS)
     c->view = g_object_new(GTK_TYPE_BOX, "accessible-role", GTK_ACCESSIBLE_ROLE_TAB_LIST, NULL);
   else if (kind == CONTROL_TOOLBAR)
@@ -376,7 +404,7 @@ static EidosNativeComponent control_create(ControlKind kind, const char *label, 
   gtk_accessible_update_property(GTK_ACCESSIBLE(c->view), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
   control_update(c, properties);
   if (kind == CONTROL_SLIDER) g_signal_connect(c->view, "value-changed", G_CALLBACK(control_slider_changed), c);
-  else if (kind == CONTROL_PROGRESS) {
+  else if (kind == CONTROL_PROGRESS || kind == CONTROL_PROGRESS_OPTIONS) {
     g_signal_connect(c->view, "map", G_CALLBACK(control_mapped), c);
     g_signal_connect(c->view, "unmap", G_CALLBACK(control_mapped), c);
   }
@@ -388,6 +416,7 @@ static EidosNativeComponent function(const char *label, EidosBytes props, EidosN
 }
 CONTROL_FACTORY(builtin_slider, CONTROL_SLIDER)
 CONTROL_FACTORY(builtin_progress, CONTROL_PROGRESS)
+CONTROL_FACTORY(builtin_progress_options, CONTROL_PROGRESS_OPTIONS)
 CONTROL_FACTORY(builtin_choice, CONTROL_CHOICE)
 CONTROL_FACTORY(builtin_segmented, CONTROL_SEGMENTED)
 CONTROL_FACTORY(builtin_tabs, CONTROL_TABS)
@@ -399,6 +428,7 @@ static EidosNativeFactory builtin_control_factory(const char *name, uint32_t ver
   if (!strcmp(name, "dev.eidos.toolbar")) return builtin_toolbar;
   if (!strcmp(name, "dev.eidos.slider")) return builtin_slider;
   if (!strcmp(name, "dev.eidos.progress")) return builtin_progress;
+  if (!strcmp(name, "dev.eidos.progress-options")) return builtin_progress_options;
   if (!strcmp(name, "dev.eidos.segmented")) return builtin_segmented;
   if (!strcmp(name, "dev.eidos.choice")) return builtin_choice;
   return NULL;

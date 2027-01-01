@@ -35,7 +35,11 @@ Appearance commands contain a complete property snapshot and presence mask. A cl
 
 Apply the complete batch before calling another mutating bridge function. The returned arrays and strings belong to Rust and are valid until the next mutating call. Copy only data the native toolkit needs to retain. Empty slices can have a null data pointer, and strings are not NUL-terminated. Control text cannot contain a NUL character.
 
+`EIDOS_SET_AUTOMATION_ID` (45) carries an application identifier in `text`. Apply it to the native automation peer and leave the spoken label intact. Rebuild the native host with the Rust library when using this command.
+
 ## Events and layout
+
+For `EIDOS_TEXT_EDIT`, send the complete UTF-8 value. Set `checked` to 1 while the input method marks text and 0 for a regular or final edit. If composition ends without a text change, send 2 with the final value to complete a pending edit. Keep the native marked range intact when applying text updates.
 
 Native button, text-edit, and toggle events call `eidos_ui_event`. Rust validates the view and event type, updates the relevant state, and queues any resulting property changes. The host drains those changes and asks for layout.
 
@@ -67,7 +71,7 @@ For `EIDOS_UI_OTP_INPUT`, use a single editor. Each set bit in the unsigned 32-b
 
 `EIDOS_UI_OTP_DISPLAY` uses the same group mask and accepts `EIDOS_SET_TEXT`. Render the cells at full contrast. Expose one static accessibility value with spaces between groups. Do not install an editor, keyboard focus, selection or clipboard actions.
 
-`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text and a zero checked flag. Keep ordinary editing behavior on fields that have no registration.
+`EIDOS_ENABLE_SUBMIT` registers Return or Done on a single-line field by ID. Index 1 opts into modified Return handling. Index 0 keeps the default submission behavior. Update the existing registration when the mode changes. Deliver the final text edit before `EIDOS_SUBMIT`. The submit event has empty text. Its `checked` byte holds Shift (1), Control (2), Alt or Option (4) and Command or Meta (8). Send zero when the keyboard supplies no modifiers. Do not submit while an input method is composing text. Keep ordinary editing behavior on fields that have no registration.
 
 `eidos_ui_layout` uses Taffy and a native measurement callback. It returns changed frames in logical pixels, relative to the application's root. A native view nested under another native view subtracts its parent's origin when applying its frame. Scroll hosts also account for their current offset.
 
@@ -109,6 +113,8 @@ Send `EIDOS_DISMISS_OVERLAY` to the panel ID for a native dismissal or timeout. 
 `EIDOS_BIND_CONTEXT_MENU` enables secondary activation on an existing target. Send `EIDOS_CONTEXT_MENU` to that target on secondary activation. Both event kinds use empty text and a zero checked value. Deliver them outside the update batch. The resulting popup uses the [native menu contract](native-presentations-contract.md).
 
 ### Measure a section at a given width
+
+For an ordinary `EIDOS_UI_SCROLL`, keep the outer frame at its assigned width. If a native vertical scrollbar reserves space, report that width in layout units with `eidos_ui_set_scrollbar_width(app, id, width)`. Report zero when the scrollbar overlays the content. Finish reading the current frame batch first. Run layout again when the reservation changes, before revealing a target or publishing the preferred size. Each scroll view has its own reservation.
 
 For a width-constrained section, call `eidos_ui_layout_intrinsic` with the proposed width and an `EidosUiSize` output. The function commits changed frames and returns the preferred root size, even when the frame batch is empty. A preferred height of `-1` means the host must apply pending commands and retry. A subsequent `eidos_ui_layout` call restores fixed sizing.
 
@@ -158,7 +164,9 @@ For `EIDOS_IMAGE_REGISTER`, `id` is the resource identifier, `index` is version 
 
 ## Environment snapshots
 
-Pass exactly 12 little-endian bytes to `eidos_ui_environment`. Encode a `u32` version of 1, a `u32` color preference (0 unknown, 1 light, 2 dark), and a `u32` motion preference (0 unknown, 1 allow, 2 reduce). The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
+Pass little-endian `u32` words to `eidos_ui_environment`. Version 1 has three words (12 bytes). Send the version, color preference (0 unknown, 1 light, 2 dark) and motion preference (0 unknown, 1 allow, 2 reduce).
+
+The WinUI host sends version 2 with six words (24 bytes). Set the first word to 2, keep the two preferences and append the high-contrast flag (0 off, 1 on), system foreground and system background. Pack each color as `0xRRGGBBAA`. Version 1 clears any previously reported Windows palette. The host copies or constructs this small snapshot before delivery on its owning UI thread. Malformed snapshots return an error without changing state.
 
 Deliver outside borrowed batches and layout callbacks. Environment effects can mount or remove views, so drain resulting commands before measuring. Equal snapshots have no effect. Valid snapshots after `Closing` are ignored. Dispose native observers and queued deliveries during host teardown. Application code reads the scoped memo described in [Native environment preferences](environment.md).
 

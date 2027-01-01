@@ -278,14 +278,39 @@ pub struct Style {
     pub button_leading: bool,
     pub button_trailing: bool,
     pub error_text: bool,
+    /// Use the platform secondary foreground on text without an explicit color.
+    pub secondary_text: bool,
+    /// Use the native focus color for a row, column or stack border.
+    pub focus_border: bool,
+    /// Display text on one line, trimming the end with an ellipsis when constrained.
+    pub character_ellipsis: bool,
+    /// Lay out one line of text without extra native label padding.
+    /// Use character_ellipsis to truncate instead of clipping.
+    pub inset_free_text: bool,
+    /// On Windows, paint a layout container’s background up to the inner edge of its border.
+    pub windows_inner_border_background: bool,
+    /// Show the input label as a placeholder in the native secondary color.
+    pub secondary_placeholder: bool,
+    /// Override a regular input’s placeholder color in standard contrast.
+    pub placeholder_color: Option<Color>,
     pub button_variant: ButtonVariant,
     pub apple_glass: bool,
+    /// Keep disabled content buttons at their normal content opacity on Apple platforms.
+    pub apple_preserve_disabled_content: bool,
+    /// Use macOS labelColor for regular inputs, icons or content buttons without an explicit foreground.
+    pub macos_label_foreground: bool,
+    /// Keep selected text in a regular macOS input the same color as unselected text.
+    pub macos_inherit_selection_foreground: bool,
+    /// Select all text when a regular macOS input handles Return through a submit handler.
+    pub macos_select_all_on_submit: bool,
     pub foreground: Option<Color>,
     pub border_color: Option<Color>,
     pub font_size: Option<f32>,
     pub font_family: Option<Rc<str>>,
     pub font_weight: Option<u32>,
     pub font_italic: Option<bool>,
+    /// Request equal-width digits in text while preserving the surrounding typeface.
+    pub tabular_digits: bool,
     pub border_width: Option<f32>,
     pub radius: Option<f32>,
     pub opacity: Option<f32>,
@@ -399,6 +424,17 @@ impl Style {
             self.apple_glass,
             self.button_trailing,
             self.error_text && self.foreground.is_none(),
+            self.tabular_digits,
+            self.secondary_text && !self.error_text && self.foreground.is_none(),
+            self.focus_border && self.border_color.is_none(),
+            self.character_ellipsis,
+            self.secondary_placeholder,
+            self.inset_free_text,
+            self.windows_inner_border_background,
+            self.apple_preserve_disabled_content,
+            self.macos_label_foreground && self.foreground.is_none(),
+            self.macos_inherit_selection_foreground,
+            self.macos_select_all_on_submit,
         ];
         let mask = values
             .into_iter()
@@ -652,9 +688,180 @@ impl Style {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HorizontalOverflow {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl HorizontalOverflow {
+    fn visit(&mut self, inner: &Inner, layout: NodeId, left: f32, right: f32) {
+        use taffy::TraversePartialTree;
+        let &(id, kind) = inner.tree.get_node_context(layout).unwrap();
+        if inner.nodes[&id].hidden
+            || inner.anchors.contains_key(&id)
+            || inner.overlays.contains_key(&id)
+        {
+            return;
+        }
+        let Some(frame) = inner.previous.get(&id) else {
+            return;
+        };
+        let bounds = inner.tree.layout(layout).unwrap();
+        // Frames are absolute border boxes. Inset the allowed interval for
+        // descendants once per ancestor, without adding sibling overflows.
+        let left = left + bounds.margin.left;
+        let right = right - bounds.margin.right;
+        self.left = self.left.max(left - frame.x);
+        self.right = self.right.max(frame.x + frame.width - right);
+        if matches!(kind, 6 | 7 | CONTENT_BUTTON) {
+            return;
+        }
+        for child in inner.tree.child_ids(layout) {
+            self.visit(
+                inner,
+                child,
+                left + bounds.padding.left + bounds.border.left,
+                right - bounds.padding.right - bounds.border.right,
+            );
+        }
+    }
+}
+
+/// Reads the horizontal outsets of the most recent settled layout, or zero
+/// before the first layout. No native measurement or layout is performed.
+///
+/// # Safety
+/// Use a live app on its owning thread outside callbacks and a writable output.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_horizontal_overflow(
+    app: *mut Ui,
+    out: *mut HorizontalOverflow,
+) -> i32 {
+    let Some(ui) = app.as_ref() else { return 0 };
+    if out.is_null() || ui.owner != thread::current().id() || ui.busy.get() {
+        return 0;
+    }
+    // A read must not run the usual mutating boundary's cross-window notifications.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let inner = ui.inner.borrow();
+        let mut overflow = HorizontalOverflow::default();
+        if let Some(root) = inner.previous.get(&0) {
+            overflow.visit(&inner, inner.nodes[&0].layout, root.x, root.x + root.width);
+        }
+        overflow
+    }));
+    let Ok(overflow) = result else { return 0 };
+    *out = overflow;
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_content_grid_tracks_keep_measured_labels_when_fraction_collapses() {
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        for (width, cap, remaining, label_width) in [(360., 96., 184., 50.), (144., 40., 0., 40.)] {
+            let mut ui = fixture();
+            let mut ids = Vec::new();
+            ui.grid(
+                style! {
+                    width:width, gap_x:4,
+                    grid_columns:vec![intrinsic, GridTrack::fraction(1.), intrinsic, GridTrack::points(64.)]
+                },
+                |ui| {
+                    ids.push(ui.text(|| "Leading".into()).id);
+                    ids.push(ui.row(style! {min_width:0, justify_self:Align::Stretch}, |_| {}).id);
+                    let label = ui.text(|| "Status".into());
+                    label.style(move || style! {character_ellipsis:true, max_width:cap});
+                    ids.push(label.id);
+                    ids.push(ui.text(|| "Actions".into()).id);
+                },
+            );
+            let f = frames(&mut ui, width, 46.);
+            near(f[&ids[0]].width, 50.);
+            near(f[&ids[1]].width, remaining);
+            near(f[&ids[2]].width, label_width);
+            near(f[&ids[3]].x, 50. + remaining + label_width + 12.);
+        }
+    }
+    unsafe extern "C" fn trimmed(_: *mut c_void, _: u32, width: f32, _: f32) -> UiSize {
+        // A native label can leave part of its proposal unused after trimming.
+        let width = match width {
+            40. => 37.,
+            96. => 91.,
+            w if w < 0. => 135.,
+            w => w.min(135.),
+        };
+        UiSize { width, height: 20. }
+    }
+
+    #[test]
+    fn max_content_grid_uses_native_trimmed_width_after_cap_changes() {
+        let mut ui = fixture();
+        let cap = signal(40.);
+        let read = cap.clone();
+        let mut ids = Vec::new();
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        const TEXT: &str = "123456789 of 987654321";
+        ui.grid(
+            style! {width:240,gap_x:4,grid_columns:vec![GridTrack::fraction(1.),intrinsic]},
+            |ui| {
+                ids.push(
+                    ui.row(style! {min_width:0,justify_self:Align::Stretch}, |_| {})
+                        .id,
+                );
+                let label = ui.text(|| TEXT.into());
+                label.style(move || style! {character_ellipsis:true,max_width:read.get()});
+                ids.push(label.id);
+            },
+        );
+        for (limit, expected) in [(40., 37.), (96., 91.), (40., 37.), (160., 135.)] {
+            cap.set(limit);
+            let f = measured_frames(&mut ui, 240., 46., trimmed);
+            near(f[&ids[1]].width, expected);
+            near(f[&ids[0]].width, 236. - expected);
+            near(f[&ids[1]].x, 240. - expected);
+            assert_eq!(ui.inner.borrow().nodes[&ids[1]].text, TEXT);
+        }
+    }
+
+    #[test]
+    fn capped_ellipsis_keeps_uncapped_wrapping_and_fixed_track_behavior() {
+        let intrinsic = GridTrack::minmax(TrackSize::MaxContent, TrackSize::MaxContent);
+        for (track, style, expected) in [
+            (intrinsic, style! {character_ellipsis:true}, 135.),
+            (intrinsic, style! {max_width:40}, 40.),
+            (
+                intrinsic,
+                style! {character_ellipsis:true,max_width:44,padding_x:2},
+                41.,
+            ),
+            (
+                intrinsic,
+                style! {character_ellipsis:true,width:40,max_width:96},
+                40.,
+            ),
+            (
+                GridTrack::points(24.),
+                style! {character_ellipsis:true,max_width:96,min_width:0,justify_self:Align::Stretch},
+                24.,
+            ),
+        ] {
+            let mut ui = fixture();
+            let mut id = None;
+            ui.grid(style! {width:240,grid_columns:vec![track]}, |ui| {
+                let label = ui.text(|| "123456789 of 987654321".into());
+                label.style(move || style.clone());
+                id = Some(label.id);
+            });
+            let f = measured_frames(&mut ui, 240., 46., trimmed);
+            near(f[&id.unwrap()].width, expected);
+        }
+    }
 
     #[test]
     fn short_native_actions_respect_touch_minimums_and_explicit_constraints() {
@@ -671,6 +878,64 @@ mod tests {
         let mut layout = taffy::Style::default();
         Style::default().apply_button_target(&mut layout, 3, 32.);
         assert_eq!(layout.min_size.height, Dimension::auto());
+    }
+
+    #[test]
+    fn semantic_roles_respect_overrides_and_restore_defaults() {
+        assert_eq!(style! {secondary_text:true}.appearance().mask, 1 << 22);
+        assert_eq!(
+            style! {secondary_text:true,error_text:true}
+                .appearance()
+                .mask,
+            1 << 20
+        );
+        assert_eq!(
+            style! {secondary_text:true,foreground:0xff00ffffu32}
+                .appearance()
+                .mask,
+            2
+        );
+        assert_eq!(
+            style! {focus_border:true,border_color:0xff00ffffu32}
+                .appearance()
+                .mask,
+            4
+        );
+        let mut ui = fixture();
+        let mut field = None;
+        let frame = ui.row(Style::default(), |ui| {
+            field = Some(ui.input("Search", signal(String::new())));
+        });
+        let field = field.unwrap();
+        field.plain_input(8, 4);
+        let focused = field.focused();
+        frame.style(move || style! {border_width:1,focus_border:focused.get()});
+        drain(&mut ui);
+        for (id, expected) in [(field.id, (1 << 4) | (1 << 23)), (0, 1 << 4)] {
+            let mut bytes = [0u8; 12];
+            bytes[0] = 1;
+            bytes[4..8].copy_from_slice(&id.to_le_bytes());
+            assert_eq!(
+                unsafe {
+                    focus::eidos_ui_focus(
+                        &mut ui,
+                        Bytes {
+                            data: bytes.as_ptr(),
+                            len: bytes.len(),
+                        },
+                    )
+                },
+                1
+            );
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let command = &inner.outgoing[0];
+            assert_eq!(
+                (command.op, command.id, command.appearance.mask),
+                (5, frame.id, expected)
+            );
+        }
     }
 
     #[test]
@@ -691,6 +956,14 @@ mod tests {
         }
     }
     fn frames(ui: &mut Ui, width: f32, height: f32) -> BTreeMap<u32, Frame> {
+        measured_frames(ui, width, height, measure)
+    }
+    fn measured_frames(
+        ui: &mut Ui,
+        width: f32,
+        height: f32,
+        measure: Measure,
+    ) -> BTreeMap<u32, Frame> {
         let mut out = Frames::default();
         let mut commands = Commands::default();
         for _ in 0..8 {
@@ -716,9 +989,199 @@ mod tests {
         }
         panic!("layout did not settle")
     }
+    #[test]
+    fn reserved_scrollbar_width_tracks_the_native_viewport() {
+        let mut ui = fixture();
+        let height = signal(120.);
+        let read = height.clone();
+        let mut nested = 0;
+        let mut row = 0;
+        let mut trailing = 0;
+        let outer = ui.scroll(Style::default(), |ui| {
+            row = ui
+                .row(style! {height: 32, justify: Justify::End}, |ui| {
+                    trailing = ui.button("Action", || {}).id;
+                })
+                .id;
+            nested = ui
+                .scroll(style! {height: 48}, |ui| {
+                    ui.text(|| "Nested".into());
+                })
+                .id;
+        });
+        outer.style(move || style! {height: read.get()});
+        let child = |owner| {
+            ui.inspect()
+                .into_iter()
+                .find(|node| node.parent == Some(owner))
+                .unwrap()
+                .id
+        };
+        let outer_content = child(outer.id);
+        let nested_content = child(nested);
+        let check = |ui: &mut Ui, width, nested_width| {
+            let f = frames(ui, 480., 300.);
+            assert_eq!(f[&outer.id].width, 480.);
+            assert_eq!(f[&outer.id].height, height.get());
+            assert_eq!(f[&outer_content].width, width);
+            assert_eq!(f[&row].width, width);
+            assert_eq!(f[&trailing].x + f[&trailing].width, width);
+            assert_eq!(f[&nested].width, width);
+            assert_eq!(f[&nested_content].width, nested_width);
+        };
+        check(&mut ui, 480., 480.);
+        let set = |ui: &mut Ui, id, width| unsafe { eidos_ui_set_scrollbar_width(ui, id, width) };
+        assert_eq!(set(&mut ui, outer.id, 17.), 1);
+        check(&mut ui, 463., 463.);
+        assert_eq!(set(&mut ui, outer.id, 17.), 1);
+        for width in [-1., f32::INFINITY, f32::NAN] {
+            assert_eq!(set(&mut ui, outer.id, width), 0);
+        }
+        assert_eq!(set(&mut ui, row, 17.), 0);
+        assert_eq!(set(&mut ui, u32::MAX, 17.), 0);
+        {
+            let inner = ui.inner.borrow();
+            assert!(!inner.tree.dirty(inner.nodes[&0].layout).unwrap());
+        }
+        check(&mut ui, 463., 463.);
+        assert!(ui.inner.borrow().frames.is_empty());
+        height.set(144.);
+        check(&mut ui, 463., 463.);
+        assert_eq!(set(&mut ui, nested, 11.), 1);
+        check(&mut ui, 463., 452.);
+        assert_eq!(set(&mut ui, outer.id, 0.), 1);
+        check(&mut ui, 480., 469.);
+        assert_eq!(set(&mut ui, nested, 0.), 1);
+        check(&mut ui, 480., 480.);
+    }
+
+    #[test]
+    fn hidden_stack_collapses_and_restores_grid_without_remounting() {
+        let mut ui = fixture();
+        let shown = signal(true);
+        let stack = ui.stack(style! {height:40}, |ui| {
+            ui.text(|| "One".into());
+            ui.text(|| "Two".into());
+        });
+        let read = shown.clone();
+        stack.visible(move || read.get());
+        let after = ui.text(|| "After".into());
+        let original = frames(&mut ui, 400., 300.);
+        shown.set(false);
+        let collapsed = frames(&mut ui, 400., 300.);
+        near(original[&after.id].y - collapsed[&after.id].y, 40.);
+        shown.set(true);
+        let restored = frames(&mut ui, 400., 300.);
+        assert_eq!(original, restored);
+        let inner = ui.inner.borrow();
+        assert_eq!(
+            inner
+                .tree
+                .style(inner.nodes[&stack.id].layout)
+                .unwrap()
+                .display,
+            Display::Grid
+        );
+    }
     fn near(actual: f32, expected: f32) {
         assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
     }
+    fn overflow(ui: &mut Ui) -> (f32, f32) {
+        let mut out = HorizontalOverflow::default();
+        assert_eq!(unsafe { eidos_ui_horizontal_overflow(ui, &mut out) }, 1);
+        (out.left, out.right)
+    }
+
+    #[test]
+    fn horizontal_overflow_preserves_nested_padding_and_cached_layout() {
+        for (justify, expected) in [
+            (Justify::Start, (0., 30.)),
+            (Justify::End, (30., 0.)),
+            (Justify::Center, (15., 15.)),
+        ] {
+            let mut ui = fixture();
+            ui.column(style! {padding_x:4}, |ui| {
+                ui.row(style! {padding_x:6,justify:justify}, |ui| {
+                    ui.text(|| "First".into()).style(|| style! {width:50});
+                    ui.text(|| "Second".into()).style(|| style! {width:60});
+                });
+            });
+            assert_eq!(overflow(&mut ui), (0., 0.));
+            frames(&mut ui, 100., 80.);
+            assert_eq!(overflow(&mut ui), expected);
+            let metrics = Metrics::default();
+            intrinsic(&mut ui, 130., &metrics);
+            assert_eq!(overflow(&mut ui), (0., 0.));
+            intrinsic(&mut ui, 100., &metrics);
+            let calls = metrics.calls.get();
+            assert_eq!(overflow(&mut ui), expected);
+            assert_eq!(intrinsic(&mut ui, 100., &metrics).1, 0);
+            assert_eq!(overflow(&mut ui), expected);
+            assert_eq!(metrics.calls.get(), calls);
+            frames(&mut ui, 160., 80.);
+            assert_eq!(overflow(&mut ui), (0., 0.));
+        }
+    }
+
+    #[test]
+    fn horizontal_overflow_includes_resolved_border_and_margin_once() {
+        let mut ui = fixture();
+        let row = ui.row(style! {padding_x:3}, |ui| {
+            ui.row(style! {width:100}, |_| {});
+        });
+        // The public border is paint-only. Exercise actual layout insets directly.
+        {
+            let mut inner = ui.inner.borrow_mut();
+            let parent = inner.nodes[&row.id].layout;
+            let child = inner.tree.child_at_index(parent, 0).unwrap();
+            let mut style = inner.tree.style(parent).unwrap().clone();
+            style.border.left = LengthPercentage::length(1.);
+            style.border.right = LengthPercentage::length(2.);
+            inner.tree.set_style(parent, style).unwrap();
+            let mut style = inner.tree.style(child).unwrap().clone();
+            style.margin.left = taffy::LengthPercentageAuto::length(4.);
+            style.margin.right = taffy::LengthPercentageAuto::length(5.);
+            inner.tree.set_style(child, style).unwrap();
+        }
+        frames(&mut ui, 100., 80.);
+        assert_eq!(overflow(&mut ui), (0., 18.));
+        frames(&mut ui, 118., 80.);
+        assert_eq!(overflow(&mut ui), (0., 0.));
+    }
+
+    #[test]
+    fn horizontal_overflow_skips_hidden_and_locally_managed_content() {
+        let mut ui = fixture();
+        let shown = signal(true);
+        let visible = shown.clone();
+        let row = ui.row(style! {padding_x:5}, |ui| {
+            ui.row(style! {width:130}, |_| {});
+        });
+        row.visible(move || visible.get());
+        ui.scroll(style! {width:110,height:40}, |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        let button = ui.button_content(
+            "Action",
+            || {},
+            |ui| {
+                ui.text(|| "Text".into()).style(|| style! {width:500});
+            },
+        );
+        button.style(|| style! {width:80,height:30});
+        ui.anchored(&button, AnchorSide::Below, 0., |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        ui.dialog("Details", signal(true), |ui| {
+            ui.row(style! {width:500}, |_| {});
+        });
+        for (show, right) in [(true, 40.), (false, 10.), (true, 40.)] {
+            shown.set(show);
+            frames(&mut ui, 100., 200.);
+            assert_eq!(overflow(&mut ui), (0., right));
+        }
+    }
+
     fn fixture() -> Ui {
         Ui::new("Layout", "dev.eidos.layouttests", 400., 300.)
     }
@@ -766,6 +1229,337 @@ mod tests {
 
     fn drain(ui: &mut Ui) {
         assert_eq!(unsafe { eidos_ui_updates(ui, &mut Commands::default()) }, 1);
+    }
+
+    #[test]
+    fn macos_selection_foreground_updates_in_place_and_resets() {
+        let mut ui = fixture();
+        let inherit = signal(false);
+        let read = inherit.clone();
+        let field = ui.input("Query", signal("draft".into()));
+        field.style(move || {
+            style! {foreground:0x123456ffu32,macos_inherit_selection_foreground:read.get()}
+        });
+        drain(&mut ui);
+        assert_eq!(ui.inner.borrow().nodes[&field.id].appearance.mask, 2);
+        for enabled in [true, false] {
+            inherit.set(enabled);
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let command = &inner.outgoing[0];
+            assert_eq!((command.id, command.op), (field.id, 5));
+            assert_eq!(command.appearance.mask, 2 | (u32::from(enabled) << 30));
+            assert_eq!(command.appearance.foreground_rgba, 0x123456ff);
+            assert_eq!(inner.nodes[&field.id].text, "draft");
+        }
+    }
+
+    #[test]
+    fn macos_select_all_on_submit_only_updates_appearance() {
+        let mut ui = fixture();
+        let select = signal(false);
+        let read = select.clone();
+        let field = ui.input("Query", signal("draft".into()));
+        field.style(move || {
+            style! {foreground:0x123456ffu32,macos_inherit_selection_foreground:true,macos_select_all_on_submit:read.get()}
+        });
+        let calls = signal(0);
+        let count = calls.clone();
+        field.on_submit_with_modifiers(move |_| count.update(|n| *n += 1));
+        drain(&mut ui);
+        let base = 2 | (1 << 30);
+        assert_eq!(ui.inner.borrow().nodes[&field.id].appearance.mask, base);
+        for (expected, enabled) in [(1, true), (2, false)] {
+            select.set(enabled);
+            drain(&mut ui);
+            {
+                let inner = ui.inner.borrow();
+                assert_eq!(inner.outgoing.len(), 1);
+                let command = &inner.outgoing[0];
+                assert_eq!((command.id, command.op), (field.id, 5));
+                assert_eq!(command.appearance.mask, base | (u32::from(enabled) << 31));
+            }
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 1) },
+                1
+            );
+            assert_eq!(calls.get(), expected);
+            drain(&mut ui);
+            assert!(ui.inner.borrow().outgoing.is_empty());
+        }
+    }
+
+    #[test]
+    fn windows_inner_border_background_updates_in_place_and_resets() {
+        let mut ui = fixture();
+        let inside = signal(false);
+        let read = inside.clone();
+        let row = ui.row(Style::default(), |_| {});
+        row.style(move || style! {background:0x12345678u32,border_width:1,windows_inner_border_background:read.get()});
+        drain(&mut ui);
+        let base = 1 | (1 << 4);
+        assert_eq!(ui.inner.borrow().nodes[&row.id].appearance.mask, base);
+        for active in [true, false] {
+            inside.set(active);
+            drain(&mut ui);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.op, c.id), (5, row.id));
+            assert_eq!(c.appearance.mask, base | (u32::from(active) << 27));
+        }
+    }
+
+    #[test]
+    fn content_button_centers_an_inherited_glyph_across_enabled_changes() {
+        let mut ui = fixture();
+        let enabled = signal(true);
+        let read = enabled.clone();
+        let mut glyph = 0;
+        let button = ui.button_content(
+            "Open",
+            || {},
+            |ui| {
+                let text = ui.decorative_text(|| "↗".into());
+                text.style(|| style! {width:12,height:12,font_size:12});
+                glyph = text.id;
+            },
+        );
+        button.style(move || {
+            style! {
+                width:24, height:24, min_width:24, min_height:24,
+                button_variant:ButtonVariant::Plain, padding_x:0, padding_y:0,
+                border_width:0, foreground:0x123456ffu32, enabled:read.get()
+            }
+        });
+        for active in [true, false, true] {
+            enabled.set(active);
+            let layout = frames(&mut ui, 120., 48.);
+            let b = layout[&button.id];
+            let g = layout[&glyph];
+            assert_eq!((b.width, b.height), (24., 24.));
+            assert_eq!(
+                (g.x - b.x, g.y - b.y, g.width, g.height),
+                (6., 6., 12., 12.)
+            );
+            let inner = ui.inner.borrow();
+            let parent = &inner.nodes[&button.id].appearance;
+            assert_eq!(parent.enabled, u8::from(active));
+            assert_eq!(parent.foreground_rgba, 0x123456ff);
+            assert_ne!(parent.mask & (1 << 4), 0);
+            assert_eq!(parent.border_width, 0.);
+            assert_eq!(inner.nodes[&glyph].appearance.mask & (1 << 1), 0);
+        }
+    }
+
+    #[test]
+    fn heading_and_scaling_are_opt_in_and_remeasure_retained_text() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let label = ui.text(|| "Section".into());
+        let glyph = ui.decorative_text(|| "◆".into());
+        ui.text(|| "Body".into());
+        label.accessibility_heading(1);
+        glyph.windows_disable_text_scaling();
+        drain(&mut ui);
+        {
+            let inner = ui.inner.borrow();
+            let options = inner
+                .outgoing
+                .iter()
+                .filter(|c| matches!(c.op, 54 | 55))
+                .map(|c| (c.id, c.kind, c.op, c.index))
+                .collect::<Vec<_>>();
+            assert_eq!(options, [(label.id, 2, 54, 1), (glyph.id, 2, 55, 0)]);
+            assert!(inner
+                .outgoing
+                .iter()
+                .any(|c| c.id == label.id && c.op == 0 && c.index == 1));
+        }
+        intrinsic(&mut ui, 200., &metrics);
+        for (op, index) in [(54, 6), (55, 0)] {
+            let before = metrics.calls.get();
+            if op == 54 {
+                label.accessibility_heading(6);
+            } else {
+                label.windows_disable_text_scaling();
+            }
+            drain(&mut ui);
+            intrinsic(&mut ui, 200., &metrics);
+            assert_eq!(metrics.calls.get() > before, op == 55);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.id, c.kind, c.op, c.index), (label.id, 2, op, index));
+        }
+    }
+
+    #[test]
+    fn headings_reject_invalid_levels_and_decorations() {
+        for level in [0, 7, 255] {
+            assert!(std::panic::catch_unwind(|| {
+                fixture()
+                    .text(|| "Title".into())
+                    .accessibility_heading(level);
+            })
+            .is_err());
+        }
+        assert!(std::panic::catch_unwind(|| {
+            fixture()
+                .decorative_text(|| "◆".into())
+                .accessibility_heading(1);
+        })
+        .is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected ui.text")]
+    fn scaling_rejects_non_text_controls() {
+        fixture()
+            .button("Open", || {})
+            .windows_disable_text_scaling();
+    }
+
+    #[test]
+    fn inset_free_labels_remeasure_on_mode_changes_and_keep_identity() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let mode = signal((false, false));
+        let label = ui.text(|| "1 of 20".into());
+        label.text_accessible_label(|| "First of twenty".into());
+        let read = mode.clone();
+        label.style(move || {
+            let (tight, tail) = read.get();
+            style! {inset_free_text:tight,character_ellipsis:tail,tabular_digits:true}
+        });
+        drain(&mut ui);
+        intrinsic(&mut ui, 200., &metrics);
+        for state in [(true, false), (true, true), (false, true), (false, false)] {
+            let before = metrics.calls.get();
+            mode.set(state);
+            drain(&mut ui);
+            intrinsic(&mut ui, 200., &metrics);
+            assert!(metrics.calls.get() > before);
+            let inner = ui.inner.borrow();
+            assert_eq!(inner.outgoing.len(), 1);
+            let c = &inner.outgoing[0];
+            assert_eq!((c.op, c.id), (5, label.id));
+            assert_eq!(
+                c.appearance.mask,
+                (1 << 21) | (u32::from(state.0) << 26) | (u32::from(state.1) << 24)
+            );
+            assert_eq!(inner.nodes[&label.id].text, "1 of 20");
+        }
+    }
+
+    #[test]
+    fn inset_free_decorations_are_noninteractive_and_keep_explicit_bounds() {
+        let mut ui = fixture();
+        let glyph = ui.decorative_text(|| "◆".into());
+        glyph.style(|| style! {inset_free_text:true,width:18,height:18,shrink:0});
+        glyph.request_focus();
+        let layout = frames(&mut ui, 120., 48.);
+        let frame = layout[&glyph.id];
+        assert_eq!((frame.width, frame.height), (18., 18.));
+        let inner = ui.inner.borrow();
+        assert!(inner.nodes[&glyph.id].decorative);
+        assert_eq!(inner.nodes[&glyph.id].appearance.mask, 1 << 26);
+        assert!(!inner.outgoing.iter().any(|c| c.op == 13));
+    }
+
+    #[test]
+    fn constrained_text_preserves_the_full_value_and_spoken_name() {
+        let mut ui = fixture();
+        let compact = signal(true);
+        let narrow = compact.clone();
+        let label = ui.text(|| "１２３４５ / １２３４５６７８".into());
+        label.text_accessible_label(|| "Result twelve thousand three hundred forty-five".into());
+        label.style(move || style! {character_ellipsis:true,max_width:if narrow.get(){32}else{90}});
+        for (state, width) in [(true, 32.), (false, 90.), (true, 32.)] {
+            compact.set(state);
+            let all = frames(&mut ui, 300., 200.);
+            near(all[&label.id].width, width);
+            let inner = ui.inner.borrow();
+            let node = &inner.nodes[&label.id];
+            assert_eq!(node.text, "１２３４５ / １２３４５６７８");
+            assert_eq!(node.appearance.mask, 1 << 24);
+            if state && inner.outgoing.iter().any(|c| c.op == 0) {
+                assert!(inner
+                    .outgoing
+                    .iter()
+                    .any(|c| c.op == 47
+                        && c.text == b"Result twelve thousand three hundred forty-five"));
+            } else {
+                assert!(inner.outgoing.iter().all(|c| !matches!(c.op, 0 | 47)));
+            }
+        }
+    }
+
+    #[test]
+    fn overflow_and_placeholder_reset_refresh_metrics_without_replacing_controls() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(16.);
+        let field = ui.input("Query", signal("draft".into()));
+        field.plain_input(8, 4);
+        let count = ui.text(|| "A changing count".into());
+        let trim = signal(false);
+        let tint = signal(false);
+        let read = trim.clone();
+        count.style(move || style! {character_ellipsis:read.get()});
+        let read = tint.clone();
+        field.style(move || style! {secondary_placeholder:read.get()});
+        drain(&mut ui);
+        intrinsic(&mut ui, 200., &metrics);
+        for (read, id, bit) in [(trim, count.id, 24), (tint, field.id, 25)] {
+            for enabled in [true, false] {
+                let before = metrics.calls.get();
+                read.set(enabled);
+                drain(&mut ui);
+                intrinsic(&mut ui, 200., &metrics);
+                assert!(metrics.calls.get() > before);
+                let inner = ui.inner.borrow();
+                assert_eq!(inner.outgoing.len(), 1);
+                let command = &inner.outgoing[0];
+                assert_eq!(
+                    (command.id, command.op, command.appearance.mask),
+                    (id, 5, u32::from(enabled) << bit)
+                );
+                assert_eq!(inner.nodes[&field.id].text, "draft");
+            }
+        }
+    }
+
+    #[test]
+    fn native_text_metrics_refresh_only_for_presentation_changes() {
+        let mut ui = fixture();
+        let metrics = Metrics::default();
+        metrics.line_height.set(17.);
+        let field = ui.input("Query", signal(String::new()));
+        let count = ui.text(|| "1 / 12".into());
+        let digits = signal(false);
+        let read = digits.clone();
+        count.style(move || style! {tabular_digits:read.get()});
+        let mut measure = || {
+            drain(&mut ui);
+            intrinsic(&mut ui, 300., &metrics);
+            metrics.calls.get()
+        };
+        let initial = measure();
+        assert!(initial > 0);
+        count.text_accessible_label(|| "First of twelve".into());
+        assert_eq!(measure(), initial);
+        field.plain_input(8, 4);
+        let plain = measure();
+        assert!(plain > initial);
+        digits.set(true);
+        let tabular = measure();
+        assert!(tabular > plain);
+        digits.set(false);
+        assert!(measure() > tabular);
     }
 
     #[test]

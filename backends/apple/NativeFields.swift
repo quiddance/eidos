@@ -186,12 +186,33 @@ final class SegmentBinding: NSObject {
 struct NativeHelp {
   var tip = ""
   var message = ""
+  var buttonHint = ""
+  // An explicitly empty hint suppresses automatic tooltip help.
+  private var detailHint: String?
   #if !os(macOS)
     var interaction: UIToolTipInteraction?
   #endif
   mutating func apply(_ command: EidosCommand, to view: NativeView) {
     let target = (view as? NativeOTP)?.field ?? view
-    if command.op == 33 {
+    if command.op == 53 {
+      detailHint = string(command.label)
+      let value = string(command.text)
+      #if os(macOS)
+        // Keep the editable control value and button state independent of speech.
+        if let button = target as? NativeButton {
+          button.spokenValue = value.isEmpty ? nil : value
+        } else if let label = target as? NativeTextLabel {
+          label.spokenValue = value.isEmpty ? nil : value
+        } else if let image = target as? NativeSymbol {
+          image.spokenValue = value.isEmpty ? nil : value
+        }
+      #else
+        target.accessibilityValue = value.isEmpty ? nil : value
+      #endif
+    } else if command.op == 52 {
+      guard target is NativeButton else { return }
+      buttonHint = string(command.text)
+    } else if command.op == 33 {
       tip = string(command.text)
       #if os(macOS)
         target.toolTip = tip.isEmpty ? nil : tip
@@ -215,11 +236,125 @@ struct NativeHelp {
         target.accessibilityLabel = label
       #endif
     }
-    let hint = [message, tip].filter { !$0.isEmpty }.joined(separator: ". ")
+    let hint = detailHint ?? (buttonHint.isEmpty
+      ? [message, tip].filter { !$0.isEmpty }.joined(separator: ". ") : buttonHint)
     #if os(macOS)
-      target.setAccessibilityHelp(hint.isEmpty ? nil : hint)
+      let help = hint.isEmpty && detailHint == nil ? nil : hint
+      target.setAccessibilityHelp(help)
+      if target is NativeButton || detailHint != nil {
+        (target as? NSControl)?.cell?.setAccessibilityHelp(help)
+      }
     #else
       target.accessibilityHint = hint.isEmpty ? nil : hint
     #endif
   }
 }
+
+// Plain inputs keep the platform editor and use the same inset for its
+// placeholder, idle text and selection. Other fields retain native geometry.
+#if os(macOS)
+  final class NativeInputCell: NSTextFieldCell {
+    var plainInsets: CGSize?
+    private static let metrics = NSLayoutManager()
+    private weak var selectionEditor: NSTextView?
+    private var savedForeground: Any?
+    private var inheritSelectionForeground = false
+
+    func setInheritedSelection(_ enabled: Bool, for field: NativeInput) {
+      inheritSelectionForeground = enabled
+      if let editor = field.currentEditor() as? NSTextView {
+        updateSelection(editor)
+      } else {
+        // A shared editor may already belong to another control.
+        selectionEditor = nil
+        savedForeground = nil
+      }
+    }
+
+    private func updateSelection(_ editor: NSTextView) {
+      guard inheritSelectionForeground else {
+        restoreSelection(editor)
+        return
+      }
+      guard let foreground = editor.selectedTextAttributes[.foregroundColor] else { return }
+      selectionEditor = editor
+      savedForeground = foreground
+      editor.selectedTextAttributes[.foregroundColor] = nil
+    }
+
+    private func restoreSelection(_ editor: NSText) {
+      guard let active = selectionEditor, active === editor else { return }
+      if active.selectedTextAttributes[.foregroundColor] == nil, let savedForeground {
+        active.selectedTextAttributes[.foregroundColor] = savedForeground
+      }
+      selectionEditor = nil
+      savedForeground = nil
+    }
+
+    override func endEditing(_ editor: NSText) {
+      restoreSelection(editor)
+      super.endEditing(editor)
+    }
+
+    override func drawingRect(forBounds bounds: NSRect) -> NSRect {
+      guard let inset = plainInsets else { return super.drawingRect(forBounds: bounds) }
+      var rect = bounds.insetBy(dx: min(inset.width, bounds.width / 2),
+                                dy: min(inset.height, bounds.height / 2))
+      if let font {
+        let height = Self.metrics.defaultLineHeight(for: font)
+        rect = rect.insetBy(dx: 0, dy: max(0, (rect.height - height) / 2))
+      }
+      return rect
+    }
+
+    override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText,
+                       delegate: Any?, event: NSEvent?) {
+      let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
+      super.edit(withFrame: frame, in: view, editor: editor, delegate: delegate, event: event)
+      if let editor = editor as? NSTextView, (view as? NativeInput)?.currentEditor() === editor {
+        updateSelection(editor)
+      }
+    }
+
+    override func select(withFrame rect: NSRect, in view: NSView, editor: NSText,
+                         delegate: Any?, start: Int, length: Int) {
+      let frame = plainInsets == nil ? rect : drawingRect(forBounds: rect)
+      super.select(withFrame: frame, in: view, editor: editor, delegate: delegate,
+                   start: start, length: length)
+      if let editor = editor as? NSTextView, (view as? NativeInput)?.currentEditor() === editor {
+        updateSelection(editor)
+      }
+    }
+  }
+#else
+  final class NativeInput: UITextField {
+    var placeholderLabel = ""
+    private(set) var plainInsets: CGSize?
+    func makePlain(_ insets: CGSize) {
+      plainInsets = insets
+      borderStyle = .none
+      invalidateIntrinsicContentSize()
+      setNeedsLayout()
+    }
+
+    override func textRect(forBounds bounds: CGRect) -> CGRect {
+      guard let inset = plainInsets else { return super.textRect(forBounds: bounds) }
+      return bounds.insetBy(dx: min(inset.width, bounds.width / 2),
+                            dy: min(inset.height, bounds.height / 2))
+    }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect {
+      plainInsets == nil ? super.editingRect(forBounds: bounds) : textRect(forBounds: bounds)
+    }
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+      plainInsets == nil ? super.placeholderRect(forBounds: bounds) : textRect(forBounds: bounds)
+    }
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+      var fit = super.sizeThatFits(size)
+      if let inset = plainInsets {
+        fit.width += 2 * inset.width
+        fit.height += 2 * inset.height
+      }
+      return fit
+    }
+  }
+#endif

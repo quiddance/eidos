@@ -69,11 +69,21 @@ mod anchor;
 pub use anchor::*;
 mod fields;
 pub use fields::*;
+#[cfg(feature = "integer-format")]
+mod integer_format;
+#[cfg(feature = "integer-format")]
+pub use integer_format::IntegerFormatter;
 mod number;
 pub use number::*;
 mod button;
 pub use button::*;
 mod controls;
+#[cfg(test)]
+mod suggestion_tests;
+mod suggestions;
+pub use suggestions::{
+    SearchSuggestionEvent, SearchSuggestions, WindowsSuggestionEvent, WindowsSuggestions,
+};
 mod navigation;
 pub use navigation::*;
 mod otp;
@@ -114,7 +124,7 @@ use taffy::Overflow;
 pub use virtual_list::*;
 
 /// Packed RGBA color, with alpha in the least significant byte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Color(pub u32);
 impl From<u32> for Color {
     fn from(value: u32) -> Self {
@@ -220,6 +230,7 @@ struct OwnedCommand {
     text: Vec<u8>,
     label: String,
     checked: bool,
+    checked_code: Option<u8>,
     index: u32,
     appearance: Appearance,
     font_family: Option<Rc<str>>,
@@ -249,7 +260,7 @@ impl OwnedCommand {
                 },
             ),
             label: Bytes::of(&self.label),
-            checked: self.checked as u8,
+            checked: self.checked_code.unwrap_or(self.checked as u8),
             index: self.index,
             appearance: Appearance {
                 font_family: self
@@ -274,6 +285,31 @@ const SECURE_INPUT: u32 = 12;
 const OTP_INPUT: u32 = 13;
 const OTP_DISPLAY: u32 = 14;
 
+/// Modifier keys held at submission. Software keyboards may supply none.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SubmitModifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+impl SubmitModifiers {
+    fn decode(bits: u8) -> Self {
+        Self {
+            shift: bits & 1 != 0,
+            control: bits & 2 != 0,
+            alt: bits & 4 != 0,
+            command: bits & 8 != 0,
+        }
+    }
+}
+type PlainTabAction = Rc<RefCell<dyn FnMut() -> bool>>;
+type SubmitAction = Rc<RefCell<dyn FnMut(SubmitModifiers)>>;
+struct CommittedEdit {
+    before: Option<String>,
+    callback: Box<dyn FnMut(String)>,
+}
+
 type Action = Rc<RefCell<dyn FnMut()>>;
 #[derive(Clone)]
 enum ControlBinding {
@@ -284,7 +320,11 @@ enum ControlBinding {
     Number(Rc<number::NumberBinding>),
     Input {
         value: Signal<String>,
-        submit: Option<Action>,
+        submit: Option<(SubmitAction, u32)>,
+        plain_tab: Option<PlainTabAction>,
+        committed: Option<Rc<RefCell<CommittedEdit>>>,
+        suggestions: Option<Rc<suggestions::Binding>>,
+        placeholder_color: Option<Color>,
         groups: u32,
     },
     Toggle(Rc<RefCell<dyn FnMut(bool)>>),
@@ -322,6 +362,7 @@ struct Inner {
     tree: TaffyTree<(u32, u32)>,
     next: u32,
     pending: Vec<OwnedCommand>,
+    scroll_targets: BTreeMap<u32, u32>,
     outgoing: Vec<OwnedCommand>,
     commands: Vec<Command>,
     frames: Vec<Frame>,
@@ -339,6 +380,7 @@ struct Inner {
     tokens: Tokens,
     theme_scheme: Signal<Option<ColorScheme>>,
     environment: Signal<Option<Environment>>,
+    windows_palette: Signal<Option<WindowsPalette>>,
     focus: focus::State,
     shortcuts: shortcuts::State,
     menus: menus::State,
@@ -350,6 +392,36 @@ struct Inner {
     native_notified: bool,
 }
 impl Inner {
+    fn scroll_owner(&self, target: u32) -> Option<u32> {
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = self.nodes.get(&id)?;
+            match node.kind {
+                7 => return None,
+                6 if id != target => return Some(id),
+                _ => current = node.parent,
+            }
+        }
+        None
+    }
+
+    fn flush_scroll_targets(&mut self) {
+        let targets = std::mem::take(&mut self.scroll_targets);
+        if self.dispatcher.is_closing() {
+            return;
+        }
+        for (owner, id) in targets {
+            if self.scroll_owner(id) == Some(owner) && !self.blocked(id) {
+                self.pending.push(OwnedCommand {
+                    op: 64,
+                    id,
+                    index: owner,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
     fn remove(
         &mut self,
         id: u32,
@@ -596,6 +668,7 @@ impl Ui {
             tree: TaffyTree::new(),
             next: 0,
             pending: Vec::new(),
+            scroll_targets: BTreeMap::new(),
             outgoing: Vec::new(),
             commands: Vec::new(),
             frames: Vec::new(),
@@ -612,6 +685,7 @@ impl Ui {
             viewport: signal(Viewport { width, height }),
             tokens: Tokens::default(),
             environment: signal(None),
+            windows_palette: signal(None),
             theme_scheme: signal(None),
             focus: focus::State::default(),
             shortcuts: shortcuts::State::default(),
@@ -701,6 +775,10 @@ impl Ui {
         assert!(
             !decorative || matches!(kind, 0..=2 | 8..=10 | ICON | BADGE),
             "button content cannot contain nested controls"
+        );
+        assert!(
+            !(decorative && kind == 2 && checked),
+            "button content cannot contain selectable text"
         );
         let id = inner.next;
         assert!(id < i32::MAX as u32, "native node IDs exhausted");
@@ -819,18 +897,51 @@ impl Ui {
     /// A change to the text also invalidates the label's measured size.
     #[track_caller]
     pub fn text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        self.text_label(read, false)
+    }
+
+    /// Show read-only text with native selection and copying. The label wraps
+    /// at the available width. Place it outside button content.
+    #[track_caller]
+    pub fn selectable_text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        self.text_label(read, true)
+    }
+
+    #[track_caller]
+    fn text_label(&mut self, read: impl Fn() -> String + 'static, selectable: bool) -> Element {
         let element = self.create(
             2,
             Some(self.parent),
             Style::default(),
             String::new(),
             String::new(),
-            false,
+            selectable,
             None,
         );
         element.text(read);
         element
     }
+    /// Display a decorative glyph without creating an accessibility or keyboard stop.
+    /// Keep meaningful descriptions on the associated control.
+    #[track_caller]
+    pub fn decorative_text(&mut self, read: impl Fn() -> String + 'static) -> Element {
+        let element = self.text(read);
+        let mut inner = self.inner.borrow_mut();
+        if let Some(node) = inner.nodes.get_mut(&element.id) {
+            // A content button already owns its decorations and their input.
+            if !node.decorative {
+                node.decorative = true;
+                inner.pending.push(OwnedCommand {
+                    op: 48,
+                    id: element.id,
+                    kind: 2,
+                    ..Default::default()
+                });
+            }
+        }
+        element
+    }
+
     /// Calls `clicked` on the UI thread when the user activates the button.
     #[track_caller]
     pub fn button(&mut self, label: impl Into<String>, clicked: impl FnMut() + 'static) -> Element {
@@ -884,6 +995,10 @@ impl Ui {
                 ControlBinding::Input {
                     value: value.clone(),
                     submit: None,
+                    plain_tab: None,
+                    committed: None,
+                    suggestions: None,
+                    placeholder_color: None,
                     groups,
                 }
             }),
@@ -1113,6 +1228,23 @@ impl Ui {
     }
 }
 impl Element {
+    /// Scrolls the nearest enclosing [Ui::scroll] vertically just enough to
+    /// reveal this element after layout, without moving focus. Only the last
+    /// request per scroll view in a batch applies. Hidden or removed targets
+    /// are ignored. Requests do not cross virtual list boundaries.
+    pub fn scroll_into_view(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() || inner.blocked(self.id) {
+            return;
+        }
+        if let Some(owner) = inner.scroll_owner(self.id) {
+            inner.scroll_targets.insert(owner, self.id);
+        }
+    }
+
     /// Registers a Return or Done action on a single-line input or OTP field.
     /// Read the field's signal in the action. Registering again replaces it.
     ///
@@ -1120,15 +1252,124 @@ impl Element {
     ///
     /// Panics if the mounted element is not a single-line field.
     #[track_caller]
-    pub fn on_submit(&self, action: impl FnMut() + 'static) {
+    pub fn on_submit(&self, mut action: impl FnMut() + 'static) {
+        self.register_submit(0, move |_| action());
+    }
+
+    /// Sets a stable identifier on the native automation peer. This leaves the spoken name intact.
+    pub fn automation_id(&self, identifier: impl Into<String>) {
+        let identifier = identifier.into();
+        assert!(
+            !identifier.trim().is_empty()
+                && identifier.len() <= 256
+                && !identifier.chars().any(char::is_control),
+            "invalid automation identifier"
+        );
         let Some(inner) = self.inner.upgrade() else {
             return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        let kind = node.kind;
+        inner.pending.push(OwnedCommand {
+            op: 45,
+            id: self.id,
+            kind,
+            text: identifier.into_bytes(),
+            ..Default::default()
+        });
+    }
+
+    /// Receives completed user edits on input and search fields. The bound signal
+    /// still follows marked text. Setting the signal does not invoke this callback.
+    pub fn on_committed_edit(&self, action: impl FnMut(String) + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get_mut(&self.id) else {
+            return;
+        };
+        assert!(
+            matches!(node.kind, 4 | 17),
+            "expected an input or search field"
+        );
+        let Some(ControlBinding::Input { committed, .. }) = &mut node.binding else {
+            unreachable!()
+        };
+        let previous = committed.replace(Rc::new(RefCell::new(CommittedEdit {
+            before: None,
+            callback: Box::new(action),
+        })));
+        drop(inner);
+        drop(previous);
+    }
+
+    /// Replaces any previous submit handler, including one set by `on_submit`.
+    pub fn on_submit_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
+        self.register_submit(1, action);
+    }
+
+    /// Like `on_submit_with_modifiers` for ordinary inputs, ignoring held Return
+    /// repeats on macOS and Windows. Other platforms keep native submit behavior.
+    pub fn on_submit_once_with_modifiers(&self, action: impl FnMut(SubmitModifiers) + 'static) {
+        self.register_submit(3, action);
+    }
+
+    /// Handles unmodified Tab in an ordinary input on macOS and Windows.
+    /// Return true to consume it or false to keep native focus navigation.
+    /// A later registration replaces this callback.
+    /// Other platforms keep native navigation and ignore this registration.
+    pub fn on_plain_tab(&self, action: impl FnMut() -> bool + 'static) {
+        if cfg!(not(any(target_os = "macos", windows, test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get_mut(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 4, "on_plain_tab requires an ordinary input");
+        let Some(ControlBinding::Input { plain_tab, .. }) = &mut node.binding else {
+            unreachable!()
+        };
+        let previous = plain_tab.replace(Rc::new(RefCell::new(action)));
+        if previous.is_none() {
+            inner.pending.push(OwnedCommand {
+                op: 62,
+                id: self.id,
+                ..Default::default()
+            });
+        }
+        drop(inner);
+        drop(previous);
+    }
+
+    #[track_caller]
+    fn register_submit(&self, mode: u32, action: impl FnMut(SubmitModifiers) + 'static) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mode_supported = if cfg!(any(target_os = "macos", windows)) {
+            mode
+        } else {
+            mode & 1
         };
         let previous = {
             let mut inner = inner.borrow_mut();
             let Some(node) = inner.nodes.get_mut(&self.id) else {
                 return;
             };
+            if mode == 3 {
+                assert_eq!(
+                    node.kind, 4,
+                    "on_submit_once_with_modifiers requires an ordinary input"
+                );
+            }
             if let Some(ControlBinding::Number(binding)) = &node.binding {
                 let binding = binding.clone();
                 drop(inner);
@@ -1138,11 +1379,15 @@ impl Element {
             let Some(ControlBinding::Input { submit, .. }) = &mut node.binding else {
                 panic!("on_submit requires a single-line field");
             };
-            submit.replace(Rc::new(RefCell::new(action)))
+            submit.replace((Rc::new(RefCell::new(action)), mode_supported))
         };
-        if previous.is_none() {
+        if previous
+            .as_ref()
+            .is_none_or(|(_, old)| *old != mode_supported)
+        {
             inner.borrow_mut().pending.push(OwnedCommand {
                 op: 31,
+                index: mode_supported,
                 id: self.id,
                 ..Default::default()
             });
@@ -1198,8 +1443,41 @@ impl Element {
                         layout_style.position = taffy::Position::Absolute;
                     }
                     let family_changed = node.font_family != style.font_family;
-                    if inner.tree.style(layout).unwrap() != &layout_style {
+                    let current = inner.tree.style(layout).unwrap();
+                    // The native viewport owns the scrollbar reservation.
+                    if kind == 6 {
+                        layout_style.scrollbar_width = current.scrollbar_width;
+                    }
+                    if current != &layout_style {
                         inner.tree.set_style(layout, layout_style).unwrap();
+                    }
+                    // Keep this input-only property out of every native appearance record.
+                    if kind == 4 {
+                        if let Some(ControlBinding::Input {
+                            placeholder_color, ..
+                        }) = inner.nodes.get_mut(&id).unwrap().binding.as_mut()
+                        {
+                            let next = style.placeholder_color;
+                            if *placeholder_color != next {
+                                let presence_changed =
+                                    placeholder_color.is_some() != next.is_some();
+                                *placeholder_color = next;
+                                if presence_changed
+                                    && cfg!(any(target_os = "ios", target_os = "linux"))
+                                {
+                                    // These hosts may add/remove the hint when opting in.
+                                    inner.tree.mark_dirty(layout).unwrap();
+                                }
+                                inner.pending.push(OwnedCommand {
+                                    op: 49,
+                                    id,
+                                    kind,
+                                    checked: next.is_some(),
+                                    index: next.map_or(0, |color| color.0),
+                                    ..Default::default()
+                                });
+                            }
+                        }
                     }
                     if appearance != old || family_changed {
                         let node = inner.nodes.get_mut(&id).unwrap();
@@ -1208,6 +1486,10 @@ impl Element {
                         let intrinsic_mask = (1 << 3)
                             | (1 << 4)
                             | (1 << 12)
+                            | (1 << 21)
+                            | (1 << 24)
+                            | (1 << 25)
+                            | (1 << 26)
                             | (1 << 14)
                             | (0b1111 << 15)
                             | if cfg!(target_os = "macos") { 1 << 9 } else { 0 };
@@ -1402,6 +1684,8 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
             return Err("null command output".into());
         }
         let mut inner = ui.inner.borrow_mut();
+        focus::flush_selection(&mut inner);
+        inner.flush_scroll_targets();
         inner.outgoing = std::mem::take(&mut inner.pending);
         inner.native_notified = false;
         windows::dispatched(&inner.outgoing);
@@ -1416,6 +1700,38 @@ pub unsafe extern "C" fn eidos_ui_updates(app: *mut Ui, out: *mut Commands) -> i
         Ok(())
     })
 }
+/// Synchronously asks a mounted input whether to consume plain Tab.
+///
+/// # Safety
+/// Use a live app on its owning thread and a writable byte for `handled`.
+/// Callbacks must not reenter the host boundary.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_plain_tab(app: *mut Ui, id: u32, handled: *mut u8) -> i32 {
+    if handled.is_null() {
+        return 0;
+    }
+    *handled = 0;
+    boundary(app, |ui| {
+        let action = {
+            let inner = ui.inner.borrow();
+            if inner.dispatcher.is_closing()
+                || inner.focus.composing.contains(&id)
+                || !interactions::enabled(&inner, id)
+            {
+                return Ok(());
+            }
+            let Some(ControlBinding::Input { plain_tab, .. }) = &inner.nodes[&id].binding else {
+                return Ok(());
+            };
+            plain_tab.clone()
+        };
+        if let Some(action) = action {
+            *handled = u8::from(action.borrow_mut()());
+        }
+        Ok(())
+    })
+}
+
 /// # Safety
 /// `app` must be null or a live app from `create_app`, used only on its owning thread.
 /// Input/output pointers must address valid buffers; callbacks must not reenter.
@@ -1432,8 +1748,11 @@ pub unsafe extern "C" fn eidos_ui_event(
         if matches!(kind, 5 | 6) {
             return overlay::event(ui, id, kind, text, checked);
         }
-        if ui.inner.borrow().blocked(id) {
+        if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
+        }
+        if matches!(kind, 8..=11) {
+            return suggestions::event(ui, id, kind, text, checked);
         }
         if kind == 7 {
             return advanced::key_event(ui, id, text, checked);
@@ -1456,11 +1775,11 @@ pub unsafe extern "C" fn eidos_ui_event(
         };
         match (handler, kind) {
             (ControlBinding::Click(clicked, _), 0) => clicked.borrow_mut()(),
-            (ControlBinding::Number(binding), 3) if text.len == 0 && checked == 0 => {
+            (ControlBinding::Number(binding), 3) if text.len == 0 && checked <= 15 => {
                 (binding.commit)();
                 let submit = binding.submit.borrow().clone();
                 if let Some(action) = submit {
-                    action.borrow_mut()();
+                    action.borrow_mut()(SubmitModifiers::decode(checked));
                 }
             }
             (binding @ (ControlBinding::Input { .. } | ControlBinding::Number(_)), 1) => {
@@ -1478,11 +1797,48 @@ pub unsafe extern "C" fn eidos_ui_event(
                 let text = std::str::from_utf8(bytes).map_err(|_| "input is not UTF-8")?;
                 match binding {
                     ControlBinding::Number(binding) => (binding.edit)(text),
-                    ControlBinding::Input { value, groups, .. } => {
+                    ControlBinding::Input {
+                        value,
+                        groups,
+                        committed,
+                        ..
+                    } => {
                         if !otp::accepts(groups, bytes) {
                             return Err("invalid OTP edit".into());
                         }
-                        value.set(text.into())
+                        if checked > 2 {
+                            return Err("invalid edit phase".into());
+                        }
+                        {
+                            let mut inner = ui.inner.borrow_mut();
+                            if checked == 1 {
+                                inner.focus.composing.insert(id);
+                                inner.focus.selection = None;
+                            } else {
+                                inner.focus.composing.remove(&id);
+                            }
+                        }
+                        if let Some(observer) = committed {
+                            let notify = {
+                                let mut edit = observer.borrow_mut();
+                                if checked == 1 {
+                                    edit.before.get_or_insert_with(|| value.get());
+                                    false
+                                } else if let Some(before) = edit.before.take() {
+                                    before != text
+                                } else if checked == 2 {
+                                    return Ok(());
+                                } else {
+                                    value.with(|old| old != text)
+                                }
+                            };
+                            value.set(text.into());
+                            if notify && ui.inner.borrow().nodes.contains_key(&id) {
+                                (observer.borrow_mut().callback)(text.to_owned());
+                            }
+                        } else if checked != 2 {
+                            value.set(text.into());
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -1492,11 +1848,20 @@ pub unsafe extern "C" fn eidos_ui_event(
             }
             (
                 ControlBinding::Input {
-                    submit: Some(submit),
+                    submit: Some((submit, _)),
+                    committed,
+                    suggestions,
                     ..
                 },
                 3,
-            ) if text.len == 0 && checked == 0 => submit.borrow_mut()(),
+            ) if text.len == 0 && checked <= 15 => {
+                if committed.is_some_and(|edit| edit.borrow().before.is_some())
+                    || (suggestions.is_some() && ui.inner.borrow().focus.composing.contains(&id))
+                {
+                    return Ok(());
+                }
+                submit.borrow_mut()(SubmitModifiers::decode(checked))
+            }
             _ => return Err("invalid event for control".into()),
         };
         Ok(())
@@ -1513,6 +1878,36 @@ pub unsafe extern "C" fn eidos_ui_invalidate_measurements(app: *mut Ui) -> i32 {
         let nodes: Vec<_> = inner.nodes.values().map(|n| n.layout).collect();
         for node in nodes {
             inner.tree.mark_dirty(node).unwrap();
+        }
+        Ok(())
+    })
+}
+/// Reserve horizontal space for a vertical scrollbar in an ordinary [Ui::scroll].
+/// Pass zero when the scrollbar overlays the content or is absent.
+///
+/// # Safety
+/// Use a live app on its owning thread outside layout and borrowed batches.
+#[no_mangle]
+pub unsafe extern "C" fn eidos_ui_set_scrollbar_width(app: *mut Ui, id: u32, width: f32) -> i32 {
+    boundary(app, |ui| {
+        if !width.is_finite() || width < 0. {
+            return Err("invalid scrollbar width".into());
+        }
+        let mut inner = ui.inner.borrow_mut();
+        let layout = inner
+            .nodes
+            .get(&id)
+            .filter(|node| node.kind == 6)
+            .ok_or("scrollbar width requires a mounted scroll view")?
+            .layout;
+        let current = inner.tree.style(layout).map_err(|e| e.to_string())?;
+        if current.scrollbar_width != width {
+            let mut style = current.clone();
+            style.scrollbar_width = width;
+            inner
+                .tree
+                .set_style(layout, style)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     })
@@ -1587,8 +1982,11 @@ unsafe fn layout_root(
         viewport.set(available);
         let mut inner = ui.inner.borrow_mut();
         // Native measurement must see viewport-driven creations and property updates first.
-        inner.layout_awaiting_updates |=
-            viewport_changed && inner.pending.iter().any(|c| c.op <= 8);
+        inner.layout_awaiting_updates |= viewport_changed
+            && inner
+                .pending
+                .iter()
+                .any(|c| c.op <= 8 || matches!(c.op, 46 | 49));
         if inner.layout_awaiting_updates {
             if let RootHeight::Intrinsic(preferred) = mode {
                 *preferred = UiSize { width, height: -1. };
@@ -1640,7 +2038,8 @@ unsafe fn layout_root(
             })
             .collect();
         let invalid_measurement = Cell::new(false);
-        inner
+        let state = &mut *inner;
+        state
             .tree
             .compute_layout_with_measure(
                 root,
@@ -1648,7 +2047,7 @@ unsafe fn layout_root(
                     width: AvailableSpace::Definite(width),
                     height: space,
                 },
-                |known, available, _, id, _| {
+                |known, available, _, id, style| {
                     let constraint = |known: Option<f32>, space: AvailableSpace| {
                         known.unwrap_or(match space {
                             AvailableSpace::Definite(v) => v,
@@ -1673,10 +2072,26 @@ unsafe fn layout_root(
                                     | BADGE
                             ) =>
                         {
+                            // A trimmed line can occupy less than its cap. Measure the
+                            // content box before Taffy allocates the intrinsic track.
+                            let mut width = constraint(known.width, available.width);
+                            if node.1 == 2
+                                && known.width.is_none()
+                                && available.width == AvailableSpace::MaxContent
+                                && style.size.width.is_auto()
+                            {
+                                if let Some(cap) = style.max_size.width.into_option() {
+                                    if state.nodes[&node.0].appearance.mask & (1 << 24) != 0 {
+                                        let padding = style.padding.left.into_raw().value()
+                                            + style.padding.right.into_raw().value();
+                                        width = (cap - padding).max(0.);
+                                    }
+                                }
+                            }
                             callback(
                                 context,
                                 node.0,
-                                constraint(known.width, available.width),
+                                width,
                                 constraint(known.height, available.height),
                             )
                         }
@@ -1825,6 +2240,18 @@ macro_rules! style {
     (@assign $style:ident,button_variant,$value:expr) => {$style.button_variant=$value};
     (@assign $style:ident,button_leading,$value:expr) => {$style.button_leading=$value};
     (@assign $style:ident,button_trailing,$value:expr) => {$style.button_trailing=$value};
+    (@assign $style:ident,tabular_digits,$value:expr) => {$style.tabular_digits=$value};
+    (@assign $style:ident,secondary_text,$value:expr) => {$style.secondary_text=$value};
+    (@assign $style:ident,windows_inner_border_background,$value:expr) => {$style.windows_inner_border_background=$value};
+    (@assign $style:ident,apple_preserve_disabled_content,$value:expr) => {$style.apple_preserve_disabled_content=$value};
+    (@assign $style:ident,macos_label_foreground,$value:expr) => {$style.macos_label_foreground=$value};
+    (@assign $style:ident,macos_inherit_selection_foreground,$value:expr) => {$style.macos_inherit_selection_foreground=$value};
+    (@assign $style:ident,macos_select_all_on_submit,$value:expr) => {$style.macos_select_all_on_submit=$value};
+    (@assign $style:ident,inset_free_text,$value:expr) => {$style.inset_free_text=$value};
+    (@assign $style:ident,character_ellipsis,$value:expr) => {$style.character_ellipsis=$value};
+    (@assign $style:ident,placeholder_color,$value:expr) => {$style.placeholder_color=Some($crate::Color::from($value))};
+    (@assign $style:ident,secondary_placeholder,$value:expr) => {$style.secondary_placeholder=$value};
+    (@assign $style:ident,focus_border,$value:expr) => {$style.focus_border=$value};
     (@assign $style:ident,error_text,$value:expr) => {$style.error_text=$value};
     (@assign $style:ident,foreground,$value:expr) => {$style.foreground=Some($crate::Color::from($value))};
     (@assign $style:ident,border_color,$value:expr) => {$style.border_color=Some($crate::Color::from($value))};
@@ -2086,6 +2513,302 @@ mod tests {
             assert!(value.get().is_empty());
             field.style(|| style! { enabled: false });
             assert_eq!(submit(&mut ui), 0);
+        }
+    }
+
+    #[test]
+    fn committed_edits_separate_preedit_from_submit_and_snapshots() {
+        for search in [false, true] {
+            let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+            let value = signal(String::new());
+            let field = if search {
+                ui.search_field("Search", value.clone())
+            } else {
+                ui.input("Search", value.clone())
+            };
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let edits = commits.clone();
+            field.on_committed_edit(move |text| edits.borrow_mut().push(text));
+            let submissions = Rc::new(RefCell::new(Vec::new()));
+            let log = submissions.clone();
+            field.on_submit(|| panic!("stale submit"));
+            field.on_submit_with_modifiers(move |m| log.borrow_mut().push(m));
+            let mut edit = |text: &str, phase| unsafe {
+                assert_eq!(
+                    eidos_ui_event(&mut ui, field.id, 1, Bytes::of(text), phase),
+                    1
+                );
+            };
+            edit("ni", 1);
+            edit("に", 1);
+            assert_eq!(value.get(), "に");
+            value.set("external".into());
+            assert!(commits.borrow().is_empty());
+            edit("日本", 0);
+            edit("日本", 2);
+            edit("中文", 1);
+            edit("中文", 2);
+            edit("中文", 0);
+            edit("new", 1);
+            edit("中文", 0);
+            edit("", 0);
+            assert_eq!(&*commits.borrow(), &["日本", "中文", ""]);
+            for bits in [0, 1, 14] {
+                assert_eq!(
+                    unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), bits) },
+                    1
+                );
+            }
+            assert_eq!(
+                &*submissions.borrow(),
+                &[
+                    SubmitModifiers::default(),
+                    SubmitModifiers {
+                        shift: true,
+                        ..Default::default()
+                    },
+                    SubmitModifiers {
+                        control: true,
+                        alt: true,
+                        command: true,
+                        shift: false
+                    }
+                ]
+            );
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 16) },
+                0
+            );
+            assert_eq!(unsafe { dispatch::eidos_ui_lifecycle(&mut ui, 5) }, 1);
+            unsafe {
+                eidos_ui_event(&mut ui, field.id, 1, Bytes::of("late"), 0);
+            }
+            assert_eq!(commits.borrow().len(), 3);
+        }
+    }
+
+    #[test]
+    fn ordinary_submit_once_replaces_and_resets_repeat_policy() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let field = ui.input("Title", signal(String::new()));
+        field.on_submit_with_modifiers(|_| panic!("replaced"));
+        field.on_submit_once_with_modifiers(|_| panic!("replaced"));
+        let called = signal(false);
+        let capture = called.clone();
+        field.on_submit_once_with_modifiers(move |m| {
+            assert!(m.alt && !m.shift && !m.control && !m.command);
+            capture.set(true);
+        });
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 4) },
+            1
+        );
+        assert!(called.get());
+        field.on_submit_with_modifiers(|_| {});
+        field.on_submit(|| {});
+        let modes: Vec<_> = ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .filter(|c| c.op == 31)
+            .map(|c| c.index)
+            .collect();
+        if cfg!(any(target_os = "macos", windows)) {
+            assert_eq!(modes, [1, 3, 1, 0]);
+        } else {
+            assert_eq!(modes, [1, 0]);
+        }
+    }
+
+    #[test]
+    fn plain_tab_queries_live_handler_only_for_eligible_inputs() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let value = signal(String::new());
+        let field = ui.input("Title", value.clone());
+        let tab = |ui: &mut Ui, id| {
+            let mut handled = 99;
+            assert_eq!(unsafe { eidos_ui_plain_tab(ui, id, &mut handled) }, 1);
+            handled
+        };
+        assert_eq!(tab(&mut ui, field.id), 0);
+        field.on_plain_tab(|| panic!("replaced"));
+        let ready = signal(false);
+        let read = ready.clone();
+        let write = value.clone();
+        field.on_plain_tab(move || {
+            if !read.get() {
+                return false;
+            }
+            write.set("completed".into());
+            true
+        });
+        assert_eq!(
+            ui.inner
+                .borrow()
+                .pending
+                .iter()
+                .filter(|c| c.op == 62)
+                .count(),
+            1
+        );
+        assert_eq!(tab(&mut ui, field.id), 0);
+        ready.set(true);
+        assert_eq!(tab(&mut ui, field.id), 1);
+        assert_eq!(value.get(), "completed");
+        field.on_plain_tab(|| panic!("ineligible"));
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("あ"), 1) },
+            1
+        );
+        assert_eq!(tab(&mut ui, field.id), 0);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 1, Bytes::of("あ"), 2) },
+            1
+        );
+        let visible = signal(false);
+        let read = visible.clone();
+        field.visible(move || read.get());
+        assert_eq!(tab(&mut ui, field.id), 0);
+        visible.set(true);
+        let enabled = signal(false);
+        let read = enabled.clone();
+        field.style(move || style! { enabled: read.get() });
+        assert_eq!(tab(&mut ui, field.id), 0);
+        enabled.set(true);
+        assert_eq!(unsafe { dispatch::eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        assert_eq!(tab(&mut ui, field.id), 0);
+    }
+
+    #[test]
+    fn plain_tab_releases_unmounted_handler_and_passes_stale_events() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let held = Rc::new(());
+        let weak = Rc::downgrade(&held);
+        let id = Rc::new(Cell::new(0));
+        let target = id.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let field = ui.input("Title", signal(String::new()));
+                target.set(field.id);
+                let guard = weak.upgrade().unwrap();
+                field.on_plain_tab(move || {
+                    let _ = &guard;
+                    true
+                });
+            },
+        );
+        assert_eq!(Rc::strong_count(&held), 2);
+        mounted.set(false);
+        assert_eq!(Rc::strong_count(&held), 1);
+        let mut handled = 1;
+        assert_eq!(
+            unsafe { eidos_ui_plain_tab(&mut ui, id.get(), &mut handled) },
+            1
+        );
+        assert_eq!(handled, 0);
+    }
+
+    #[test]
+    fn submit_mode_is_opt_in_and_replacement_keeps_one_handler() {
+        let mut ui = Ui::new("Library", "dev.eidos.library", 340., 200.);
+        let field = ui.search_field("Library", signal(String::new()));
+        let calls = signal(0);
+        field.on_submit(|| panic!("replaced"));
+        field.on_submit(|| panic!("replaced"));
+        field.on_submit_with_modifiers(|_| panic!("replaced"));
+        let count = calls.clone();
+        field.on_submit(move || count.update(|n| *n += 1));
+        let modes: Vec<_> = ui
+            .inner
+            .borrow()
+            .pending
+            .iter()
+            .filter(|command| command.op == 31)
+            .map(|command| command.index)
+            .collect();
+        assert_eq!(modes, [0, 1, 0]);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, field.id, 3, Bytes::default(), 1) },
+            1
+        );
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn marked_submission_and_teardown_are_host_local() {
+        fn mounted(events: Rc<RefCell<Vec<String>>>) -> (Ui, u32) {
+            let mut ui = Ui::new("Library", "dev.eidos.library", 340., 200.);
+            let field = ui.search_field("Library", signal(String::new()));
+            field.automation_id("library.query");
+            let edits = events.clone();
+            field.on_committed_edit(move |text| edits.borrow_mut().push(text));
+            field.on_submit_with_modifiers(move |_| events.borrow_mut().push("submit".into()));
+            (ui, field.id)
+        }
+        let a = Rc::new(RefCell::new(vec![]));
+        let b = Rc::new(RefCell::new(vec![]));
+        let (mut one, id) = mounted(a.clone());
+        let (mut two, other) = mounted(b.clone());
+        assert_eq!(id, other);
+        unsafe {
+            assert_eq!(eidos_ui_event(&mut one, id, 1, Bytes::of("日"), 1), 1);
+            assert_eq!(eidos_ui_event(&mut one, id, 3, Bytes::default(), 1), 1);
+            assert!(a.borrow().is_empty());
+            assert_eq!(dispatch::eidos_ui_lifecycle(&mut one, 5), 1);
+            eidos_ui_event(&mut one, id, 1, Bytes::of("日本"), 2);
+            drop(one);
+            assert_eq!(Rc::strong_count(&a), 1);
+            assert!(a.borrow().is_empty());
+            assert_eq!(eidos_ui_event(&mut two, id, 1, Bytes::of("東京"), 0), 1);
+            assert_eq!(eidos_ui_event(&mut two, id, 3, Bytes::default(), 1), 1);
+            assert_eq!(&*b.borrow(), &["東京", "submit"]);
+        }
+    }
+
+    #[test]
+    fn automation_identity_survives_updates_and_remounts_without_changing_names() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+        let visible = signal(true);
+        let show = visible.clone();
+        let value = signal(String::new());
+        let query = value.clone();
+        let current = Rc::new(Cell::new(0));
+        let mounted = current.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let field = ui.search_field("Search documents", query.clone());
+                field.automation_id("library.query");
+                field.on_committed_edit(|_| panic!("stale edit"));
+                mounted.set(field.id);
+            },
+        );
+        let first = current.get();
+        value.set("title".into());
+        assert_eq!(current.get(), first);
+        for _ in 0..2 {
+            let id = current.get();
+            assert_eq!(
+                ui.inspect().into_iter().find(|n| n.id == id).unwrap().label,
+                "Search documents"
+            );
+            assert!(ui
+                .inner
+                .borrow()
+                .pending
+                .iter()
+                .any(|c| c.op == 45 && c.id == id && c.text == b"library.query"));
+            visible.set(false);
+            assert_eq!(
+                unsafe { eidos_ui_event(&mut ui, id, 1, Bytes::of("gone"), 0) },
+                0
+            );
+            visible.set(true);
+            assert_ne!(current.get(), id);
         }
     }
 

@@ -7,7 +7,7 @@ typedef struct EidosFocus {
   GtkWindow *window;
   gulong root_signal, focus_signal;
   uint32_t request, last;
-  gboolean dirty, draining;
+  gboolean dirty, draining, select_all;
 } EidosFocus;
 static void focus_drain(EidosFocus *focus);
 static void focus_unref(gpointer pointer) {
@@ -80,8 +80,42 @@ static uint32_t focus_owner(EidosFocus *focus, GtkWidget *widget) {
   }
   return 0;
 }
+/* Query the actual focused text widget, including an editor in a sibling host.
+ * GTK entries delegate input to GtkText. Do not require shortcut registration. */
+static gboolean focus_composing(GtkWidget *widget) {
+  if (!widget || (!GTK_IS_TEXT(widget) && !GTK_IS_TEXT_VIEW(widget))) return FALSE;
+  GListModel *controllers = gtk_widget_observe_controllers(widget);
+  gboolean composing = FALSE;
+  for (guint i = 0; !composing && i < g_list_model_get_n_items(controllers); ++i) {
+    GObject *controller = g_list_model_get_item(controllers, i);
+    if (GTK_IS_EVENT_CONTROLLER_KEY(controller)) {
+      GtkIMContext *im = gtk_event_controller_key_get_im_context(GTK_EVENT_CONTROLLER_KEY(controller));
+      if (im) {
+        char *preedit = NULL;
+        gtk_im_context_get_preedit_string(im, &preedit, NULL, NULL);
+        composing = preedit && *preedit;
+        g_free(preedit);
+      }
+    }
+    g_object_unref(controller);
+  }
+  g_object_unref(controllers);
+  return composing;
+}
+static void focus_hidden(EidosFocus *focus, GtkWidget *subtree) {
+  if (!focus) return;
+  Node *target = g_hash_table_lookup(focus->host->nodes, GUINT_TO_POINTER(focus->request));
+  if (target && (target->widget == subtree || gtk_widget_is_ancestor(target->widget, subtree)))
+    focus->request = 0;
+  focus_mark(focus);
+}
 static void focus_command(EidosFocus *focus, const EidosCommand *command) {
-  if (command->op == EIDOS_REQUEST_FOCUS) focus->request = command->id;
+  if (command->op == EIDOS_REQUEST_FOCUS) {
+    focus->request = command->id;
+    focus->select_all = command->index == 1;
+    if (focus->select_all && focus->window && focus_composing(gtk_window_get_focus(focus->window)))
+      focus->request = 0;
+  }
   focus->dirty = TRUE;
 }
 static void focus_drain(EidosFocus *focus) {
@@ -94,7 +128,19 @@ static void focus_drain(EidosFocus *focus) {
     Node *node = g_hash_table_lookup(focus->host->nodes, GUINT_TO_POINTER(id));
     if (focus->window && gtk_window_is_active(focus->window) && node && focus_owner_kind(node->kind) && gtk_widget_is_sensitive(node->widget) &&
         gtk_widget_get_mapped(node->widget) && gtk_widget_is_ancestor(node->widget, focus->host->modal ? focus->host->modal->widget : focus->host->root)) {
-      if (node->extension.request_focus) node->extension.request_focus(node->extension.context);
+      if (focus->select_all) {
+        GtkWidget *current = gtk_window_get_focus(focus->window);
+        if ((node->kind == EIDOS_UI_INPUT || node->kind == EIDOS_UI_SEARCH_FIELD) &&
+            !focus_composing(current) &&
+            (focus_owner(focus, current) == id || gtk_widget_grab_focus(node->widget)) &&
+            focus->host && focus->window &&
+            g_hash_table_lookup(focus->host->nodes, GUINT_TO_POINTER(id)) == node) {
+          current = gtk_window_get_focus(focus->window);
+          if (focus_owner(focus, current) == id && gtk_widget_get_mapped(node->widget) &&
+              !focus_composing(current))
+            gtk_editable_select_region(GTK_EDITABLE(node->widget), 0, -1);
+        }
+      } else if (node->extension.request_focus) node->extension.request_focus(node->extension.context);
       else gtk_widget_grab_focus(node->widget);
     }
     if (!focus->host) { focus->draining = FALSE; return; }

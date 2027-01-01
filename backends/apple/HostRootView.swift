@@ -41,6 +41,10 @@ import Foundation
     var environmentChanged: (() -> Void)?
     var focusWindowChanged: (() -> Void)?
     var metricsChanged: (() -> Void)?
+    override func tintColorDidChange() {
+      super.tintColorDidChange()
+      environmentChanged?()
+    }
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
       super.traitCollectionDidChange(previousTraitCollection)
       if traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory

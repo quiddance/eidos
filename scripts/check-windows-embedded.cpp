@@ -1,9 +1,12 @@
 #include "host.h"
+#include "controls.h"
+#include "environment.h"
 #include "windows-fixture-watchdog.h"
 #include <cstring>
 #include <filesystem>
 #include <string_view>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
@@ -13,6 +16,7 @@
 #include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
+#include <winrt/Windows.UI.h>
 
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace controls = xaml::Controls;
@@ -36,10 +40,100 @@ static void expect(bool condition, const char *message) {
   if (!condition)
     finish(1, message);
 }
+static void checkOptionalEvents() {
+  using eidos_environment::optionalSubscription;
+  auto unavailable = []() -> winrt::event_token {
+    throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+  };
+  expect(!optionalSubscription("missing event", unavailable),
+         "unavailable event returned a revocation token");
+  auto token = optionalSubscription("available event", [] {
+    return winrt::event_token{17};
+  });
+  expect(token && token->value == 17, "lost independent event registration");
+  try {
+    optionalSubscription("denied event", []() -> winrt::event_token {
+      throw winrt::hresult_error(E_ACCESSDENIED);
+    });
+    finish(1, "unexpected subscription error was swallowed");
+  } catch (winrt::hresult_error const &error) {
+    auto detail = winrt::to_string(error.message());
+    expect(error.code() == E_ACCESSDENIED &&
+               detail.find("denied event") != std::string::npos &&
+               detail.find("0x80070005") != std::string::npos,
+           "missing operation in subscription failure");
+  }
+}
+
 static void checked(int ok) {
   if (!ok)
     finish(1, eidos_windows_host_error());
 }
+static void checkSearchPresentation() {
+  controls::AutoSuggestBox box;
+  box.Text(L"draft");
+  box.UpdateTextOnSelect(false);
+  auto height = box.MaxSuggestionListHeight();
+  constexpr char family[] = "Segoe Fluent Icons";
+  constexpr char glyph[] = "\xee\x9c\xa1";
+  EidosCommand command{};
+  command.op = EIDOS_SET_QUERY_ICON;
+  command.index = std::bit_cast<uint32_t>(14.f);
+  command.text = {reinterpret_cast<const uint8_t *>(family), sizeof family - 1};
+  command.label = {reinterpret_cast<const uint8_t *>(glyph), sizeof glyph - 1};
+  eidos_controls::searchPresentation(box, command);
+  auto icon = box.QueryIcon().as<controls::FontIcon>();
+  expect(icon.Glyph() == L"\ue721" && icon.FontFamily().Source() == L"Segoe Fluent Icons" &&
+             icon.FontSize() == 14 && !icon.IsTextScaleFactorEnabled() &&
+             box.MaxSuggestionListHeight() == height, "incorrect custom search icon");
+  command = {};
+  command.op = EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT;
+  command.index = std::bit_cast<uint32_t>(320.f);
+  eidos_controls::searchPresentation(box, command);
+  expect(box.MaxSuggestionListHeight() == 320 && box.QueryIcon() == icon &&
+             box.Text() == L"draft" && !box.UpdateTextOnSelect(), "search presentation reset editor");
+}
+
+static void checkProgress() {
+  using AX = xaml::Automation::AutomationProperties;
+  using View = xaml::Automation::Peers::AccessibilityView;
+  uint8_t data[12] = {4};
+  EidosBytes bytes{data, sizeof data};
+  EidosNativeView view{};
+  expect(!eidos_controls::progress(nullptr, {}, bytes, {}, &view), "legacy progress accepted mode 4");
+  expect(eidos_controls::progressOptions(nullptr, {}, bytes, {}, &view), "missing progress options");
+  auto bar = view.view.as<controls::ProgressBar>();
+  auto check = [&](bool running, bool hidden) {
+    expect(bar.IsIndeterminate() == running && (AX::GetAccessibilityView(bar) == View::Raw) == hidden,
+           "incorrect progress activity or automation visibility");
+  };
+  auto apply = [&](uint8_t mode, double value = 0) {
+    data[0] = mode;
+    std::memcpy(data + 4, &value, sizeof value);
+    return view.update(view.state, bytes);
+  };
+  check(false, true);
+  view.suspend(view.state, true);
+  view.suspend(view.state, false);
+  check(false, true);
+  expect(apply(3), "decorative activity rejected");
+  check(true, true);
+  view.suspend(view.state, true);
+  check(false, true);
+  expect(apply(4), "pause rejected");
+  view.suspend(view.state, false);
+  check(false, true);
+  expect(!apply(4, 0.5) && !apply(5), "invalid progress accepted");
+  check(false, true);
+  expect(apply(2, 0.5) && bar.Value() == 0.5, "decorative fraction rejected");
+  check(false, true);
+  expect(apply(0, 0.25) && bar.Value() == 0.25, "fraction did not recover");
+  check(false, false);
+  expect(apply(1), "indeterminate did not recover");
+  check(true, false);
+  view.dispose(view.state);
+}
+
 static controls::Button findButton(xaml::DependencyObject const &root) {
   using Tree = xaml::Media::VisualTreeHelper;
   if (auto button = root.try_as<controls::Button>())
@@ -48,6 +142,104 @@ static controls::Button findButton(xaml::DependencyObject const &root) {
     if (auto button = findButton(Tree::GetChild(root, i)))
       return button;
   return nullptr;
+}
+
+static controls::TextBlock findLabel(xaml::DependencyObject const &root, wchar_t const *id) {
+  using Tree = xaml::Media::VisualTreeHelper;
+  if (auto text = root.try_as<controls::TextBlock>())
+    if (xaml::Automation::AutomationProperties::GetAutomationId(text) == id)
+      return text;
+  for (int i = 0; i < Tree::GetChildrenCount(root); ++i)
+    if (auto text = findLabel(Tree::GetChild(root, i), id))
+      return text;
+  return nullptr;
+}
+
+static void checkHeading(xaml::FrameworkElement const &root, wchar_t const *help, bool populated) {
+  using AX = xaml::Automation::AutomationProperties;
+  auto text = findLabel(root, L"details.heading");
+  expect(text && text.Text() == L"Overview" && !text.IsTabStop() && !text.IsTextSelectionEnabled(), "passive heading changed");
+  expect(text.IsTextScaleFactorEnabled() &&
+             AX::GetHeadingLevel(text) == xaml::Automation::Peers::AutomationHeadingLevel::Level2,
+         "heading semantics or default scaling changed");
+  expect(AX::GetName(text) == (populated ? L"Overview, message available" : L"") &&
+             AX::GetHelpText(text) == help, "incorrect heading name or help");
+  expect(winrt::unbox_value<winrt::hstring>(controls::ToolTipService::GetToolTip(text)) ==
+             L"Summary", "heading tooltip changed");
+}
+
+static void checkAccelerator(controls::Button const &button, wchar_t const *hint) {
+  expect(xaml::Automation::AutomationProperties::GetAcceleratorKey(button) == hint,
+         "incorrect button accelerator hint");
+  auto expected = !*hint ? L"" : std::wstring_view(hint) == L"Ctrl+R" ? L"Check for updates" : L"Check again";
+  expect(xaml::Automation::AutomationProperties::GetHelpText(button) == expected,
+         "incorrect retained button help");
+}
+
+static xaml::Media::SolidColorBrush checkInk(controls::Button const &button, bool enabled,
+                                            uint32_t rgba) {
+  expect(button.IsEnabled() == enabled, "incorrect button enabled state");
+  expect(xaml::Automation::Peers::ButtonAutomationPeer(button).GetName() == L"Refresh",
+         "button palette changed the spoken label");
+  auto local = button.ReadLocalValue(controls::Control::ForegroundProperty())
+                   .as<xaml::Media::SolidColorBrush>();
+  auto color = local.Color();
+  expect(color.R == (rgba >> 24) && color.G == ((rgba >> 16) & 255) &&
+             color.B == ((rgba >> 8) & 255) && color.A == (rgba & 255),
+         "incorrect button foreground color");
+  return local;
+}
+
+static winrt::Windows::UI::Color labelInk(controls::Button const &button) {
+  auto content = button.Content().as<controls::Canvas>();
+  auto label = content.Children().GetAt(0).as<controls::TextBlock>();
+  auto glyph = content.Children().GetAt(1).as<controls::TextBlock>();
+  expect(label.IsTextScaleFactorEnabled() && !glyph.IsTextScaleFactorEnabled(),
+         "fixed glyph scaling must be local to that glyph");
+  return label.Foreground().as<xaml::Media::SolidColorBrush>().Color();
+}
+
+static void checkFeedback(controls::Button const &button, bool enabled) {
+  auto resources = button.Resources();
+  auto check = [&](wchar_t const *name, uint32_t rgba) {
+    auto key = winrt::box_value(name);
+    expect(resources.HasKey(key) == enabled, "unexpected feedback resource");
+    if (enabled) {
+      auto color = resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color();
+      expect(color.R == (rgba >> 24) && color.G == ((rgba >> 16) & 255) &&
+                 color.B == ((rgba >> 8) & 255) && color.A == (rgba & 255),
+             "incorrect button feedback color");
+    }
+  };
+  for (auto key : {L"ButtonBackgroundPointerOver", L"SubtleButtonBackgroundPointerOver"})
+    check(key, 0x10203040);
+  for (auto key : {L"ButtonBackgroundPressed", L"SubtleButtonBackgroundPressed"})
+    check(key, 0x50607080);
+  for (auto key : {L"ButtonBackgroundDisabled", L"SubtleButtonBackgroundDisabled"})
+    check(key, 0);
+  expect(winrt::unbox_value<winrt::hstring>(controls::ToolTipService::GetToolTip(button)) ==
+             L"Reload", "button tooltip changed");
+}
+
+static void checkFill(xaml::FrameworkElement const &root, bool inside) {
+  using Tree = xaml::Media::VisualTreeHelper;
+  auto canvas = Tree::GetParent(findButton(root)).as<controls::Canvas>();
+  auto grid = Tree::GetParent(canvas).as<controls::Grid>();
+  auto layers = grid.Children();
+  expect(layers.Size() == (inside ? 3u : 2u), "unexpected surface layers");
+  auto alpha = [](auto const &panel) {
+    return panel.Background().template as<xaml::Media::SolidColorBrush>().Color().A;
+  };
+  expect(alpha(canvas) == (inside ? 0 : 0x1a), "incorrect canvas fill");
+  auto outline = layers.GetAt(layers.Size() - 1).as<controls::Border>();
+  expect(outline.BorderThickness().Left == 1, "missing outline");
+  if (inside) {
+    auto fill = layers.GetAt(0).as<controls::Border>();
+    expect(!fill.IsHitTestVisible() && alpha(fill) == 0x1a &&
+               fill.BackgroundSizing() == controls::BackgroundSizing::InnerBorderEdge &&
+               fill.BorderThickness().Left == 1 && fill.CornerRadius().TopLeft == 6,
+           "incorrect inner border fill");
+  }
 }
 
 struct Surface {
@@ -168,6 +360,8 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
       window = xaml::Window();
       panel = controls::StackPanel();
       window.Content(panel);
+      checkSearchPresentation();
+      checkProgress();
       one.mount(panel, "one");
       two.mount(panel, "two");
       window.Activate();
@@ -184,9 +378,44 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(one.last.height == empty, "Loaded did not notify the attached size");
     one.sizes = 0;
     expect(two.measure(180) == empty, "different initial heights");
+    checkFill(one.root, true);
+    checkHeading(one.root, L"Ready", false);
+    auto button = findButton(one.root);
+    checkFeedback(button, true);
+    checkAccelerator(button, L"Ctrl+R");
+    auto initialInk = checkInk(button, false, 0x183452ff);
+    auto disabledInk = labelInk(button);
+    one.snapshot("Loading\xe2\x80\xa6");
+    one.measure(180);
+    auto selectable = findLabel(one.root, L"details.message");
+    expect(selectable && selectable.IsTabStop() && selectable.IsTextSelectionEnabled(),
+           "message cannot be selected");
+    expect(findButton(one.root) == button && checkInk(button, false, 0x385a7ccc) == initialInk,
+           "disabled palette update replaced the button or its foreground brush");
+    checkInk(findButton(two.root), false, 0x183452ff);
+    expect(labelInk(button) == disabledInk && labelInk(findButton(two.root)) == disabledInk,
+           "disabled label inherited the enabled palette");
     one.snapshot(message);
     float wide = one.measure(480);
+    EidosHorizontalOverflow overflow{-1, -1};
+    checked(eidos_windows_host_horizontal_overflow(one.host, &overflow));
+    expect(overflow.left == 0 && overflow.right == 0, "wide surface overflows");
     wrapped = one.measure(180);
+    checkFill(one.root, false);
+    checkHeading(one.root, L"Read message", true);
+    expect(selectable.TextAlignment() == xaml::TextAlignment::Center,
+           "message lost paragraph alignment");
+    selectable.SelectAll();
+    expect(findLabel(one.root, L"details.message") == selectable &&
+               !selectable.Text().empty() && selectable.SelectedText() == selectable.Text(),
+           "message selection failed after update");
+    expect(findButton(one.root) == button, "feedback replaced native button");
+    expect(checkInk(button, true, 0x385a7ccc) == initialInk && button.Foreground() == initialInk,
+           "enabling did not restore the updated foreground");
+    checkFeedback(button, false);
+    checkAccelerator(button, L"Ctrl+Shift+R");
+    checkAccelerator(findButton(two.root), L"Ctrl+R");
+    checkFeedback(findButton(two.root), true);
     expect(wrapped > wide && wide > empty, "conditional text did not wrap");
     expect(two.measure(180) == empty, "snapshot leaked to sibling");
     later(&Smoke::activate);
@@ -196,8 +425,22 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
            "preferred size did not coalesce");
     one.snapshot({});
     expect(one.measure(180) == empty, "hidden row still contributes height");
+    checkFill(one.root, true);
     auto button = findButton(one.root);
     expect(button != nullptr, "missing Refresh button");
+    expect(button.IsEnabled() &&
+               button.ReadLocalValue(controls::Control::ForegroundProperty()) ==
+                   xaml::DependencyProperty::UnsetValue(),
+           "clearing the foreground did not restore the native default");
+    checkFeedback(button, true);
+    checkAccelerator(button, L"Ctrl+R");
+    for (auto const &root : {one.root, two.root}) {
+      auto refresh = findButton(root);
+      expect(refresh && xaml::Automation::AutomationProperties::GetAutomationId(refresh) ==
+                 L"details.refresh", "lost host-scoped button identity");
+      expect(xaml::Automation::Peers::ButtonAutomationPeer(refresh).GetName() == L"Refresh",
+             "automation identifier replaced the spoken label");
+    }
     trace("Invoking Refresh through its automation peer");
     xaml::Automation::Peers::ButtonAutomationPeer(button).Invoke();
     expect(!one.intents, "intent delivered synchronously");
@@ -211,6 +454,11 @@ struct Smoke : xaml::ApplicationT<Smoke, xaml::Markup::IXamlMetadataProvider> {
     expect(one.intents == 1 && !two.intents, "intent routed to wrong surface");
     expect(one.sizes == 2 && one.last.height == empty,
            "missing size change on hide");
+    one.snapshot("clear");
+    one.measure(180);
+    checkHeading(one.root, L"", true);
+    checkAccelerator(findButton(one.root), L"");
+    checkAccelerator(findButton(two.root), L"Ctrl+R");
     one.snapshot(message);
     expect(one.measure(180) == wrapped && one.sizes == 2,
            "size was not deferred");
@@ -238,6 +486,7 @@ int wmain() {
   OwnedFixtureWatchdog watchdog;
   try {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    checkOptionalEvents();
     trace("STA initialized, entering Application::Start");
     xaml::Application::Start([](auto const &) { winrt::make<Smoke>(); });
   } catch (...) {

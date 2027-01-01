@@ -400,20 +400,26 @@ final class NativeNavigation: NSObject {
   #endif
   func show(_ view: NativeView, _ command: EidosCommand) {
     let visible = command.checked != 0
-    guard view.isHidden == visible || (visible && command.index != 0) else { return }
+    // Retained visibility uses native hiding only. Preserve the control's own
+    // accessibility policy and never play a page transition on reveal.
+    let animate = command.index == 1 || command.index == 2
+    guard view.isHidden == visible || (visible && animate) else { return }
     #if os(macOS)
       if !visible, let window = view.window, let focus = window.firstResponder as? NSView,
-        focus.isDescendant(of: view) { window.makeFirstResponder(nil) }
+        focus === view || focus.isDescendant(of: view) ||
+          ((focus as? NSTextView)?.delegate as? NSControl)?.isDescendant(of: view) == true {
+        window.makeFirstResponder(nil)
+      }
       view.isHidden = !visible
-      guard visible, command.index != 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+      guard visible, animate, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
       view.wantsLayer = true
       let layer = view.layer
       let rtl = view.userInterfaceLayoutDirection == .rightToLeft
     #else
       if !visible { view.endEditing(true) }
       view.isHidden = !visible
-      view.accessibilityElementsHidden = !visible
-      guard visible, command.index != 0, !UIAccessibility.isReduceMotionEnabled else { return }
+      if command.index != 3 { view.accessibilityElementsHidden = !visible }
+      guard visible, animate, !UIAccessibility.isReduceMotionEnabled else { return }
       let layer: CALayer? = view.layer
       let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     #endif

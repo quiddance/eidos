@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <string_view>
 #include <winrt/Windows.UI.Text.h>
+#include <winrt/Microsoft.UI.Xaml.Documents.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.h>
@@ -26,15 +28,129 @@ enum Property : uint32_t {
   Plain = 1u << 16,
   Destructive = 1u << 17,
   ButtonTrailing = 1u << 19,
-  ErrorText = 1u << 20
+  ErrorText = 1u << 20,
+  TabularDigits = 1u << 21,
+  SecondaryText = 1u << 22,
+  FocusBorder = 1u << 23,
+  CharacterEllipsis = 1u << 24,
+  SecondaryPlaceholder = 1u << 25,
+  InsetFreeText = 1u << 26,
+  InnerBorderBackground = 1u << 27
 };
+inline winrt::Windows::UI::Color unpackColor(uint32_t rgba) {
+  return {uint8_t(rgba), uint8_t(rgba >> 24), uint8_t(rgba >> 16),
+          uint8_t(rgba >> 8)};
+}
 inline xaml::Media::SolidColorBrush brush(uint32_t rgba) {
-  return xaml::Media::SolidColorBrush({uint8_t(rgba), uint8_t(rgba >> 24),
-                                       uint8_t(rgba >> 16),
-                                       uint8_t(rgba >> 8)});
+  return xaml::Media::SolidColorBrush(unpackColor(rgba));
 }
 constexpr uint32_t Text = Foreground | FontSize | Family | Weight | Italic;
-constexpr uint32_t Stroke = Border | BorderWidth | Radius;
+constexpr uint32_t Stroke = Border | BorderWidth | Radius | FocusBorder;
+
+// ThemeResource expressions follow the actual XAML subtree, including contrast
+// themes. Parse each fixed style on first use and keep it on its UI-thread host.
+inline void semanticStyle(xaml::FrameworkElement const &view, xaml::Style &style,
+                          bool enabled, wchar_t const *markup) {
+  if (!enabled) {
+    view.ClearValue(xaml::FrameworkElement::StyleProperty());
+    return;
+  }
+  if (!style)
+    style = xaml::Markup::XamlReader::Load(markup).as<xaml::Style>();
+  view.Style(style);
+}
+
+// Keep the native template and override only its placeholder resources.
+// WinUI uses a sentinel color for TextFillColorSecondary in contrast themes.
+// Match the secondary text brush there with the system window text color.
+inline void secondaryPlaceholder(EidosHost::Node &node, bool enabled) {
+  auto dictionaries = node.view.Resources().MergedDictionaries();
+  if (!enabled) {
+    uint32_t index;
+    if (node.placeholderResources &&
+        dictionaries.IndexOf(node.placeholderResources, index))
+      dictionaries.RemoveAt(index);
+    node.placeholderResources = nullptr;
+    return;
+  }
+  if (node.placeholderResources)
+    return;
+  node.placeholderResources = xaml::Markup::XamlReader::Load(
+      LR"(<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+            <ResourceDictionary.ThemeDictionaries>
+              <ResourceDictionary x:Key="Default">
+                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{ThemeResource TextFillColorSecondary}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{ThemeResource TextFillColorSecondary}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{ThemeResource TextFillColorSecondary}"/>
+              </ResourceDictionary>
+              <ResourceDictionary x:Key="HighContrast">
+                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{ThemeResource SystemColorWindowTextColor}"/>
+              </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+          </ResourceDictionary>)")
+                                  .as<xaml::ResourceDictionary>();
+  dictionaries.Append(node.placeholderResources);
+}
+
+inline void placeholderColor(EidosHost::Node &node, bool enabled, uint32_t rgba) {
+  if (!enabled) {
+    if (!node.placeholderOverride)
+      return;
+    node.placeholderOverride = false;
+    // Restore the theme expressions replaced by the explicit local colors.
+    secondaryPlaceholder(node, false);
+    if (node.appearance.mask & SecondaryPlaceholder)
+      secondaryPlaceholder(node, true);
+    return;
+  }
+  secondaryPlaceholder(node, true);
+  node.placeholderOverride = true;
+  // Mutate the brushes already held by the live template, including hover and
+  // focus. Leave the separate high-contrast brushes bound to system colors.
+  auto normal = node.placeholderResources.ThemeDictionaries()
+                    .Lookup(winrt::box_value(L"Default"))
+                    .as<xaml::ResourceDictionary>();
+  auto color = unpackColor(rgba);
+  for (auto key : {L"TextControlPlaceholderForeground",
+                   L"TextControlPlaceholderForegroundPointerOver",
+                   L"TextControlPlaceholderForegroundFocused"})
+    normal.Lookup(winrt::box_value(key))
+        .as<xaml::Media::SolidColorBrush>().Color(color);
+}
+
+// Keep WinUI in charge of capture, drag-out, reentry and keyboard activation.
+// Change live brushes in place so an active visual state sees palette updates.
+inline void buttonBrush(xaml::ResourceDictionary const &resources,
+                        wchar_t const *name, bool enabled, uint32_t rgba) {
+  auto key = winrt::box_value(name);
+  if (resources.HasKey(key)) {
+    if (enabled)
+      resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color(unpackColor(rgba));
+    else
+      resources.Remove(key);
+  } else if (enabled)
+    resources.Insert(key, brush(rgba));
+}
+
+inline void buttonFeedback(EidosHost::Node &node, bool enabled,
+                           uint32_t hover, uint32_t pressed) {
+  if (!enabled && !node.buttonFeedback)
+    return;
+  node.buttonFeedback = enabled;
+  auto resources = node.view.Resources();
+  // The regular and SubtleButtonStyle templates use separate resource keys.
+  buttonBrush(resources, L"ButtonBackgroundPointerOver",
+              enabled || (node.appearance.mask & HoverBackground),
+              enabled ? hover : node.appearance.hover_background_rgba);
+  buttonBrush(resources, L"SubtleButtonBackgroundPointerOver", enabled, hover);
+  for (auto key : {L"ButtonBackgroundPressed", L"SubtleButtonBackgroundPressed"})
+    buttonBrush(resources, key, enabled, pressed);
+  for (auto key : {L"ButtonBackgroundDisabled", L"SubtleButtonBackgroundDisabled"})
+    buttonBrush(resources, key, enabled, 0);
+}
 
 inline uint32_t changes(EidosAppearance const &before,
                         EidosAppearance const &value) {
@@ -127,6 +243,31 @@ void background(T const &view, EidosAppearance const &value) {
     view.ClearValue(T::BackgroundProperty());
 }
 
+// Keep the original TextBox and template for editing, selection, IME and UIA.
+// Local resources keep template state changes from restoring a second outline.
+inline void plainInput(EidosHost::Node &node, uint32_t insets) {
+  auto box = node.view.as<controls::TextBox>();
+  node.plainInput = true;
+  double x = insets & 0xffff, y = insets >> 16;
+  box.Padding({x, y, x, y});
+  // Taffy owns the minimum size. WinUI's theme minima can exceed it.
+  box.MinWidth(0);
+  box.MinHeight(0);
+  box.UseSystemFocusVisuals(false);
+  auto clear = brush(0);
+  if (!(node.appearance.mask & Background))
+    box.Background(clear);
+  if (!(node.appearance.mask & BorderWidth))
+    box.BorderThickness(xaml::Thickness{});
+  auto resources = box.Resources();
+  for (auto key : {L"TextControlBackgroundPointerOver",
+                   L"TextControlBackgroundFocused", L"TextControlBackgroundDisabled",
+                   L"TextControlBorderBrush", L"TextControlBorderBrushPointerOver",
+                   L"TextControlBorderBrushFocused", L"TextControlBorderBrushDisabled",
+                   L"TextControlElevationBorderBrush", L"TextControlElevationBorderFocusedBrush"})
+    resources.Insert(winrt::box_value(key), clear);
+}
+
 // Keep the border outside the Taffy layout and out of the input tree. The
 // original element remains the target for measurement, focus and events.
 inline void decorate(EidosHost &host, EidosHost::Node &n) {
@@ -138,10 +279,14 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   controls::Grid grid;
   controls::Border outline;
   outline.IsHitTestVisible(false);
-  if (n.disabled || n.kind == EIDOS_UI_OTP_DISPLAY) {
+  if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeText ||
+      n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
+  if (n.decorativeText || n.kind == EIDOS_UI_SCRIM)
+    xaml::Automation::AutomationProperties::SetAccessibilityView(
+        grid, xaml::Automation::Peers::AccessibilityView::Raw);
   grid.Width(n.view.Width());
   grid.Height(n.view.Height());
   controls::Canvas::SetLeft(grid, controls::Canvas::GetLeft(n.view));
@@ -162,6 +307,11 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   }
   auto state = restore ? restore.FocusState() : xaml::FocusState::Unfocused;
   children.RemoveAt(index);
+  // The mounted wrapper now owns visibility, including a prior hide.
+  if (n.view.Visibility() == xaml::Visibility::Collapsed) {
+    grid.Visibility(xaml::Visibility::Collapsed);
+    n.view.ClearValue(xaml::UIElement::VisibilityProperty());
+  }
   grid.Children().Append(n.view);
   grid.Children().Append(outline);
   children.InsertAt(index, grid);
@@ -199,6 +349,32 @@ inline void overlayAppearance(EidosHost::Node &node,
   else
     node.decoration.ClearValue(controls::Panel::BackgroundProperty());
 }
+// Keep the Canvas and its live controls in place. The optional fill stretches
+// behind it, leaving the existing outline above content and out of layout.
+inline void innerBackground(EidosHost::Node &node, EidosAppearance const &value,
+                            uint32_t changed) {
+  auto children = node.decoration.Children();
+  const bool hasFill = children.Size() == 3;
+  if (!(value.mask & InnerBorderBackground) || !(value.mask & Background)) {
+    if (hasFill)
+      children.RemoveAt(0);
+    background(node.content.as<controls::Panel>(), value);
+    return;
+  }
+  auto fill = hasFill ? children.GetAt(0).as<controls::Border>() : controls::Border();
+  if (!hasFill) {
+    fill.IsHitTestVisible(false);
+    fill.BackgroundSizing(controls::BackgroundSizing::InnerBorderEdge);
+    fill.BorderBrush(brush(0));
+    // Keep the panel's hit area without painting its color twice.
+    node.content.Background(brush(0));
+    children.InsertAt(0, fill);
+    changed |= Background | BorderWidth | Radius;
+  }
+  if (changed & Background)
+    background(fill, value);
+  stroke(fill, changed & (BorderWidth | Radius), value);
+}
 inline void badgeDefaults(controls::ContentControl const &badge, uint32_t mask) {
   if (!(mask & Radius)) badge.CornerRadius({64, 64, 64, 64});
   if (!(mask & FontSize)) badge.FontSize(12);
@@ -230,20 +406,9 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   }
   if (buttonNode && (changed & (HoverBackground | ButtonLeading | ButtonTrailing))) {
     auto button = node.view.as<controls::Primitives::ButtonBase>();
-    if (changed & HoverBackground) {
-      // Keep WinUI's native pointer, pressed, disabled and focus states.
-      auto resources = button.Resources();
-      auto key = winrt::box_value(L"ButtonBackgroundPointerOver");
-      if (value.mask & HoverBackground) {
-        auto fill = brush(value.hover_background_rgba);
-        if (resources.HasKey(key))
-          resources.Lookup(key).as<xaml::Media::SolidColorBrush>().Color(fill.Color());
-        else
-          resources.Insert(key, fill);
-      } else if (resources.HasKey(key)) {
-        resources.Remove(key);
-      }
-    }
+    if ((changed & HoverBackground) && !node.buttonFeedback)
+      buttonBrush(button.Resources(), L"ButtonBackgroundPointerOver",
+                  value.mask & HoverBackground, value.hover_background_rgba);
     if (node.kind == EIDOS_UI_BUTTON && (changed & (ButtonLeading | ButtonTrailing))) {
       if (value.mask & (ButtonLeading | ButtonTrailing)) {
         button.HorizontalContentAlignment(value.mask & ButtonTrailing
@@ -267,9 +432,25 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
   } else
     node.fontFamily.clear();
   // Independent opacity animation needs only the mounted element.
-  if (changed & (Text | Stroke | Background)) {
+  if (changed & (Text | Stroke | Background | InnerBorderBackground)) {
     if (auto control = node.view.try_as<controls::Control>()) {
-      text(control, changed, value);
+      auto textChanges = changed;
+      if (node.kind == EIDOS_UI_CONTENT_BUTTON && (changed & Foreground)) {
+        // Keep the template's disabled foreground in effect during palette
+        // changes. Only mutate a brush we created for this button.
+        if (value.mask & Foreground) {
+          if (node.buttonForeground &&
+              control.ReadLocalValue(controls::Control::ForegroundProperty()) == node.buttonForeground)
+            node.buttonForeground.Color(unpackColor(value.foreground_rgba));
+          else {
+            node.buttonForeground = brush(value.foreground_rgba);
+            control.Foreground(node.buttonForeground);
+          }
+          textChanges &= ~Foreground;
+        } else
+          node.buttonForeground = nullptr;
+      }
+      text(control, textChanges, value);
       if (changed & Background) {
         if (node.listSelected && !(value.mask & Background))
           listBackground(control, true);
@@ -277,6 +458,14 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
           background(control, value);
       }
       stroke(control, changed, value);
+      if (node.plainInput) {
+        // Removing an explicit override restores the plain field baseline.
+        const auto removed = changed & ~value.mask;
+        if (removed & Background)
+          control.Background(brush(0));
+        if (removed & BorderWidth)
+          control.BorderThickness(xaml::Thickness{});
+      }
     } else {
       if (changed & Text)
         if (auto label = node.view.try_as<controls::TextBlock>())
@@ -291,18 +480,32 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       }
       if (node.overlayKind)
         overlayAppearance(node, value, changed);
+      else if (node.decoration &&
+               (node.kind == EIDOS_UI_COLUMN || node.kind == EIDOS_UI_ROW ||
+                node.kind == EIDOS_UI_STACK) &&
+               ((node.appearance.mask | value.mask) & InnerBorderBackground) &&
+               (changed & (Background | BorderWidth | Radius | InnerBorderBackground)))
+        innerBackground(node, value, changed);
       else if (changed & Background) {
         if (!panel)
           background(node.decoration.as<controls::Panel>(), value);
-        else if (node.kind == EIDOS_UI_CANVAS && !(value.mask & Background))
+        else if ((node.kind == EIDOS_UI_CANVAS || node.kind == EIDOS_UI_SCRIM) &&
+                 !(value.mask & Background))
           panel.Background(brush(0)); // Keep transparent pixels hit-testable.
         else
           background(panel, value);
       }
       if (node.decoration && (changed & Stroke)) {
-        auto outline =
-            node.decoration.Children().GetAt(1).as<controls::Border>();
+        auto children = node.decoration.Children();
+        auto outline = children.GetAt(children.Size() - 1).as<controls::Border>();
         stroke(outline, changed, value);
+        if ((changed & FocusBorder) &&
+            (node.kind == EIDOS_UI_COLUMN || node.kind == EIDOS_UI_ROW ||
+             node.kind == EIDOS_UI_STACK))
+          semanticStyle(outline, host.focusBorderStyle, value.mask & FocusBorder,
+              LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Border">
+                    <Setter Property="BorderBrush" Value="{ThemeResource FocusStrokeColorOuterBrush}"/>
+                  </Style>)");
         if (!node.overlayKind && (changed & Radius)) {
           if (value.mask & Radius) {
             double r = value.corner_radius;
@@ -330,6 +533,43 @@ inline void appearance(EidosHost &host, EidosHost::Node &node,
       button.Foreground(resources.Lookup(key).as<xaml::Media::Brush>());
     else
       button.ClearValue(controls::Control::ForegroundProperty());
+  }
+  if (node.kind == EIDOS_UI_INPUT && !node.placeholderOverride &&
+      (changed & SecondaryPlaceholder))
+    secondaryPlaceholder(node, value.mask & SecondaryPlaceholder);
+  if (node.kind == EIDOS_UI_TEXT && (changed & (CharacterEllipsis | InsetFreeText))) {
+    auto label = node.view.as<controls::TextBlock>();
+    if (changed & InsetFreeText) {
+      if (value.mask & InsetFreeText)
+        label.Padding(xaml::Thickness{});
+      else
+        label.ClearValue(controls::TextBlock::PaddingProperty());
+    }
+    if (value.mask & (CharacterEllipsis | InsetFreeText)) {
+      label.TextWrapping(xaml::TextWrapping::NoWrap);
+      label.TextTrimming(value.mask & CharacterEllipsis
+                             ? xaml::TextTrimming::CharacterEllipsis
+                             : xaml::TextTrimming::Clip);
+      label.MaxLines(1);
+    } else {
+      label.TextWrapping(xaml::TextWrapping::Wrap);
+      label.ClearValue(controls::TextBlock::TextTrimmingProperty());
+      label.ClearValue(controls::TextBlock::MaxLinesProperty());
+    }
+    // The original string stays on the peer for accessibility and reflow.
+    node.measuredEpoch = 0;
+  }
+  if (node.kind == EIDOS_UI_TEXT && (changed & SecondaryText))
+    semanticStyle(node.view, host.secondaryTextStyle, value.mask & SecondaryText,
+        LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="TextBlock">
+              <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Style>)");
+  if (node.kind == EIDOS_UI_TEXT && (changed & TabularDigits)) {
+    using xaml::Documents::Typography;
+    if (value.mask & TabularDigits)
+      Typography::SetNumeralAlignment(node.view, xaml::FontNumeralAlignment::Tabular);
+    else
+      node.view.ClearValue(Typography::NumeralAlignmentProperty());
   }
   if (node.kind == EIDOS_UI_TEXT && (changed & (ErrorText | Foreground)) &&
       !(value.mask & Foreground)) {
@@ -359,7 +599,7 @@ inline void syncEnabled(EidosHost &host) {
     bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
     if (node.overlayBlocked != blocked) {
       node.overlayBlocked = blocked;
-      if (blocked)
+      if (blocked || node.decorativeText || node.kind == EIDOS_UI_SCRIM)
         xaml::Automation::AutomationProperties::SetAccessibilityView(
             node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
       else
@@ -368,7 +608,14 @@ inline void syncEnabled(EidosHost &host) {
     if (node.disabled == !enabled)
       continue;
     node.disabled = !enabled;
-    if (node.kind == EIDOS_UI_OTP_DISPLAY)
+    if (!enabled) node.cancelScrim();
+    if (node.selectableText) {
+      node.view.IsTabStop(enabled);
+      node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);
+    }
+    // A disabled scrim still blocks input while suppressing dismissal.
+    if (node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY ||
+        node.kind == EIDOS_UI_SCRIM)
       continue;
     if (auto control = node.view.try_as<controls::Control>()) {
       if (enabled)

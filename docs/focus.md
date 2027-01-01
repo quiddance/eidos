@@ -14,6 +14,8 @@ ui.button("Focus name", move || field.request_focus());
 
 `request_focus()` queues a best-effort request after the current native updates and layout. The target must be attached, visible, enabled and able to accept focus in an already active or key host window. A request made before attachment or while the window is inactive may be discarded. Request focus from a user action or an appropriate active lifecycle callback after attachment. Native text controls may show the software keyboard when focused. The framework does not separately activate another window or retry automatically on attachment.
 
+On Windows, loading a XAML tree can precede showing its window. Eidos checks the actual window hosting the XAML root before moving focus. The window must be visible, in the foreground and outside the minimized state. Passing a null dialog owner still requires an active host window. If a request was discarded while hidden, issue a fresh request after activation when the user still wants that field.
+
 `focused()` returns a read-only `Memo<bool>`. It is true when the control or one of its internal editors owns native input focus or hardware-keyboard navigation focus. UIKit can have different owners for those two kinds of focus, so two elements may both report true. Native responder ownership is separate from application activation and can persist while a window is inactive.
 
 ## Lifetime and native behavior
@@ -31,3 +33,24 @@ Extensions can optionally forward focus requests to an internal native control. 
 Rebuild C extensions and native hosts together. The optional hooks preserve source compatibility, but independently built binaries may have different ABIs. See [native integration](native-integration.md) for host ownership and source packaging.
 
 [Focus Lab](../examples/rust-focus-lab/README.md) exercises inputs, buttons, sliders, choices, disabled targets and conditional removal.
+
+## Select the text on repeated commands
+
+Use `focus_and_select_all()` when a command should let someone replace the current query in one keystroke. It works with `ui.input` and `ui.search_field`, including when the field already has focus.
+
+```rust
+let shown = eidos::signal(false);
+let query = eidos::signal(String::new());
+let field = ui.search_field("Search documents", query);
+let visible = shown.clone();
+field.visible(move || visible.get());
+
+ui.button("Find", move || {
+    shown.set(true);
+    field.focus_and_select_all();
+});
+```
+
+An embedded surface can make both calls in the same `ui.on_snapshot` handler. Eidos resolves the selection after applying reactive changes. Keep the element handle in the surface that created it. An automation ID identifies a control to native tools and cannot transfer focus between hosts.
+
+The request is best effort. Eidos skips hidden, disabled, removed and covered fields. A request during marked text entry is discarded. Issue another command after composition ends to select the text. The embedding app owns keyboard routing and should leave commands with any external editor that is composing text. When the surface closes, the app decides where focus returns.
