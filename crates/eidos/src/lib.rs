@@ -340,6 +340,7 @@ struct Node {
     label: String,
     checked: bool,
     binding: Option<ControlBinding>,
+    middle_click: Option<Action>,
     effects: Vec<Effect>,
     origin: &'static Location<'static>,
     appearance: Appearance,
@@ -818,6 +819,7 @@ impl Ui {
                 label: label.clone(),
                 checked,
                 binding,
+                middle_click: None,
                 effects: Vec::new(),
                 origin: Location::caller(),
                 appearance,
@@ -1751,6 +1753,22 @@ pub unsafe extern "C" fn eidos_ui_event(
         if ui.inner.borrow().blocked(id) || ui.inner.borrow().dispatcher.is_closing() {
             return Ok(());
         }
+        if kind == 12 {
+            if text.len != 0 || checked != 0 {
+                return Err("invalid middle click payload".into());
+            }
+            let action = {
+                let inner = ui.inner.borrow();
+                if !interactions::enabled(&inner, id) {
+                    return Ok(());
+                }
+                inner.nodes[&id].middle_click.clone()
+            };
+            if let Some(action) = action {
+                action.borrow_mut()();
+            }
+            return Ok(());
+        }
         if matches!(kind, 8..=11) {
             return suggestions::event(ui, id, kind, text, checked);
         }
@@ -2619,6 +2637,96 @@ mod tests {
         } else {
             assert_eq!(modes, [1, 0]);
         }
+    }
+
+    #[test]
+    fn middle_click_is_separate_and_requires_a_live_enabled_button() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let primary = signal(0);
+        let middle = signal(0);
+        let visible = signal(true);
+        let enabled = signal(true);
+        let event = |ui: &mut Ui, id, kind| {
+            assert_eq!(unsafe { eidos_ui_event(ui, id, kind, Bytes::of(""), 0) }, 1);
+        };
+        for content in [false, true] {
+            let count = primary.clone();
+            let click = move || count.update(|n| *n += 1);
+            let button = if content {
+                ui.button_content("Open", click, |ui| {
+                    ui.text(|| "Title".into());
+                })
+            } else {
+                ui.button("Open", click)
+            };
+            event(&mut ui, button.id, 12);
+            button.on_middle_click(|| panic!("replaced"));
+            let count = middle.clone();
+            button.on_middle_click(move || count.update(|n| *n += 1));
+            let read = enabled.clone();
+            button.style(move || style! {enabled: read.get()});
+            let read = visible.clone();
+            button.visible(move || read.get());
+            event(&mut ui, button.id, 12);
+            assert_eq!(primary.get(), i32::from(content));
+            event(&mut ui, button.id, 0);
+            enabled.set(false);
+            event(&mut ui, button.id, 12);
+            enabled.set(true);
+            visible.set(false);
+            event(&mut ui, button.id, 12);
+            visible.set(true);
+        }
+        assert_eq!(
+            ui.inner
+                .borrow()
+                .pending
+                .iter()
+                .filter(|c| c.op == 63)
+                .count(),
+            2
+        );
+        assert_eq!(primary.get(), 2);
+        assert_eq!(middle.get(), 2);
+        let button = ui.button("Last", || {});
+        button.on_middle_click(|| panic!("closing"));
+        assert_eq!(unsafe { dispatch::eidos_ui_lifecycle(&mut ui, 5) }, 1);
+        event(&mut ui, button.id, 12);
+    }
+
+    #[test]
+    fn middle_click_handler_drops_on_unmount_and_ignores_late_events() {
+        let mut ui = Ui::new("Test", "dev.eidos.test", 340., 200.);
+        let mounted = signal(true);
+        let show = mounted.clone();
+        let held = Rc::new(());
+        let weak = Rc::downgrade(&held);
+        let id = Rc::new(Cell::new(0));
+        let target = id.clone();
+        ui.show_when(
+            move || show.get(),
+            move |ui| {
+                let button = ui.button("Open", || {});
+                target.set(button.id);
+                let guard = weak.upgrade().unwrap();
+                button.on_middle_click(move || {
+                    let _ = &guard;
+                    panic!("stale action");
+                });
+            },
+        );
+        assert_eq!(Rc::strong_count(&held), 2);
+        mounted.set(false);
+        assert_eq!(Rc::strong_count(&held), 1);
+        mounted.set(true);
+        let old = id.get();
+        mounted.set(false);
+        mounted.set(true);
+        assert_ne!(id.get(), old);
+        assert_eq!(
+            unsafe { eidos_ui_event(&mut ui, old, 12, Bytes::of(""), 0) },
+            1
+        );
     }
 
     #[test]

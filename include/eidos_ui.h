@@ -153,13 +153,16 @@ enum { EIDOS_MACOS_SWIFTUI_TEXT=60 };
 /* Standalone TEXT. Center each line horizontally within the label. */
 enum { EIDOS_CENTER_TEXT=61 };
 enum { EIDOS_ENABLE_PLAIN_TAB=62 };
+/* Opt in per BUTTON or CONTENT_BUTTON. Send MIDDLE_CLICK alone with
+ * empty text and checked=0. Do not activate the primary action. */
+enum { EIDOS_ENABLE_MIDDLE_CLICK=63 };
 /* After layout, reveal target id vertically in the nearest SCROLL (index)
  * with minimal movement. Do not change focus or scroll other ancestors. */
 enum { EIDOS_SCROLL_INTO_VIEW=64 };
 enum { EIDOS_CLICK=0, EIDOS_TEXT_EDIT=1, EIDOS_TOGGLE_EDIT=2, EIDOS_SUBMIT=3, EIDOS_BUTTON_STATE=4,
        EIDOS_DISMISS_OVERLAY=5, EIDOS_CONTEXT_MENU=6, EIDOS_NAVIGATION_KEY=7,
        EIDOS_SUGGESTION_CHOSEN=8, EIDOS_SUGGESTION_SUBMITTED=9, EIDOS_SUGGESTIONS_OPEN=10,
-       EIDOS_SUGGESTIONS_ESCAPE=11 };
+       EIDOS_SUGGESTIONS_ESCAPE=11, EIDOS_MIDDLE_CLICK=12 };
 /* Complete appearance snapshot. Unset bits restore native defaults.
  * Bits: 0 background, 1 foreground, 2 border, 3 font size, 4 border width,
  * 5 corner radius, 6 opacity, 7 enabled, 8 Android elevation, 9 macOS bezel,

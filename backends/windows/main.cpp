@@ -9,6 +9,7 @@
 #include "runtime.h"
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -251,6 +252,60 @@ static controls::FontIcon nativeIcon(std::string const &key) {
     }
   icon.MirroredWhenRightToLeft(key == "back" || key == "forward" || key == "disclosure-end");
   return icon;
+}
+
+static void enableMiddleClick(EidosHost &host, EidosHost::Node &node) {
+  if ((node.kind != EIDOS_UI_BUTTON && node.kind != EIDOS_UI_CONTENT_BUTTON) ||
+      std::exchange(node.middleClickEnabled, true))
+    return;
+  using Args = xaml::Input::PointerRoutedEventArgs;
+  using Device = winrt::Microsoft::UI::Input::PointerDeviceType;
+  auto button = node.view.as<controls::Primitives::ButtonBase>();
+  auto pressed = std::make_shared<std::optional<uint32_t>>();
+  auto cancel = [pressed](auto const &, Args const &args) {
+    if (*pressed == args.Pointer().PointerId())
+      pressed->reset();
+  };
+  // Do not capture or request focus. Leaving the row cancels this gesture.
+  button.PointerCanceled(cancel);
+  button.PointerCaptureLost(cancel);
+  button.PointerExited(cancel);
+  button.Unloaded([pressed](auto const &, auto const &) { pressed->reset(); });
+  button.IsEnabledChanged([pressed](auto const &, auto const &) { pressed->reset(); });
+  auto route = [weak = host.weak_from_this(), id = node.id, pressed](
+                   auto const &sender, Args const &args, bool down) {
+    auto pointer = args.Pointer();
+    if (pointer.PointerDeviceType() != Device::Mouse)
+      return;
+    bool armed = *pressed == pointer.PointerId();
+    pressed->reset();
+    auto h = weak.lock();
+    if (!h || h->stopped || h->applying || (!down && !armed))
+      return;
+    auto it = h->nodes.find(id);
+    if (it == h->nodes.end() || it->second.view != sender || it->second.disabled ||
+        !eidos_focus::active(h.get(), it->second.view))
+      return;
+    auto const &view = it->second.view;
+    auto point = args.GetCurrentPoint(view);
+    auto properties = point.Properties();
+    auto kind = properties.PointerUpdateKind();
+    using Update = decltype(kind);
+    if (kind != (down ? Update::MiddleButtonPressed : Update::MiddleButtonReleased) ||
+        properties.IsLeftButtonPressed() || properties.IsRightButtonPressed())
+      return;
+    auto pos = point.Position();
+    if (pos.X < 0 || pos.Y < 0 || pos.X >= view.ActualWidth() ||
+        pos.Y >= view.ActualHeight())
+      return;
+    args.Handled(true);
+    if (down)
+      *pressed = pointer.PointerId();
+    else
+      sendControl(weak, id, EIDOS_MIDDLE_CLICK);
+  };
+  button.PointerPressed([route](auto const &s, Args const &a) { route(s, a, true); });
+  button.PointerReleased([route](auto const &s, Args const &a) { route(s, a, false); });
 }
 
 static void observeButton(EidosHost &host, EidosHost::Node &node) {
@@ -943,6 +998,9 @@ void EidosHost::apply(EidosCommand const &c) {
     AX::SetIsDataValidForForm(v, !c.checked);
     break;
   }
+  case EIDOS_ENABLE_MIDDLE_CLICK:
+    enableMiddleClick(*this, nodes.at(c.id));
+    break;
   case EIDOS_OBSERVE_BUTTON:
     observeButton(*this, nodes.at(c.id));
     break;

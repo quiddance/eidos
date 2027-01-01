@@ -225,6 +225,42 @@ impl Element {
         }));
     }
 
+    /// Handles a middle click separately from the primary action on macOS,
+    /// Windows, and Linux. Calling this again replaces the previous handler.
+    /// Other hosts retain the ordinary button behavior.
+    #[track_caller]
+    pub fn on_middle_click(&self, action: impl FnMut() + 'static) {
+        if cfg!(not(any(
+            target_os = "macos",
+            windows,
+            target_os = "linux",
+            test
+        ))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get_mut(&self.id) else {
+            return;
+        };
+        assert!(
+            matches!(node.kind, 3 | CONTENT_BUTTON),
+            "on_middle_click requires a button"
+        );
+        let previous = node.middle_click.replace(Rc::new(RefCell::new(action)));
+        if previous.is_none() {
+            inner.pending.push(OwnedCommand {
+                op: 63,
+                id: self.id,
+                ..Default::default()
+            });
+        }
+        drop(inner);
+        drop(previous);
+    }
+
     /// Observes a native button for its mounted lifetime. Subscribe only when
     /// you need to render additional feedback. The host draws its own focus ring.
     #[track_caller]

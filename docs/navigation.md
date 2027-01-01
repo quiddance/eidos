@@ -71,6 +71,31 @@ fn result(ui: &mut Ui, name: Signal<String>, selected: Signal<bool>,
 
 Keep the name nonblank. Selection and availability are independent, so disabling the row leaves the selection intact. If you supply your own layout, return your complete style from the same closure. Each style binding writes a complete snapshot. Adding another binding to `list_item_content` lets a later token refresh replace your custom values.
 
+### Row position and middle click
+
+Give the row a short name. Keep the position in a separate value so reordering does not change that name. Supply the position string in the app’s language.
+
+```rust
+use eidos::{Signal, Ui};
+
+fn item(ui: &mut Ui, title: Signal<String>, selected: Signal<bool>,
+        position: Signal<String>, open: impl FnMut() + 'static,
+        preview: impl FnMut() + 'static) {
+    let text = title.clone();
+    let row = ui.selectable_row(title.get(), move || selected.get(), open, |ui| {
+        ui.text(move || text.get());
+    });
+    row.button_accessible_label(move || title.get());
+    row.accessible_details(move || (position.get(), String::new()));
+    row.on_middle_click(preview);
+}
+```
+
+On macOS, the row exposes selection and the spoken value separately. On Windows, a button reports selection through UI Automation `ItemStatus`. This does not provide the `SelectionItem` pattern. Leave the hint empty to expose the position through `HelpText`. An explicit hint takes precedence.
+
+On macOS, Windows and Linux, `on_middle_click` binds a separate mouse action to a button or content button. Rebinding replaces the handler. The handler runs on release inside the button. On Windows, leaving the button cancels the gesture. Keyboard activation still uses the primary action. Provide another way to reach the secondary action for keyboard and touch users.
+
+Eidos does not request focus for a middle click. The window manager may activate a background window before the button receives the press. The embedding app owns window activation policy.
 ## Reveal an element in a scroll view
 
 Call `scroll_into_view()` on a mounted element to bring it into view without moving keyboard focus. For example, a button can reveal a heading while the user keeps typing in a search field.

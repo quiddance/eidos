@@ -63,7 +63,43 @@ import Foundation
     var preserveDisabledContent = false
     var reported: UInt8?
     var observe: ((UInt8) -> Void)? { didSet { updateTracking() } }
-    override var isEnabled: Bool { didSet { updateFill() } }
+    var middleClick: (() -> Void)?
+    private var trackingMiddle = false
+    override var isEnabled: Bool {
+      didSet {
+        if !isEnabled { trackingMiddle = false }
+        updateFill()
+      }
+    }
+    override func viewDidHide() {
+      trackingMiddle = false
+      super.viewDidHide()
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      trackingMiddle = false
+      super.viewWillMove(toWindow: newWindow)
+    }
+    private func acceptsMiddleEvent(_ event: NSEvent) -> Bool {
+      guard isEnabled, !isHiddenOrHasHiddenAncestor, let window, event.window === window else { return false }
+      let point = convert(event.locationInWindow, from: nil)
+      return visibleRect.contains(point) && (!hasFeedback || containsFeedbackPoint(point))
+    }
+    override func otherMouseDown(with event: NSEvent) {
+      guard event.buttonNumber == 2, middleClick != nil else {
+        super.otherMouseDown(with: event)
+        return
+      }
+      trackingMiddle = acceptsMiddleEvent(event)
+    }
+    override func otherMouseUp(with event: NSEvent) {
+      guard event.buttonNumber == 2, let middleClick else {
+        super.otherMouseUp(with: event)
+        return
+      }
+      let armed = trackingMiddle
+      trackingMiddle = false
+      if armed && acceptsMiddleEvent(event) { middleClick() }
+    }
     func setFeedback(hover: NSColor?, pressed: NSColor?, duration: TimeInterval) {
       let wasCustom = hasFeedback
       if let hover, let pressed {
@@ -1402,6 +1438,16 @@ public final class EidosHost: NSObject {
               if eidos_ui_event(self.app, id, 4, EidosBytes(), bits) == 1 { self.flush() }
             }
           }
+        case 63:
+          #if os(macOS)
+            let id = command.id
+            if let button = views[id] as? NativeButton {
+              button.middleClick = { [weak self, weak button] in
+                guard let self, !self.closed, let button, self.views[id] === button else { return }
+                if eidos_ui_event(self.app, id, 12, EidosBytes(), 0) == 1 { self.flush() }
+              }
+            }
+          #endif
         case 62:
           #if os(macOS)
             if kinds[command.id] == 4 { plainTabInputs.insert(command.id) }
@@ -1952,6 +1998,7 @@ public final class EidosHost: NSObject {
           var hover = has(13) ? color(style.hover_background_rgba).cgColor : nil
           if let selected = button.rowSelected {
             button.setAccessibilitySelected(selected)
+            button.cell?.setAccessibilitySelected(selected)
             if !has(9) { button.isBordered = false }
             if !has(5) { button.layer?.cornerRadius = 6 }
             if !has(0) && selected {
