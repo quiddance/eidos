@@ -2,6 +2,7 @@
 """Build an Eidos generated native application."""
 import argparse
 from contextvars import ContextVar
+import hashlib
 import json
 import re
 import os
@@ -226,8 +227,29 @@ def sign_apple(source, bundle, settings, mobile, simulator):
         if any(signed.get(key) != value for key, value in requested.items()):
             raise ValueError('signed bundle does not preserve requested entitlements')
 
-def apple(source, target, *, watch=False):
-    external = native_config(source).get('entry') == 'external'
+def check_swift_objects(directory, sdk, sdk_path, triple, sources, header, build):
+    # Example paths change on every build. Match generated source names and contents,
+    # including the registration stub and the bridge used by the Swift compiler.
+    include = ROOT / 'include'
+    inputs = [(path.name, path) for path in [*sources, header]]
+    inputs.extend((str(path.relative_to(ROOT)), path) for path in sorted(include.rglob('*')) if path.is_file())
+    files = [(name, hashlib.sha256(path.read_bytes()).hexdigest()) for name, path in inputs]
+    key = hashlib.sha256(json.dumps([sdk, sdk_path, triple, files]).encode()).hexdigest()
+    folder = Path(directory) / key
+    objects = [folder / f'{index}.o' for index in range(len(sources))]
+    if not all(path.is_file() and path.stat().st_size for path in objects):
+        folder.mkdir(parents=True, exist_ok=True)
+        output_map = folder / 'outputs.json'
+        outputs = {str(src): {'object': str(obj)} for src, obj in zip(sources, objects)}
+        output_map.write_text(json.dumps(outputs), encoding='utf-8')
+        run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-c', '-module-name', 'Eidos',
+            '-output-file-map', output_map, '-module-cache-path', build / 'module-cache',
+            '-target', triple, '-sdk', sdk_path, '-I', include, '-import-objc-header', header, *sources)
+    return objects
+
+def apple(source, target, *, watch=False, check_objects=None):
+    native = native_config(source)
+    external = native.get('entry') == 'external'
     registration(source, 'apple')
     extra = native_sources(source, 'apple')
     simulator = target in ('ios-simulator', 'ipados-simulator')
@@ -265,7 +287,14 @@ def apple(source, target, *, watch=False):
         shutil.copy2(bridge_header, build / 'eidos_ui.h')
         (build / 'module.modulemap').write_text('module EidosBridge { header "eidos_ui.h" export * }\n')
         bridge = ['-I', build, '-Xfrontend', '-import-module', '-Xfrontend', 'EidosBridge']
-    run('xcrun', '--sdk', sdk, 'swiftc', '-Onone' if watch else '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', *bridge, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, *libraries, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
+    # Only the example checker supplies a fresh directory scoped to this target run.
+    if (check_objects is not None and (simulator or not mobile) and not watch and not external
+            and not extra and not native.get('sources') and not native.get('init')):
+        objects = check_swift_objects(check_objects, sdk, sdk_path, swift_triple, swift_sources, bridge_header, build)
+        run('xcrun', '--sdk', sdk, 'swiftc', '-O', '-target', swift_triple, '-sdk', sdk_path,
+            *objects, *libraries, '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
+    else:
+        run('xcrun', '--sdk', sdk, 'swiftc', '-Onone' if watch else '-O', '-module-cache-path', build / 'module-cache', '-target', swift_triple, '-sdk', sdk_path, '-I', ROOT / 'include', *bridge, *native_includes(source), *(['-emit-library', '-static', '-emit-module', '-module-name', 'EidosHost', '-emit-module-path', build / 'EidosHost.swiftmodule'] if external else []), *swift_sources, *objects, *libraries, *(['-lc++'] if any(path.suffix in ('.cpp', '.mm') for path in extra) else []), '-framework', 'UIKit' if mobile else 'AppKit', '-o', executable)
     if external:
         print(executable)
         return
@@ -393,6 +422,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', choices=['macos','ios','ipados','ios-simulator','ipados-simulator','linux','windows','android'])
     parser.add_argument('source', type=Path)
+    parser.add_argument('--check-objects', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(); source = args.source.resolve()
     if not (source / 'eidos-build.json').is_file(): parser.error('source must be an Eidos generated app directory')
     config = metadata(source)
@@ -401,6 +431,6 @@ def main():
     if generated_target != requested_target and {generated_target, requested_target} != {'ios', 'ipados'}:
         parser.error(f'generated target {generated_target} does not match {args.target}')
     if args.target in ('linux','windows','android'): globals()[args.target](source)
-    else: apple(source, args.target)
+    else: apple(source, args.target, check_objects=args.check_objects)
 
 if __name__ == '__main__': main()
