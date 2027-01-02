@@ -6,7 +6,8 @@ import UIKit
 
 // Clamp to the offsets that contain the target, or, for an oversized target,
 // keep the viewport inside it. A visible target never moves the scroll view.
-func revealOffset(_ rect: CGRect, top: CGFloat, height: CGFloat) -> CGFloat {
+func revealOffset(_ rect: CGRect, top: CGFloat, height: CGFloat, centered: Bool = false) -> CGFloat {
+  if centered { return rect.midY - height / 2 }
   let a = rect.minY, b = rect.maxY - height
   return min(max(top, min(a, b)), max(a, b))
 }
@@ -14,8 +15,8 @@ func revealOffset(_ rect: CGRect, top: CGFloat, height: CGFloat) -> CGFloat {
 extension EidosHost {
   func cancelReveals(in subtree: UInt32) {
     guard !pendingReveals.isEmpty else { return }
-    pendingReveals = pendingReveals.filter { _, target in
-      var current: UInt32? = target
+    pendingReveals = pendingReveals.filter { _, request in
+      var current: UInt32? = request.target
       while let id = current {
         if id == subtree { return false }
         current = parents[id].flatMap { UInt32(exactly: $0) }
@@ -44,8 +45,8 @@ extension EidosHost {
   }
 
   func applyReveals(ready: Bool) {
-    for (scope, target) in pendingReveals {
-      guard let view = revealTarget(target, in: scope) else {
+    for (scope, request) in pendingReveals {
+      guard let view = revealTarget(request.target, in: scope) else {
         pendingReveals.removeValue(forKey: scope)
         continue
       }
@@ -59,7 +60,7 @@ extension EidosHost {
         var bounds = clip.bounds
         guard bounds.height > 0 else { continue }
         bounds.origin.y = revealOffset(view.convert(view.bounds, to: clip),
-                                      top: bounds.minY, height: bounds.height)
+                                      top: bounds.minY, height: bounds.height, centered: request.centered)
         guard bounds.minY != clip.bounds.minY else { continue }
         let y = clip.constrainBoundsRect(bounds).minY
         guard y != clip.bounds.minY else { continue }
@@ -73,7 +74,7 @@ extension EidosHost {
         guard height > 0 else { continue }
         var offset = scroll.contentOffset
         let top = revealOffset(view.convert(view.bounds, to: scroll),
-                               top: offset.y + inset.top, height: height)
+                               top: offset.y + inset.top, height: height, centered: request.centered)
         guard top != offset.y + inset.top else { continue }
         offset.y = max(-inset.top, min(top - inset.top,
           scroll.contentSize.height - scroll.bounds.height + inset.bottom))

@@ -229,7 +229,11 @@ extension NativeButton {
       }
       image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
       imagePosition = actionRole == 4 ? .imageOnly : actionRole == 3 || actionRole == 7 ? .imageTrailing : .imageLeading
-      if actionRole == 4 { setAccessibilityLabel(title) }
+      // The chevron supplies its own spoken description unless both peers have a name.
+      if actionRole == 3 || actionRole == 4 {
+        setAccessibilityLabel(title)
+        cell?.setAccessibilityLabel(title)
+      }
       if split {
         isBordered = false
         wantsLayer = true

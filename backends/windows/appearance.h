@@ -601,7 +601,8 @@ inline void syncEnabled(EidosHost &host) {
     bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
     if (node.overlayBlocked != blocked) {
       node.overlayBlocked = blocked;
-      if (blocked || node.decorativeText || node.kind == EIDOS_UI_SCRIM)
+      if (blocked || node.decorativeText || node.kind == EIDOS_UI_SCRIM ||
+          (node.buttonAxHidden && !node.decoration))
         xaml::Automation::AutomationProperties::SetAccessibilityView(
             node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
       else

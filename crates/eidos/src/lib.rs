@@ -37,6 +37,7 @@
 mod forms;
 pub use forms::*;
 mod actions;
+mod desktop_controls;
 mod feedback;
 pub use feedback::*;
 mod marks;
@@ -364,7 +365,7 @@ struct Inner {
     tree: TaffyTree<(u32, u32)>,
     next: u32,
     pending: Vec<OwnedCommand>,
-    scroll_targets: BTreeMap<u32, u32>,
+    scroll_targets: BTreeMap<u32, (u32, bool)>,
     outgoing: Vec<OwnedCommand>,
     commands: Vec<Command>,
     frames: Vec<Frame>,
@@ -413,10 +414,11 @@ impl Inner {
         if self.dispatcher.is_closing() {
             return;
         }
-        for (owner, id) in targets {
+        for (owner, (id, centered)) in targets {
             if self.scroll_owner(id) == Some(owner) && !self.blocked(id) {
                 self.pending.push(OwnedCommand {
                     op: 64,
+                    checked: centered,
                     id,
                     index: owner,
                     ..Default::default()
@@ -509,20 +511,20 @@ impl Inner {
             if n.text != value {
                 n.text = value.clone();
                 self.tree.mark_dirty(n.layout).unwrap();
-                self.pending.push(OwnedCommand {
-                    op: 2,
-                    id,
-                    parent: -1,
-                    kind: n.kind,
-                    text: value.into_bytes(),
-                    label: String::new(),
-                    checked: false,
-                    index: 0,
-                    appearance: Appearance::default(),
-                    ..OwnedCommand::default()
-                });
+                let kind = n.kind;
+                self.send_text(id, kind, value);
             }
         }
+    }
+    fn send_text(&mut self, id: u32, kind: u32, value: String) {
+        self.pending.push(OwnedCommand {
+            op: 2,
+            id,
+            parent: -1,
+            kind,
+            text: value.into_bytes(),
+            ..OwnedCommand::default()
+        });
     }
     fn boolean(&mut self, id: u32, value: bool) {
         if let Some(n) = self.nodes.get_mut(&id) {
@@ -1239,6 +1241,15 @@ impl Element {
     /// request per scroll view in a batch applies. Hidden or removed targets
     /// are ignored. Requests do not cross virtual list boundaries.
     pub fn scroll_into_view(&self) {
+        self.reveal_in_scroll(false);
+    }
+
+    /// Center the target vertically where possible on AppKit and WinUI without moving focus.
+    pub fn scroll_into_view_centered(&self) {
+        self.reveal_in_scroll(true);
+    }
+
+    fn reveal_in_scroll(&self, centered: bool) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
@@ -1247,7 +1258,7 @@ impl Element {
             return;
         }
         if let Some(owner) = inner.scroll_owner(self.id) {
-            inner.scroll_targets.insert(owner, self.id);
+            inner.scroll_targets.insert(owner, (self.id, centered));
         }
     }
 
@@ -1884,7 +1895,19 @@ pub unsafe extern "C" fn eidos_ui_event(
                                 };
                                 value.set(text.into());
                                 if notify && ui.inner.borrow().nodes.contains_key(&id) {
+                                    let deferred = ui.inner.borrow().nodes[&id].text != text;
                                     (observer.borrow_mut().callback)(text.to_owned());
+                                    // A deferred binding can normalize back to the cached value.
+                                    // Only the native editor still contains the rejected edit.
+                                    if deferred && value.with(|final_text| final_text != text) {
+                                        let mut inner = ui.inner.borrow_mut();
+                                        if let Some(node) = inner.nodes.get(&id) {
+                                            let kind = node.kind;
+                                            if value.with(|final_text| *final_text == node.text) {
+                                                inner.send_text(id, kind, value.get());
+                                            }
+                                        }
+                                    }
                                 }
                             } else if checked != 2 || observed.is_some() {
                                 value.set(text.into());
@@ -2572,6 +2595,45 @@ mod tests {
             assert!(value.get().is_empty());
             field.style(|| style! { enabled: false });
             assert_eq!(submit(&mut ui), 0);
+        }
+    }
+
+    #[test]
+    fn normalized_commits_restore_the_native_editor_even_when_the_model_is_unchanged() {
+        for search in [false, true] {
+            for observe in [false, true] {
+                let mut ui = Ui::new("Test", "dev.eidos.test", 400., 300.);
+                let value = signal(String::from("🌏"));
+                let field = if search {
+                    ui.search_field("Search", value.clone())
+                } else {
+                    ui.input("Name", value.clone())
+                };
+                let _composition = observe.then(|| field.is_composing());
+                let normalized = value.clone();
+                field.on_committed_edit(move |text| {
+                    normalized.set(text.trim_end_matches('x').to_owned());
+                });
+                commands(&mut ui);
+                batch(|| unsafe {
+                    assert_eq!(eidos_ui_event(&mut ui, field.id, 1, Bytes::of("🌏x"), 0), 1);
+                });
+                assert_eq!(value.get(), "🌏");
+                assert_eq!(commands(&mut ui), [(2, field.id, "🌏".to_owned())]);
+                unsafe {
+                    assert_eq!(eidos_ui_event(&mut ui, field.id, 1, Bytes::of("🌏x"), 1), 1);
+                }
+                assert_eq!(value.get(), "🌏x");
+                commands(&mut ui);
+                unsafe {
+                    assert_eq!(eidos_ui_event(&mut ui, field.id, 1, Bytes::of("🌏x"), 2), 1);
+                }
+                assert_eq!(commands(&mut ui), [(2, field.id, "🌏".to_owned())]);
+                unsafe {
+                    assert_eq!(eidos_ui_event(&mut ui, field.id, 1, Bytes::of("🌏x"), 2), 1);
+                }
+                assert!(commands(&mut ui).is_empty());
+            }
         }
     }
 

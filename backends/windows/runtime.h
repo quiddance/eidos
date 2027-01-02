@@ -42,6 +42,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     bool selectableText = false;
     bool plainInput = false, decorativeText = false, placeholderOverride = false;
     bool observeComposition = false;
+    winrt::event_token selectOnFocus{};
     bool plainTabEnabled = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
@@ -57,7 +58,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     controls::FontIcon disclosure{nullptr};
     controls::TextBlock caption{nullptr};
     bool buttonObserved = false, buttonPending = false, buttonContent = false;
-    bool buttonFeedback = false, middleClickEnabled = false;
+    bool buttonFeedback = false, middleClickEnabled = false, buttonAxHidden = false;
     xaml::Media::SolidColorBrush buttonForeground{nullptr};
     uint8_t buttonState = UINT8_MAX;
     std::shared_ptr<ScrimPress> scrim;
@@ -107,7 +108,11 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
   winrt::Microsoft::UI::Dispatching::DispatcherQueue queue =
       root.DispatcherQueue();
   std::unordered_map<uint32_t, Node> nodes;
-  std::unordered_map<uint32_t, uint32_t> reveals;
+  struct Reveal {
+    uint32_t target;
+    bool centered;
+  };
+  std::unordered_map<uint32_t, Reveal> reveals;
   std::unordered_map<uint32_t, uint32_t> iconGrids;
   bool revealPosted = false;
   void cancelReveals(uint32_t);
