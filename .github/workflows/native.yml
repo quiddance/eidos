@@ -86,9 +86,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-      - run: python scripts/check-examples.py windows --shard ${{ matrix.shard }} --shards ${{ strategy.job-total }}
+      - name: Set up MSVC and check Windows examples
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsRoot = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vsRoot)) {
+            throw 'Visual Studio with the x64 C++ tools was not found.'
+          }
+          Import-Module "$vsRoot\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsRoot -SkipAutomaticLocation -DevCmdArguments '-arch=amd64 -host_arch=amd64'
+          Get-Command msbuild.exe -ErrorAction Stop
+          python scripts/check-examples.py windows --shard $env:SHARD --shards $env:SHARDS
+          exit $LASTEXITCODE
         env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
           # The hosted runner lacks the local ARM64 cross-build SDK.
           EidosTestWindowsSdk: '10.0.26100.0'
   android:
