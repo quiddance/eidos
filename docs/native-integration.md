@@ -134,6 +134,19 @@ heightConstraint.constant = host.sizeThatFits(width: container.bounds.width).hei
 
 The parent owns the root frame. In SwiftUI, keep the host in a coordinator, return `host.root` from the representable and pass the proposed width to `sizeThatFits(width:)`. The root invalidates its intrinsic height on change. Use weak captures for callbacks that refer back to the owner. Call `close()` during dismantling. Use `resize(_:)` for a fixed viewport.
 
+### Compose a macOS field beside the embedded root
+
+For a flat SwiftUI panel with a shared shadow, you can draw one plain input and decorative template images in their own SwiftUI layers. Rust still lays out the whole panel. The input keeps its original AppKit cell, delegate and binding. Labels and buttons stay in the root. Use `label.macos_swiftui_text()` when creating a standalone count that needs SwiftUI text rendering.
+
+Use the regular macOS host build. If you list files explicitly, include `ProjectedInput.swift`, `TemplateLayers.swift` and `TemplateOverlay.swift`. See [PanelLayers](../scripts/CompositionConsumer.swift) for a Swift consumer.
+
+1. Give the plain `ui.input` and leading template unique automation IDs. Apply the initial snapshot, measure the surface and size the root before attaching it to a window. Use a nonzero initial field width. For AppKit control ink, omit an explicit field foreground. Use `macos_inherit_selection_foreground: true` to preserve that ink in selected text.
+2. On the main thread, create `EidosProjectedInput(host:automationID:usesControlTextColor:)` once. If it returns nil, keep the ordinary embedded tree. Prepare it in the same turn as any initial Rust focus request. The host waits until both siblings share the active key window. It never activates the window or retries a refused request. A replacement request, dismissal, detach or conflicting editor can cancel the wait.
+3. Retain the field and one `EidosTemplateLayers(host:tintOpacityFor:)` with the host. The optional ID applies that image’s opacity to its native tint. Keep the root transparent over the field. In a common-sized ZStack, place `EidosTemplateOverlay(layers:partition:)` with `.only(leadingID)` first, the field at z-index 1, the embedded root at 2 and the complementary `.excluding(leadingID)` overlay at 3. Apply the shared background and shadow outside the stack.
+4. Keep the same field, window and SwiftUI identities through updates. After externally resizing the root, call `field.refresh()` and `images.refresh()` outside SwiftUI updates. Placement settles on the main queue. Check `field.isAligned` after layout. A retained field may shrink to zero width. Close the host when retiring the stack.
+
+Use this arrangement for a fully visible panel with opaque, untransformed ancestors outside scroll views. Secure inputs, search fields, overlapping controls, independent windows and reparenting during editing are outside this contract. The field is a sibling of the root, so start accessibility and hit-testing checks at the shared window. Decorative mirrors ignore input and accessibility. Native buttons remain responsible for their actions and spoken labels.
+
 ### Mount a WinUI surface
 
 Include the generated [`host.h`](../backends/windows/host.h), link `EidosHost.lib` and put `EidosHost.dll` beside the executable. Initialize WinUI and its control resources in the application. Create the host on the XAML dispatcher thread. The first argument to `eidos_windows_host_create` can be a top-level HWND for file pickers. The returned root is a XAML `FrameworkElement`. The app owns the dispatcher and parent panel. Include Common Controls v6 in the executable manifest as in the [cross-linker settings](../scripts/winui.py).
