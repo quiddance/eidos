@@ -921,9 +921,17 @@ void EidosHost::apply(EidosCommand const &c) {
     node.measuredEpoch = 0;
     break;
   }
+  case EIDOS_WINDOWS_FONT_ICON: {
+    auto &node = nodes.at(c.id);
+    eidos_controls::decorativeFontIcon(node.view.as<controls::FontIcon>(), c);
+    node.decorativeInk = true;
+    node.fixedIconSize = true;
+    node.measuredEpoch = 0;
+    break;
+  }
   case EIDOS_DECORATIVE_TEXT: {
     auto &node = nodes.at(c.id);
-    node.decorativeText = true;
+    node.decorativeInk = true;
     node.view.IsHitTestVisible(false);
     node.view.IsTabStop(false);
     xaml::Automation::AutomationProperties::SetAccessibilityView(
@@ -1332,7 +1340,7 @@ void EidosHost::place(Node &n) {
       n.decoration.Height(f.height);
     n.view.Height(f.height);
   }
-  if (n.kind == EIDOS_UI_ICON &&
+  if (n.kind == EIDOS_UI_ICON && !n.fixedIconSize &&
       (n.placed.width != f.width || n.placed.height != f.height))
     n.view.as<controls::FontIcon>().FontSize(std::max(1.f, std::min(f.width, f.height)));
   if (n.otp && (n.placed.width != f.width || n.placed.height != f.height))

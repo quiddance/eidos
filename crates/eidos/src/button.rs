@@ -190,6 +190,63 @@ impl Ui {
 }
 
 impl Element {
+    /// Uses a WinUI FontIcon for this decorative icon. Supply a Windows font
+    /// family or bundled font URI with its family name, a glyph, and a size
+    /// in DIPs. Other hosts keep the icon's original artwork.
+    ///
+    /// Call once while building an unlabeled icon. Give the parent button
+    /// its own accessible name.
+    #[track_caller]
+    pub fn windows_font_icon(&self, family: impl Into<String>, glyph: char, size: f32) {
+        if cfg!(not(any(windows, test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert!(
+            node.kind == ICON && node.label.is_empty(),
+            "windows_font_icon requires an unlabeled icon"
+        );
+        let family = family.into();
+        assert!(
+            !family.trim().is_empty() && family.len() <= 1024 && !family.contains(char::is_control),
+            "invalid Windows icon font family"
+        );
+        assert!(
+            !glyph.is_control() && !glyph.is_whitespace(),
+            "invalid Windows icon glyph"
+        );
+        assert!((0.001..=4096.).contains(&size), "invalid Windows icon size");
+        let create = inner
+            .pending
+            .iter()
+            .rposition(|c| c.id == self.id && c.op == 0)
+            .expect("windows_font_icon must be set at creation");
+        assert!(
+            !inner.pending[create + 1..]
+                .iter()
+                .any(|c| c.id == self.id && c.op == 105),
+            "windows_font_icon can only be set once"
+        );
+        inner.pending.insert(
+            create + 1,
+            OwnedCommand {
+                op: 105,
+                id: self.id,
+                kind: ICON,
+                text: family.into_bytes(),
+                label: glyph.to_string(),
+                index: (size * 1000.).round() as u32,
+                ..Default::default()
+            },
+        );
+    }
+
     /// Binds native hover and press fills to a content button. Return `None`
     /// to restore normal feedback. Hosts other than AppKit and WinUI ignore it.
     #[track_caller]
@@ -335,6 +392,80 @@ pub(super) fn update(ui: &Ui, id: u32, text: Bytes, bits: u8) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_font_icon_keeps_the_named_button_and_original_fallback() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let family = "ms-appx:///Symbols.ttf#Symbols";
+        let before = ui.inner.borrow().nodes.len();
+        let button = ui.button_content(
+            "Search",
+            || {},
+            |ui| {
+                ui.icon(Icon::Search)
+                    .windows_font_icon(family, '🔎', 12.3456);
+            },
+        );
+        let inner = ui.inner.borrow();
+        assert_eq!(inner.nodes.len(), before + 2);
+        assert_eq!(inner.nodes[&button.id].label, "Search");
+        let at = inner.pending.iter().position(|c| c.op == 105).unwrap();
+        let cmd = &inner.pending[at];
+        let create = &inner.pending[at - 1];
+        assert_eq!((create.op, create.kind, create.id), (0, ICON, cmd.id));
+        assert_eq!(cmd.text, family.as_bytes());
+        assert_eq!(cmd.label, "🔎");
+        assert_eq!(cmd.index, 12346);
+        let icon = &inner.nodes[&cmd.id];
+        assert_eq!(icon.parent, Some(button.id));
+        assert!(icon.decorative && icon.label.is_empty() && icon.binding.is_none());
+        assert_eq!(icon.text, "search");
+    }
+
+    #[test]
+    fn windows_font_icon_accepts_standalone_icons_and_validates_parameters() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.icon(Icon::Search).windows_font_icon("Symbols", '★', 16.);
+        let oversized = "é".repeat(513);
+        for (family, glyph, size) in [
+            ("", '★', 16.),
+            (" ", '★', 16.),
+            ("a\nb", '★', 16.),
+            (oversized.as_str(), '★', 16.),
+            ("Symbols", ' ', 16.),
+            ("Symbols", '\0', 16.),
+            ("Symbols", '★', 0.0009),
+            ("Symbols", '★', 4097.),
+            ("Symbols", '★', f32::NAN),
+        ] {
+            assert!(std::panic::catch_unwind(|| {
+                let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+                ui.icon(Icon::Search).windows_font_icon(family, glyph, size);
+            })
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn windows_font_icon_rejects_labeled_non_icon_duplicate_and_late_bindings() {
+        for case in 0..4 {
+            assert!(std::panic::catch_unwind(|| {
+                let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+                let icon = match case {
+                    0 => ui.labeled_icon(Icon::Search, "Search"),
+                    1 => ui.decorative_text(|| "★".into()),
+                    _ => ui.icon(Icon::Search),
+                };
+                if case == 2 {
+                    icon.windows_font_icon("Symbols", '★', 16.);
+                } else if case == 3 {
+                    ui.inner.borrow_mut().pending.clear();
+                }
+                icon.windows_font_icon("Symbols", '★', 16.);
+            })
+            .is_err());
+        }
+    }
 
     #[test]
     fn windows_palette_recolors_existing_content_without_replacing_the_button() {
