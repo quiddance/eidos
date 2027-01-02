@@ -176,6 +176,39 @@ impl Ui {
 }
 
 impl Element {
+    /// Set the WinUI TextBox length limit for [Ui::input] in UTF-16 code units.
+    /// Pass zero to remove the limit. This leaves the bound signal unchanged.
+    /// Other platforms ignore this call.
+    ///
+    /// # Panics
+    /// On Windows, the live target must be an ordinary input and the limit
+    /// must fit in an i32.
+    #[track_caller]
+    pub fn windows_max_length(&self, units: u32) {
+        if cfg!(not(any(target_os = "windows", test))) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.dispatcher.is_closing() {
+            return;
+        }
+        let Some(node) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert_eq!(node.kind, 4, "windows_max_length requires ui.input");
+        assert!(units <= i32::MAX as u32, "length exceeds WinUI MaxLength");
+        inner.pending.push(OwnedCommand {
+            op: 67,
+            id: self.id,
+            kind: 4,
+            index: units,
+            ..Default::default()
+        });
+    }
+
     /// Configure a [Ui::input] when building it. Supply horizontal and vertical
     /// text insets per edge in logical units. Draw a focus indicator in the
     /// surrounding view using [Element::focused].
@@ -666,6 +699,46 @@ mod tests {
         let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
         ui.button("Open", || {})
             .input_accessible_label(|| "Find".into());
+    }
+
+    #[test]
+    fn windows_max_length_is_local_and_leaves_model_text_intact() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        let value = signal("😀".repeat(2048));
+        let input = ui.input("First", value.clone());
+        ui.input("Second", signal(String::new()));
+        assert!(!ui.inner.borrow().pending.iter().any(|c| c.op == 67));
+        input.windows_max_length(4096);
+        assert_eq!(value.get().encode_utf16().count(), 4096);
+        let overlong = "😀".repeat(2049);
+        value.set(overlong.clone());
+        assert_eq!(ui.inner.borrow().nodes[&input.id].text, overlong);
+        input.windows_max_length(0);
+        assert_eq!(value.get(), overlong);
+        let inner = ui.inner.borrow();
+        let limits = inner
+            .pending
+            .iter()
+            .filter(|c| c.op == 67)
+            .map(|c| (c.id, c.kind, c.index, c.text.len()))
+            .collect::<Vec<_>>();
+        assert_eq!(limits, [(input.id, 4, 4096, 0), (input.id, 4, 0, 0)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "windows_max_length requires ui.input")]
+    fn windows_max_length_rejects_search() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.search_field("Search", signal(String::new()))
+            .windows_max_length(4096);
+    }
+
+    #[test]
+    #[should_panic(expected = "length exceeds WinUI MaxLength")]
+    fn windows_max_length_rejects_overflow() {
+        let mut ui = Ui::new("Example", "org.test.example", 320., 80.);
+        ui.input("First", signal(String::new()))
+            .windows_max_length(i32::MAX as u32 + 1);
     }
 
     #[test]

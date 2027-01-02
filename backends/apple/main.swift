@@ -8,7 +8,7 @@ import AppKit
       return super.performKeyEquivalent(with: event)
     }
     override func sendEvent(_ event: NSEvent) {
-      if event.type == .keyDown, event.keyCode == 53, host?.handleKeyEvent(event) == true { return }
+      if host?.handleWindowKey(event) == true { return }
       super.sendEvent(event)
     }
   }

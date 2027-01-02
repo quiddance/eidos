@@ -2,6 +2,15 @@
 @main
 enum FieldKeyRouteCheck {
   static func main() {
+    func move(_ key: UInt16, _ index: Int) -> Int? {
+      GridKeyRoute.destination(key, from: index, columns: 3, count: 8) { ![0, 4, 7].contains($0) }
+    }
+    precondition(move(115, 6) == 1 && move(119, 1) == 6)
+    precondition(move(123, 5) == 3 && move(124, 3) == 5)
+    precondition(move(123, 3) == nil && move(124, 5) == nil)
+    precondition(move(126, 6) == 3 && move(125, 3) == 6)
+    precondition(move(125, 1) == nil && move(125, 5) == nil)
+    precondition(move(36, 2) == nil && move(49, 2) == nil)
     func route(_ command: FieldKeyRoute.Command, _ code: UInt16?, _ flags: UInt8 = 0,
                repeatKey: Bool = false, active: Bool = true, marked: Bool = false,
                confirming: Bool = false, enabled: Bool = true) -> FieldKeyRoute {

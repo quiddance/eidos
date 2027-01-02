@@ -264,7 +264,17 @@ A nonempty error replaces the description. Returning `None` or blank text restor
 
 The label and help use the system font. The optional [design tokens](design-systems.md) `field/gap` and `field/error` control spacing and error text color. Include a useful correction in the message so the reader can act on it without relying on color.
 
+## Keyboard navigation in desktop dialogs
+
+On macOS and Windows, call `grid.icon_grid_navigation(4)` for a four-column `ui.grid` whose direct children are buttons in row order. Pass the column count again if the layout changes. The grid has one Tab stop. Arrow keys move focus within a row or column, and Home and End move to the first and last available buttons. Moving focus leaves selection unchanged. Use `ui.selectable_row` for each icon and set the selection in its click handler.
+
+Call `panel.dialog_keys(&save, &cancel)` after building both buttons inside the panel. Bind again if either button is replaced. The bindings apply while focus is inside the panel. Plain Return invokes the default action and Escape requests cancellation. Native editing, active composition, field submit actions and registered shortcuts take precedence. WinUI buttons keep their own Return behavior. AppKit overlays handle Escape before the panel.
+
+In an embedded AppKit window, forward key-down events for Return, keypad Enter and Escape to `host.handleKeyEvent(event)`. Consume an event only when that method returns true. The standalone host already forwards these events.
+
 ## Plain inputs and changing counts
+
+On Windows, call `field.windows_max_length(4096)` on a regular `ui.input` to set the native TextBox limit. WinUI handles typing, paste, composition and undo. Pass the limit in UTF-16 code units. Use zero to remove it. Eidos leaves the bound string intact, so validate programmatic values separately. Other platforms ignore this setting.
 
 When a toolbar draws its own field background and focus outline, use `plain_input` on a regular `ui.input`. Call it once when building the field. The two arguments set the horizontal and vertical insets on each edge, in logical units. Use `plain_input(0, 0)` if the surrounding view supplies all the spacing. AppKit still leaves space inside its field editor.
 

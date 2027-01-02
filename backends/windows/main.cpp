@@ -798,6 +798,7 @@ void EidosHost::scheduleReveals() {
 void EidosHost::remove(uint32_t id) {
   if (hover && hover->observed.erase(id) && hover->observed.empty())
     hover->detach();
+  iconGrids.erase(id);
   cancelReveals(id);
   auto &n = nodes.at(id);
   n.cancelScrim();
@@ -816,8 +817,13 @@ void EidosHost::remove(uint32_t id) {
 
 #include "appearance.h"
 #include "reorder.h"
+#include "key_scope.h"
 void EidosHost::apply(EidosCommand const &c) {
   switch (c.op) {
+  case EIDOS_ICON_GRID_NAVIGATION:
+  case EIDOS_DIALOG_KEYS:
+    eidos_keys::bind(*this, c);
+    break;
   case EIDOS_SET_COLOR_SCHEME: {
     auto theme = c.kind == 2 ? xaml::ElementTheme::Dark
                : c.kind == 1 ? xaml::ElementTheme::Light
@@ -869,6 +875,13 @@ void EidosHost::apply(EidosCommand const &c) {
   case EIDOS_SET_PLACEHOLDER_COLOR:
     eidos_appearance::placeholderColor(nodes.at(c.id), c.checked != 0, c.index);
     break;
+  case EIDOS_INPUT_MAX_LENGTH: {
+    auto &node = nodes.at(c.id);
+    if (node.kind != EIDOS_UI_INPUT || c.index > INT32_MAX)
+      throw std::invalid_argument("Invalid input length limit");
+    node.view.as<controls::TextBox>().MaxLength(static_cast<int32_t>(c.index));
+    break;
+  }
   case EIDOS_PLAIN_INPUT:
     eidos_appearance::plainInput(nodes.at(c.id), c.index);
     break;
@@ -1412,6 +1425,9 @@ void EidosHost::flush() {
                          if (nodes.contains(command.id))
                            eidos_suggestions::apply(*this, command);
                        });
+    if (!textOnly)
+      for (auto [id, columns] : iconGrids)
+        eidos_keys::sync(*this, nodes.at(id));
     images->drain();
     // Newly mounted overlay controls need their WinUI templates before
     // Taffy caches the first intrinsic size.

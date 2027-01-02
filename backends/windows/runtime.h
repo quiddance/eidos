@@ -45,6 +45,8 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     bool plainTabEnabled = false;
     bool submitEnabled = false, contextMenu = false, overlayBlocked = false;
     uint32_t navigationKeys{};
+    uint32_t defaultButton{}, cancelButton{};
+    bool keyScope = false;
     uint32_t overlayKind{};
     int32_t opener = -1;
     controls::Border shield{nullptr};
@@ -106,6 +108,7 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
       root.DispatcherQueue();
   std::unordered_map<uint32_t, Node> nodes;
   std::unordered_map<uint32_t, uint32_t> reveals;
+  std::unordered_map<uint32_t, uint32_t> iconGrids;
   bool revealPosted = false;
   void cancelReveals(uint32_t);
   void scheduleReveals();

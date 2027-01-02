@@ -102,6 +102,88 @@ fn update_owners(inner: &mut Inner, next: [u32; 2]) -> Vec<(Signal<bool>, bool)>
 }
 
 impl Element {
+    /// Gives a grid of direct button children one tab stop on AppKit and WinUI.
+    /// Supply the number of columns in row-major order. Navigation moves focus
+    /// without selecting an item. Use [Ui::selectable_row] for selected state.
+    #[track_caller]
+    pub fn icon_grid_navigation(&self, columns: u32) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.focus.closed || inner.dispatcher.is_closing() {
+            return;
+        }
+        let Some(grid) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert!(columns > 0, "icon grid requires a positive column count");
+        assert!(
+            !grid.decorative && grid.layout_kind == layout::Layout::Grid,
+            "expected a standalone grid"
+        );
+        assert!(
+            inner
+                .tree
+                .children(grid.layout)
+                .unwrap()
+                .into_iter()
+                .all(|child| {
+                    let id = inner.tree.get_node_context(child).unwrap().0;
+                    matches!(inner.nodes[&id].kind, 3 | CONTENT_BUTTON)
+                }),
+            "icon grid requires direct button children"
+        );
+        inner.pending.push(OwnedCommand {
+            op: 76,
+            id: self.id,
+            index: columns,
+            ..Default::default()
+        });
+    }
+
+    /// Routes Return and Escape within this container to its default and
+    /// cancel buttons on AppKit and WinUI. Bind again if either button is
+    /// replaced. Both must belong to this container's subtree.
+    #[track_caller]
+    pub fn dialog_keys(&self, default: &Element, cancel: &Element) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = inner.borrow_mut();
+        if inner.focus.closed || inner.dispatcher.is_closing() {
+            return;
+        }
+        let Some(container) = inner.nodes.get(&self.id) else {
+            return;
+        };
+        assert!(
+            !container.decorative && matches!(container.kind, 0 | 1 | 10),
+            "expected a standalone container"
+        );
+        for target in [default, cancel] {
+            assert!(
+                self.inner.ptr_eq(&target.inner),
+                "dialog buttons must belong to the same UI"
+            );
+            let Some(node) = inner.nodes.get(&target.id) else {
+                return;
+            };
+            assert!(
+                matches!(node.kind, 3 | CONTENT_BUTTON)
+                    && contains_focus(&inner.nodes, [target.id, 0], self.id),
+                "expected a descendant button"
+            );
+        }
+        inner.pending.push(OwnedCommand {
+            op: 77,
+            id: self.id,
+            index: default.id,
+            kind: cancel.id,
+            ..Default::default()
+        });
+    }
+
     /// Observe the pointer over a row, column, grid or stack, including its padding and descendants.
     pub fn hovered(&self) -> Memo<bool> {
         self.container_observer(true)
@@ -1003,5 +1085,80 @@ mod tests {
         unsafe { eidos_ui_destroy(app) };
         assert!(!observed.get());
         assert!(weak.upgrade().is_none());
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+
+    #[test]
+    fn grid_navigation_preserves_selection_and_scoped_dialog_targets() {
+        let mut ui = Ui::new("Picker", "dev.eidos.picker", 300., 160.);
+        let selected = signal(false);
+        let read = selected.clone();
+        let mut buttons = Vec::new();
+        let grid = ui.grid(Style::default(), |ui| {
+            buttons.push(ui.selectable_row(
+                "Sun",
+                move || read.get(),
+                || {},
+                |ui| {
+                    ui.icon(Icon::Back);
+                },
+            ));
+            buttons.push(ui.button("Cancel", || {}));
+        });
+        grid.icon_grid_navigation(2);
+        grid.dialog_keys(&buttons[0], &buttons[1]);
+        selected.set(true);
+        {
+            let inner = ui.inner.borrow();
+            let mut keys = inner.pending.iter().filter(|c| matches!(c.op, 76 | 77));
+            let nav = keys.next().unwrap();
+            assert_eq!((nav.op, nav.id, nav.index), (76, grid.id, 2));
+            let dialog = keys.next().unwrap();
+            assert_eq!(
+                (dialog.op, dialog.id, dialog.index, dialog.kind),
+                (77, grid.id, buttons[0].id, buttons[1].id)
+            );
+            assert!(keys.next().is_none());
+            assert!(inner
+                .pending
+                .iter()
+                .any(|c| c.op == 35 && c.id == buttons[0].id && c.checked));
+        }
+        remove_nodes(&ui.inner, buttons[1].id);
+        ui.inner.borrow_mut().pending.clear();
+        grid.dialog_keys(&buttons[0], &buttons[1]);
+        close(&ui.inner);
+        grid.icon_grid_navigation(1);
+        grid.dialog_keys(&buttons[0], &buttons[0]);
+        assert!(ui.inner.borrow().pending.is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_keyboard_scopes_before_encoding() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let mut ui = Ui::new("Picker", "dev.eidos.picker", 300., 160.);
+        let mut peer = Ui::new("Peer", "dev.eidos.peer", 300., 160.);
+        let mut items = Vec::new();
+        let grid = ui.grid(Style::default(), |ui| {
+            items.push(ui.button("OK", || {}));
+            items.push(ui.text(|| "Title".into()));
+        });
+        let outside = ui.button("Outside", || {});
+        let foreign = peer.button("Peer", || {});
+        ui.inner.borrow_mut().pending.clear();
+        for target in [&items[1], &outside, &foreign] {
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| grid.dialog_keys(&items[0], target))).is_err()
+            );
+        }
+        for columns in [0, 1] {
+            assert!(catch_unwind(AssertUnwindSafe(|| grid.icon_grid_navigation(columns))).is_err());
+        }
+        assert!(catch_unwind(AssertUnwindSafe(|| outside.icon_grid_navigation(1))).is_err());
+        assert!(ui.inner.borrow().pending.is_empty());
     }
 }
