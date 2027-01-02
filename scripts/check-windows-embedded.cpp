@@ -88,6 +88,17 @@ static void checkSearchPresentation() {
   expect(icon.Glyph() == L"\ue721" && icon.FontFamily().Source() == L"Segoe Fluent Icons" &&
              icon.FontSize() == 14 && !icon.IsTextScaleFactorEnabled() &&
              box.MaxSuggestionListHeight() == height, "incorrect custom search icon");
+  controls::FontIcon decoration;
+  decoration.MirroredWhenRightToLeft(true);
+  command.op = EIDOS_WINDOWS_FONT_ICON;
+  command.index = 13500;
+  eidos_controls::decorativeFontIcon(decoration, command);
+  expect(decoration.Glyph() == L"\ue721" && decoration.FontFamily().Source() == L"Segoe Fluent Icons" &&
+             decoration.FontSize() == 13.5 && !decoration.IsTextScaleFactorEnabled() &&
+             !decoration.MirroredWhenRightToLeft() && !decoration.IsHitTestVisible() &&
+             !decoration.IsTabStop() && xaml::Automation::AutomationProperties::GetAccessibilityView(
+                 decoration) == xaml::Automation::Peers::AccessibilityView::Raw,
+         "decorative font icon changed its metrics or accessibility");
   command = {};
   command.op = EIDOS_SET_MAX_SUGGESTION_LIST_HEIGHT;
   command.index = std::bit_cast<uint32_t>(320.f);

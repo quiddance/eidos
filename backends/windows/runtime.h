@@ -40,7 +40,8 @@ struct EidosHost : std::enable_shared_from_this<EidosHost> {
     xaml::ResourceDictionary placeholderResources{nullptr};
     bool disabled = false, navigationBack = false, listSelected = false;
     bool selectableText = false;
-    bool plainInput = false, decorativeText = false, placeholderOverride = false;
+    bool fixedIconSize = false;
+    bool plainInput = false, decorativeInk = false, placeholderOverride = false;
     bool observeComposition = false;
     winrt::event_token selectOnFocus{};
     bool plainTabEnabled = false;

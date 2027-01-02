@@ -281,12 +281,12 @@ inline void decorate(EidosHost &host, EidosHost::Node &n) {
   outline.IsHitTestVisible(false);
   if (n.progressPeer || n.separator) {
     grid.IsHitTestVisible(false);
-  } else if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeText ||
+  } else if ((n.disabled && n.kind != EIDOS_UI_SCRIM) || n.decorativeInk ||
              n.kind == EIDOS_UI_OTP_DISPLAY) {
     grid.IsHitTestVisible(false);
     n.view.ClearValue(xaml::UIElement::IsHitTestVisibleProperty());
   }
-  if (n.decorativeText || n.kind == EIDOS_UI_SCRIM)
+  if (n.decorativeInk || n.kind == EIDOS_UI_SCRIM)
     xaml::Automation::AutomationProperties::SetAccessibilityView(
         grid, xaml::Automation::Peers::AccessibilityView::Raw);
   grid.Width(n.view.Width());
@@ -601,7 +601,7 @@ inline void syncEnabled(EidosHost &host) {
     bool blocked = host.modal && node.parent == 0 && host.modal != id && node.overlayKind != 4;
     if (node.overlayBlocked != blocked) {
       node.overlayBlocked = blocked;
-      if (blocked || node.decorativeText || node.kind == EIDOS_UI_SCRIM ||
+      if (blocked || node.decorativeInk || node.kind == EIDOS_UI_SCRIM ||
           (node.buttonAxHidden && !node.decoration))
         xaml::Automation::AutomationProperties::SetAccessibilityView(
             node.mounted(), xaml::Automation::Peers::AccessibilityView::Raw);
@@ -618,7 +618,7 @@ inline void syncEnabled(EidosHost &host) {
       node.view.as<controls::TextBlock>().IsTextSelectionEnabled(enabled);
     }
     // A disabled scrim still blocks input while suppressing dismissal.
-    if (node.separator || node.decorativeText || node.kind == EIDOS_UI_OTP_DISPLAY ||
+    if (node.separator || node.decorativeInk || node.kind == EIDOS_UI_OTP_DISPLAY ||
         node.kind == EIDOS_UI_SCRIM)
       continue;
     if (node.progressPeer) {

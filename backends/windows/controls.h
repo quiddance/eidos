@@ -68,6 +68,29 @@ struct Reader {
   }
   bool done() const { return valid && offset == bytes.len; }
 };
+inline void setFontGlyph(ui::FontIcon const &icon, EidosCommand const &c, double size) {
+  Reader familyBytes(c.text), glyphBytes(c.label);
+  auto family = familyBytes.text(c.text.len, 4096, true);
+  auto glyph = glyphBytes.text(c.label.len, 4, true);
+  if (!familyBytes.done() || !glyphBytes.done() ||
+      (glyph.size() != 1 && !(glyph.size() == 2 && IS_SURROGATE_PAIR(glyph[0], glyph[1]))))
+    throw std::invalid_argument("Invalid font icon");
+  icon.FontFamily(xaml::Media::FontFamily(winrt::hstring(family)));
+  icon.FontSize(size);
+  icon.IsTextScaleFactorEnabled(false);
+  icon.Glyph(glyph);
+}
+inline void decorativeFontIcon(ui::FontIcon const &icon, EidosCommand const &c) {
+  if (!c.index || c.index > 4096000)
+    throw std::invalid_argument("Invalid decorative font size");
+  setFontGlyph(icon, c, c.index / 1000.0);
+  icon.MirroredWhenRightToLeft(false);
+  icon.IsHitTestVisible(false);
+  icon.IsTabStop(false);
+  xaml::Automation::AutomationProperties::SetAccessibilityView(
+      icon, xaml::Automation::Peers::AccessibilityView::Raw);
+}
+
 // Change the two independent presentation properties in place. In particular,
 // do not replace the editor or disturb ItemsSource and the current selection.
 inline void searchPresentation(ui::AutoSuggestBox const &box, EidosCommand const &c) {
@@ -78,17 +101,10 @@ inline void searchPresentation(ui::AutoSuggestBox const &box, EidosCommand const
     box.MaxSuggestionListHeight(size);
     return;
   }
-  Reader familyBytes(c.text), glyphBytes(c.label);
-  auto family = familyBytes.text(c.text.len, 4096, true);
-  auto glyph = glyphBytes.text(c.label.len, 4, true);
-  if (c.op != EIDOS_SET_QUERY_ICON || !familyBytes.done() || !glyphBytes.done() ||
-      (glyph.size() != 1 && !(glyph.size() == 2 && IS_SURROGATE_PAIR(glyph[0], glyph[1]))))
+  if (c.op != EIDOS_SET_QUERY_ICON)
     throw std::invalid_argument("Invalid search field icon");
   ui::FontIcon icon;
-  icon.FontFamily(xaml::Media::FontFamily(winrt::hstring(family)));
-  icon.FontSize(size);
-  icon.IsTextScaleFactorEnabled(false);
-  icon.Glyph(glyph);
+  setFontGlyph(icon, c, size);
   box.QueryIcon(icon);
 }
 inline void put(uint8_t *bytes, uint64_t value, size_t count) {
