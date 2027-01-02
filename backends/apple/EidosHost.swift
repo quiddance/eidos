@@ -67,6 +67,8 @@ import Foundation
     var hasFeedback: Bool { feedback != nil }
     private var trackingPress = false
     private let fillAnimation = "eidos.buttonHover"
+    var iconTile = false
+    var accentOpacity: CGFloat = 0
     var actionRole: UInt32 = 0
     var actionChecked = false
     var rowSelected: Bool?
@@ -130,7 +132,16 @@ import Foundation
     }
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
-      if feedback != nil { updateFill() }
+      if accentOpacity > 0 || (iconTile && rowSelected == true) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+          if iconTile && rowSelected == true { layer?.borderColor = NSColor.controlAccentColor.cgColor }
+          if accentOpacity > 0 {
+            resting = NSColor.controlAccentColor.withAlphaComponent(accentOpacity).cgColor
+            layer?.backgroundColor = resting
+          }
+        }
+      }
+      if feedback != nil || accentOpacity > 0 { updateFill() }
     }
     func containsFeedbackPoint(_ point: NSPoint) -> Bool {
       guard bounds.contains(point) else { return false }
@@ -288,6 +299,45 @@ import Foundation
     }
     var alignsToPhysicalFrame = false
     var useControlInk = false
+    var selectOnFocus = false
+
+    private func selectOnEntry() {
+      guard selectOnFocus, let editor = currentEditor() as? NSTextView,
+        window?.firstResponder === editor, !editor.hasMarkedText() else { return }
+      editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+    }
+    override func becomeFirstResponder() -> Bool {
+      let accepted = super.becomeFirstResponder()
+      if accepted { selectOnEntry() }
+      return accepted
+    }
+    override func mouseDown(with event: NSEvent) {
+      let entering = selectOnFocus && currentEditor() == nil
+      super.mouseDown(with: event)
+      if entering { selectOnEntry() }
+    }
+
+    func replaceCommittedValue(_ text: String) {
+      guard let editor = currentEditor() as? NSTextView, window?.firstResponder === editor else {
+        stringValue = text
+        return
+      }
+      guard !editor.hasMarkedText() else { return }
+      let range = editor.selectedRange()
+      stringValue = text
+      guard currentEditor() === editor, window?.firstResponder === editor,
+        !editor.hasMarkedText() else { return }
+      if !editor.string.utf16.elementsEqual(text.utf16) { editor.string = text }
+      guard range.location != NSNotFound else { return }
+      // A shorter replacement can also put a UTF-16 offset inside a surrogate pair.
+      func boundary(_ offset: Int) -> Int {
+        let value = text as NSString
+        if offset >= value.length { return value.length }
+        return value.rangeOfComposedCharacterSequence(at: offset).location
+      }
+      let start = boundary(range.location)
+      editor.setSelectedRange(NSRange(location: start, length: boundary(NSMaxRange(range)) - start))
+    }
     override var alignmentRectInsets: NSEdgeInsets {
       alignsToPhysicalFrame ? NSEdgeInsets() : super.alignmentRectInsets
     }
@@ -656,7 +706,7 @@ public final class EidosHost: NSObject {
   #endif
   var pendingScroll: [UInt32: (Double, CGFloat, CGFloat)] = [:]
   var scrollScheduled = false
-  var pendingReveals: [UInt32: UInt32] = [:]
+  var pendingReveals: [UInt32: (target: UInt32, centered: Bool)] = [:]
   var reportedViewports: [UInt32: CGSize] = [:]
   let registry: EidosNativeRegistry
   var components: [UInt32: EidosNativeComponent] = [:]
@@ -1052,7 +1102,12 @@ public final class EidosHost: NSObject {
       #endif
       button.applyActionRole(0)
     }
-    if command.kind == 15 { (view as? NativeButton)?.installContent(label) }
+    if command.kind == 15, let button = view as? NativeButton {
+      button.installContent(label)
+      #if os(macOS)
+        button.iconTile = command.index == 9
+      #endif
+    }
     if let canvas = view as? NativeCanvas {
       canvas.input.node=command.id
       canvas.input.pointer={ [weak self] sample in self?.interactions.send(0,command.id,sample.bytes(command.id)) }
@@ -1469,7 +1524,58 @@ public final class EidosHost: NSObject {
           #endif
         case 75:
           if kinds[command.id] == 4 || kinds[command.id] == 17 { observedInputs.insert(command.id) }
-        case 64: pendingReveals[command.index] = command.id
+        case 64: pendingReveals[command.index] = (command.id, command.checked != 0)
+        case 81:
+          guard kinds[command.id] == 15, let button = views[command.id] as? NativeButton else { break }
+          button.rowSelected = command.checked != 0
+          applyAppearance(command.id, appearances[command.id] ?? EidosAppearance())
+        case 82:
+          guard let button = views[command.id] as? NativeButton else { break }
+          #if os(macOS)
+            button.setAccessibilityExpanded(command.checked != 0)
+            button.cell?.setAccessibilityExpanded(command.checked != 0)
+          #else
+            if #available(iOS 18.0, *) {
+              button.accessibilityExpandedStatus = command.checked != 0 ? .expanded : .collapsed
+            }
+          #endif
+        case 83:
+          guard kinds[command.id] == 6 else { break }
+          let name = string(command.text)
+          #if os(macOS)
+            views[command.id]?.setAccessibilityLabel(name.isEmpty ? nil : name)
+          #else
+            views[command.id]?.accessibilityLabel = name.isEmpty ? nil : name
+          #endif
+        case 84:
+          #if os(macOS)
+            guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
+            field.alignment = command.index & 1 != 0 ? .center : .natural
+            field.selectOnFocus = command.index & 2 != 0
+          #endif
+        case 85:
+          #if os(macOS)
+            guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput,
+              let window = field.window, window.isKeyWindow, ownsInput(field, in: window),
+              field.isEditable, field.isEnabled, !field.isHiddenOrHasHiddenAncestor,
+              !markedInputs.contains(command.id), let editor = field.currentEditor() as? NSTextView,
+              window.firstResponder === editor, !editor.hasMarkedText() else { break }
+            NSApp.orderFrontCharacterPalette(field)
+          #endif
+        case 86:
+          guard let button = views[command.id] as? NativeButton else { break }
+          #if os(macOS)
+            button.setAccessibilityElement(command.checked == 0)
+            button.cell?.setAccessibilityElement(command.checked == 0)
+          #else
+            button.isAccessibilityElement = command.checked == 0
+          #endif
+        case 87:
+          #if os(macOS)
+            guard let button = views[command.id] as? NativeButton else { break }
+            button.accentOpacity = CGFloat(min(command.index, 255)) / 255
+            applyAppearance(command.id, appearances[command.id] ?? EidosAppearance())
+          #endif
         case 38: overlays.present(command, self)
         case 46:
           guard kinds[command.id] == 4, let field = views[command.id] as? NativeInput else { break }
@@ -1734,9 +1840,15 @@ public final class EidosHost: NSObject {
           (views[command.id] as? NativeOTP)?.setValue(text)
           (views[command.id] as? NativeOTPDisplay)?.setValue(text)
           #if os(macOS)
-            if let field = views[command.id] as? NSTextField, field.stringValue != text,
-              (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
-              field.stringValue = text
+            if let field = views[command.id] as? NSTextField,
+              (field.currentEditor() as? NSTextView)?.hasMarkedText() != true,
+              !field.stringValue.utf16.elementsEqual(text.utf16)
+                || (field is NativeInput && field.currentEditor()?.string.utf16.elementsEqual(text.utf16) == false) {
+              if let input = field as? NativeInput {
+                input.replaceCommittedValue(text)
+              } else {
+                field.stringValue = text
+              }
               (field as? NativeSearch)?.suggestions?.edited(marked: false)
               (field as? NativeTextLabel)?.refreshInk()
               if let label = field as? NativeTextLabel, label.isSelectable,
@@ -2249,6 +2361,11 @@ public final class EidosHost: NSObject {
             button.cell?.setAccessibilitySelected(selected)
             if !has(9) { button.isBordered = false }
             if !has(5) { button.layer?.cornerRadius = 6 }
+            if button.iconTile && selected {
+              button.layer?.borderColor = NSColor.controlAccentColor.cgColor
+              button.layer?.borderWidth = 2
+              if tint == nil { button.contentTintColor = .controlAccentColor }
+            }
             if !has(0) && selected {
               button.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.20).cgColor
             }
@@ -2256,6 +2373,10 @@ public final class EidosHost: NSObject {
               hover = selected ? NSColor.controlAccentColor.withAlphaComponent(0.27).cgColor
                 : NSColor.labelColor.withAlphaComponent(0.07).cgColor
             }
+          }
+          if button.accentOpacity > 0 {
+            button.isBordered = false
+            button.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(button.accentOpacity).cgColor
           }
           button.configure(leading: has(14), trailing: has(19), hover: hover)
         }

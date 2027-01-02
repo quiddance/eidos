@@ -348,6 +348,11 @@ enum { EIDOS_ICON_GRID_NAVIGATION=76 };
 /* Container id, index = default button id, kind = cancel button id.
  * Both targets must remain mounted descendants of the container. */
 enum { EIDOS_DIALOG_KEYS=77 };
+/* Content button creation index 9 chooses a controlled toggle. Reveal (64)
+ * checked=1 requests vertical centering. Input options: center=1, select all=2. */
+enum { EIDOS_CONTENT_TOGGLE=81, EIDOS_CONTENT_EXPANDED=82, EIDOS_SCROLL_NAME=83,
+       EIDOS_INPUT_OPTIONS=84, EIDOS_CHARACTER_PICKER=85, EIDOS_BUTTON_AX_HIDDEN=86,
+       EIDOS_MACOS_ACCENT_FILL=87 };
 /* Windows standalone TEXT. Set AutomationProperties.LiveSetting to Polite.
  * No message, focus request or explicit automation event. */
 enum { EIDOS_LIVE_POLITE=66 };

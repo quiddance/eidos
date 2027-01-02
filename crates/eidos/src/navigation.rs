@@ -103,7 +103,7 @@ impl Element {
             if !show {
                 focus::cancel_hidden_input(&mut inner);
                 let mut targets = std::mem::take(&mut inner.scroll_targets);
-                targets.retain(|_, target| !inner.hidden(*target));
+                targets.retain(|_, (target, _)| !inner.hidden(*target));
                 inner.scroll_targets = targets;
                 let dismiss = inner.hidden_overlays();
                 let mut changes = focus::clear_hidden(&mut inner);

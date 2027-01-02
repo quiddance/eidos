@@ -94,6 +94,15 @@ import UIKit
   require(named.image === registry.templateImages[key])
   require(decoration.image === registry.templateImages[key])
   #if os(macOS)
+  let menu = NativeButton(title: "Options", target: nil, action: nil)
+  menu.actionRole = 3
+  menu.isBordered = false
+  for title in ["Options", "Destinations"] {
+    menu.title = title
+    menu.applyActionRole(1 << 16)
+    require(menu.image != nil && menu.imagePosition == .imageTrailing)
+    require(menu.accessibilityLabel() == title && menu.cell?.accessibilityLabel() == title)
+  }
   require(named.cell?.isMember(of: NativeSymbolCell.self) == true)
   named.spokenValue = "Online"
   require(named.accessibilityValue() as? String == "Online")
@@ -321,6 +330,22 @@ import UIKit
     require(editor.selectedRange() == NSRange(location: 0, length: selectable.stringValue.utf16.count))
     require(editor.string == selectable.stringValue)
   }
+  window.makeFirstResponder(nil)
+  let input = NativeInput(frame: NSRect(x: 0, y: 0, width: 120, height: 30))
+  window.contentView = input
+  input.stringValue = "🌏x"
+  input.selectOnFocus = true
+  require(window.makeFirstResponder(input))
+  if let live = input.currentEditor() as? NSTextView {
+    require(live.selectedRange() == NSRange(location: 0, length: 3))
+    live.setSelectedRange(NSRange(location: 3, length: 0))
+    input.replaceCommittedValue("🌏")
+    require(window.firstResponder === live && live.string == "🌏")
+    require(live.selectedRange() == NSRange(location: 2, length: 0))
+    live.setSelectedRange(NSRange(location: 0, length: 2))
+    input.replaceCommittedValue("🌏x")
+    require(live.selectedRange() == NSRange(location: 0, length: 2))
+  } else { require(false) }
   window.makeFirstResponder(nil)
   window.contentView = nil
   #endif

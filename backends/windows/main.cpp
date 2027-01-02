@@ -561,7 +561,8 @@ void EidosHost::create(EidosCommand const &c) {
   case EIDOS_UI_BUTTON: {
     controls::Primitives::ButtonBase v{nullptr};
     auto role = c.kind == EIDOS_UI_BUTTON ? c.index : 0;
-    if (role == 1)
+    bool tile = c.kind == EIDOS_UI_CONTENT_BUTTON && c.index == 9;
+    if (role == 1 || tile)
       v = controls::Primitives::ToggleButton();
     else if (role == 2)
       v = controls::HyperlinkButton();
@@ -594,7 +595,21 @@ void EidosHost::create(EidosCommand const &c) {
       v.Content(n.content);
     } else
       v.Content(winrt::box_value(wide(c.text)));
-    v.Click([weak, id](auto const &, auto const &) {
+    v.Click([weak, id, tile](auto const &sender, auto const &) {
+      if (tile) {
+        // WinUI toggles before Click. Only the owner's selection may persist,
+        // including when the click is ignored or reselects the same tile.
+        auto h = weak.lock();
+        if (!h || h->stopped || h->applying)
+          return;
+        auto it = h->nodes.find(id);
+        if (it == h->nodes.end() || it->second.view != sender)
+          return;
+        auto toggle = sender.template as<controls::Primitives::ToggleButton>();
+        toggle.IsChecked(it->second.listSelected);
+        if (!toggle.IsEnabled())
+          return;
+      }
       sendControl(weak, id, EIDOS_CLICK);
     });
     n.view = v;
@@ -739,7 +754,7 @@ void EidosHost::create(EidosCommand const &c) {
 #include "overlays.h"
 void EidosHost::cancelReveals(uint32_t id) {
   std::erase_if(reveals, [&](auto const &entry) {
-    for (auto it = nodes.find(entry.second); it != nodes.end();
+    for (auto it = nodes.find(entry.second.target); it != nodes.end();
          it = nodes.find(it->second.parent))
       if (it->first == id)
         return true;
@@ -757,7 +772,8 @@ void EidosHost::scheduleReveals() {
       return;
     h.root.UpdateLayout();
     auto pending = std::exchange(h.reveals, {});
-    for (auto [scope, target] : pending) {
+    for (auto [scope, reveal] : pending) {
+      auto target = reveal.target;
       auto it = h.nodes.find(target);
       if (it == h.nodes.end())
         continue;
@@ -777,7 +793,7 @@ void EidosHost::scheduleReveals() {
         continue;
       auto viewer = nearest->view.as<controls::ScrollViewer>();
       if (!viewer.IsLoaded()) {
-        h.reveals.try_emplace(scope, target); // Retry on Loaded.
+        h.reveals.try_emplace(scope, reveal); // Retry on Loaded.
         continue;
       }
       double height = viewer.ViewportHeight();
@@ -785,8 +801,10 @@ void EidosHost::scheduleReveals() {
         continue;
       double top = frame.y - nearest->frame.y;
       double end = top + frame.height - height;
-      double y = std::clamp(viewer.VerticalOffset(), std::min(top, end),
-                            std::max(top, end));
+      double y = reveal.centered
+                     ? (top + end) / 2
+                     : std::clamp(viewer.VerticalOffset(), std::min(top, end),
+                                  std::max(top, end));
       y = std::clamp(y, 0., viewer.ScrollableHeight());
       if (y != viewer.VerticalOffset())
         viewer.ChangeView(nullptr, winrt::box_value(y).as<
@@ -921,6 +939,56 @@ void EidosHost::apply(EidosCommand const &c) {
     node.measuredEpoch = 0;
     break;
   }
+  case EIDOS_CONTENT_TOGGLE: {
+    auto &node = nodes.at(c.id);
+    node.listSelected = c.checked;
+    node.view.as<controls::Primitives::ToggleButton>().IsChecked(node.listSelected);
+    break;
+  }
+  case EIDOS_CONTENT_EXPANDED:
+    xaml::Automation::AutomationProperties::SetItemStatus(
+        nodes.at(c.id).view, c.checked ? L"Expanded" : L"Collapsed");
+    break;
+  case EIDOS_BUTTON_AX_HIDDEN: {
+    auto &node = nodes.at(c.id);
+    using AX = xaml::Automation::AutomationProperties;
+    node.buttonAxHidden = c.checked;
+    if (node.buttonAxHidden || node.buttonContent || (node.overlayBlocked && !node.decoration))
+      AX::SetAccessibilityView(node.view, xaml::Automation::Peers::AccessibilityView::Raw);
+    else
+      node.view.ClearValue(AX::AccessibilityViewProperty());
+    break;
+  }
+  case EIDOS_INPUT_OPTIONS: {
+    auto &node = nodes.at(c.id);
+    auto box = node.view.as<controls::TextBox>();
+    if (c.index & 1)
+      box.TextAlignment(xaml::TextAlignment::Center);
+    else
+      box.ClearValue(controls::TextBox::TextAlignmentProperty());
+    if (node.selectOnFocus.value) {
+      box.GotFocus(node.selectOnFocus);
+      node.selectOnFocus = {};
+    }
+    if (c.index & 2) {
+      node.selectOnFocus = box.GotFocus(
+          [weak = weak_from_this(), id = c.id](auto const &sender, auto const &) {
+            auto h = weak.lock();
+            if (!h || h->stopped || eidos_focus::focused(h.get()) != sender)
+              return;
+            auto it = h->nodes.find(id);
+            if (it != h->nodes.end() && it->second.view == sender &&
+                eidos_focus::enabled(h.get(), it->second) &&
+                !h->input->focus->composing(id))
+              sender.template as<controls::TextBox>().SelectAll();
+          });
+    }
+    break;
+  }
+  case EIDOS_CHARACTER_PICKER:
+  case EIDOS_MACOS_ACCENT_FILL:
+    break; // AppKit only
+  case EIDOS_SCROLL_NAME:
   case EIDOS_SET_TEXT_LABEL: {
     using AX = xaml::Automation::AutomationProperties;
     auto &view = nodes.at(c.id).view;
@@ -956,8 +1024,27 @@ void EidosHost::apply(EidosCommand const &c) {
     } else if (auto search = v.try_as<controls::AutoSuggestBox>()) {
       if (search.Text() != value) search.Text(value);
     } else if (auto box = v.try_as<controls::TextBox>()) {
-      if (box.Text() != value)
+      if (box.Text() != value) {
+        bool preserve = node.kind == EIDOS_UI_INPUT && eidos_focus::focused(this) == box;
+        auto start = preserve ? box.SelectionStart() : 0;
+        auto length = preserve ? box.SelectionLength() : 0;
         box.Text(value);
+        if (preserve && eidos_focus::focused(this) == box &&
+            !input->shortcuts->composition.protectDraft(c.id)) {
+          // Selection offsets are UTF-16. Never restore inside a surrogate pair.
+          auto actual = box.Text();
+          auto boundary = [&](int32_t offset) {
+            auto end = int32_t(actual.size());
+            offset = std::clamp(offset, 0, end);
+            if (offset && offset < end && IS_LOW_SURROGATE(actual.c_str()[offset]) &&
+                IS_HIGH_SURROGATE(actual.c_str()[offset - 1]))
+              --offset;
+            return offset;
+          };
+          auto first = boundary(start);
+          box.Select(first, boundary(start + length) - first);
+        }
+      }
     } else if (auto password = v.try_as<controls::PasswordBox>()) {
       if (password.Password() != value)
         password.Password(value);
@@ -972,7 +1059,7 @@ void EidosHost::apply(EidosCommand const &c) {
     eidos_overlays::bind(*this, nodes.at(c.id));
     break;
   case EIDOS_SCROLL_INTO_VIEW:
-    reveals[c.index] = c.id;
+    reveals[c.index] = {c.id, bool(c.checked)};
     break;
   case EIDOS_SET_VISIBLE:
     if (!c.checked) {
