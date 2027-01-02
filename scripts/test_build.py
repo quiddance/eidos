@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -13,6 +14,83 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('eidos_build', Path(__file__).with_name('build.py'))
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+
+class SwiftObjectTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch('builtins.print'))
+        self.cache = self.root / 'objects'
+        (self.root / 'include').mkdir()
+        stack.enter_context(patch.object(build, 'ROOT', self.root))
+        stack.enter_context(patch.object(build, 'capture', return_value='/sdk'))
+        stack.enter_context(patch.object(build, 'rust', side_effect=lambda source, triple: source / 'app.a'))
+        self.sign = stack.enter_context(patch.object(build, 'sign_apple'))
+        self.run = stack.enter_context(patch.object(build, 'run', side_effect=self.compile_objects))
+
+    def compile_objects(self, *args):
+        if '-output-file-map' in args:
+            output_map = Path(args[args.index('-output-file-map') + 1])
+            for output in json.loads(output_map.read_text()).values():
+                Path(output['object']).write_bytes(b'object')
+
+    def project(self, name, **native):
+        source = self.root / name
+        source.mkdir()
+        config = {'identifier': 'dev.eidos.' + name, 'title': name, 'native': native}
+        (source / 'eidos-build.json').write_text(json.dumps(config))
+        (source / 'main.swift').touch()
+        (source / 'eidos_ui.h').touch()
+        return source
+
+    def test_identical_hosts_compile_once_and_link_each_app(self):
+        apps = [self.project('first'), self.project('second')]
+        for app in apps:
+            build.apple(app, 'ios-simulator', check_objects=self.cache)
+        compile_call, first, second = self.run.call_args_list
+        self.assertIn('-c', compile_call.args)
+        objects = set(self.cache.rglob('*.o'))
+        self.assertEqual(len(objects), 2)  # main.swift and generated registration
+        for app, link in zip(apps, [first, second]):
+            self.assertTrue(objects.issubset(link.args))
+            self.assertIn(app / 'app.a', link.args)
+            self.assertEqual(link.args[-1], app / 'build/Eidos.app/Eidos')
+        self.assertEqual(self.sign.call_count, 2)
+
+    def test_recompile_changed_inputs_and_missing_objects(self):
+        source = self.project('example')
+        swift, header = source / 'main.swift', source / 'eidos_ui.h'
+        def compile_host(sdk='/sdk', triple='arm64'):
+            return build.check_swift_objects(self.cache, 'macosx', sdk, triple, [swift], header, source)
+        initial = compile_host()
+        self.assertEqual(compile_host(), initial)
+        self.run.assert_called_once()
+        initial[0].unlink()
+        self.assertEqual(compile_host(), initial)
+        self.assertEqual(self.run.call_count, 2)
+        initial[0].write_bytes(b'')
+        self.assertEqual(compile_host(), initial)
+        self.assertEqual(self.run.call_count, 3)
+        self.assertNotEqual(compile_host(sdk='/other'), initial)
+        self.assertNotEqual(compile_host(triple='x86_64'), initial)
+        for path in [swift, header, self.root / 'include/shared.h']:
+            previous = compile_host()
+            path.write_text('// changed')
+            self.assertNotEqual(compile_host(), previous)
+
+    def test_normal_external_watch_and_native_builds_bypass_reuse(self):
+        for name, native in [('normal', {}), ('external', {'entry': 'external'}), ('watch', {}),
+                             ('init', {'init': 'register'}), ('extra', {'sources': ['native']})]:
+            with self.subTest(name=name):
+                source = self.project(name, **native)
+                if name == 'extra':
+                    (source / 'native').mkdir()
+                    (source / 'native/plugin.swift').touch()
+                options = {} if name == 'normal' else {'check_objects': self.cache}
+                build.apple(source, 'macos', watch=name == 'watch', **options)
+                self.assertIn(source / 'ApplicationNative.swift', self.run.call_args.args)
+                self.assertFalse(self.cache.exists())
 
 class BuildTests(unittest.TestCase):
     def test_device_entitlements_use_exact_app_id_without_copying_profile_grants(self):
